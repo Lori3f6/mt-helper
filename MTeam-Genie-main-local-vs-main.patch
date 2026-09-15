@@ -1,0 +1,1820 @@
+diff --git a/README.md b/README.md
+index 2c515fbf8e38d018994b4ed18cd7aa508271252c..9687cf74129315a6946a7059011a9f121c1f6fd9 100644
+--- a/README.md
++++ b/README.md
+@@ -187,6 +187,18 @@ M-Team 精灵包含多个模块，各司其职，共同为您打造高效的 PT
+ 
+ **请仔细阅读每个脚本开头的说明（如果有的话）以了解其具体功能、配置需求和推荐的运行方式。**
+ 
++### 3. 空间回收脚本的单元测试
++
++空间回收相关测试不会连接 qBittorrent，也不会删除真实任务或文件。更新
++`qbittorrent/qbittorrent_space_reclaimer.py` 后，可在项目根目录执行：
++
++```bash
++.venv/bin/python -m unittest discover -s tests -v
++```
++
++测试覆盖 qBittorrent 删除请求格式、HTTP 错误信息、Docker 路径映射、候选
++任务筛选与 LRU 顺序，以及可用空间恢复到阈值以上后立即停止删除的行为。
++
+ ## 部分截图
+ 
+ ![](images/01.png)
+diff --git a/loop_brush.sh b/loop_brush.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..f2bc9e0bb40efc828c279f0692fff5a1e28a1424
+--- /dev/null
++++ b/loop_brush.sh
+@@ -0,0 +1,263 @@
++#!/usr/bin/env bash
++set -u
++
++# 在同一个循环中依次执行空间回收、错误任务恢复和 M-Team 刷流。
++
++PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++BRUSH_SCRIPT="$PROJECT_ROOT/start_brush.sh"
++RECLAIMER_SCRIPT="$PROJECT_ROOT/qbittorrent/qbittorrent_space_reclaimer.py"
++AUTOSTART_SCRIPT="$PROJECT_ROOT/qbittorrent/qbit_error_autostart.py"
++
++# 外层循环默认保持原 loop_brush.sh 的 120 秒间隔。
++SLEEP_INTERVAL=120
++RUN_ONCE=false
++
++# 空间回收默认值。路径和阈值采用本次整合指定的参数。
++RECLAIMER_PATH="/media/ST2000/"
++MIN_FREE_PERCENT="15"
++INACTIVE_HOURS="4"
++RECLAIMER_INTERVAL_HOURS="0.1"
++DRY_RUN=false
++
++# 两个 qBittorrent 辅助功能共用同一套连接参数。
++QBIT_URL_VALUE="${QBIT_URL:-http://127.0.0.1:8080}"
++QBIT_USERNAME_VALUE="${QBIT_USERNAME:-}"
++QBIT_PASSWORD_VALUE="${QBIT_PASSWORD:-}"
++QBIT_API_KEY_VALUE="${QBIT_API_KEY:-}"
++
++usage() {
++  cat <<'EOF'
++用法:
++  ./loop_brush.sh [选项]
++
++循环选项（同时保留 qbit_error_autostart.py 的原参数语义）:
++  --interval SECONDS          每轮间隔秒数（默认: 120）
++  --once                      只执行一轮后退出
++
++自动删除/空间回收选项:
++  --path PATH                 需要监控的磁盘路径
++                              （默认: /media/ST2000/）
++  --min-free-percent PERCENT  可用空间低于或等于此百分比时清理（默认: 15）
++  --inactive-hours HOURS      只删除超过此时长无传输的已完成刷流任务（默认: 4）
++  --interval-hours HOURS      保留的原参数；单次模式下由外层 --interval 统一调度
++  --dry-run                   只显示会删除的任务，不实际删除
++
++qBittorrent 连接选项（两个辅助功能共用）:
++  --url URL                   WebUI 地址（默认: http://127.0.0.1:18080）
++  --username USERNAME         WebUI 用户名（默认: admin）
++  --password PASSWORD         WebUI 密码（默认读取 QBIT_PASSWORD，未设置则为空）
++  --api-key API_KEY           错误任务恢复功能使用的 API Key
++
++其他:
++  -h, --help                  显示帮助
++
++示例:
++  ./loop_brush.sh --path /media/ST2000/ --min-free-percent 15
++  ./loop_brush.sh --interval 60 --username admin --password 'your-password'
++  ./loop_brush.sh --once --dry-run
++EOF
++}
++
++require_value() {
++  if [[ $# -lt 2 ]]; then
++    echo "错误：选项 $1 需要一个值" >&2
++    usage >&2
++    exit 2
++  fi
++}
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --interval)
++      require_value "$@"
++      SLEEP_INTERVAL="$2"
++      shift 2
++      ;;
++    --once)
++      RUN_ONCE=true
++      shift
++      ;;
++    --path)
++      require_value "$@"
++      RECLAIMER_PATH="$2"
++      shift 2
++      ;;
++    --min-free-percent)
++      require_value "$@"
++      MIN_FREE_PERCENT="$2"
++      shift 2
++      ;;
++    --inactive-hours)
++      require_value "$@"
++      INACTIVE_HOURS="$2"
++      shift 2
++      ;;
++    --interval-hours)
++      require_value "$@"
++      RECLAIMER_INTERVAL_HOURS="$2"
++      shift 2
++      ;;
++    --url)
++      require_value "$@"
++      QBIT_URL_VALUE="$2"
++      shift 2
++      ;;
++    --username)
++      require_value "$@"
++      QBIT_USERNAME_VALUE="$2"
++      shift 2
++      ;;
++    --password)
++      require_value "$@"
++      QBIT_PASSWORD_VALUE="$2"
++      shift 2
++      ;;
++    --api-key)
++      require_value "$@"
++      QBIT_API_KEY_VALUE="$2"
++      shift 2
++      ;;
++    --dry-run)
++      DRY_RUN=true
++      shift
++      ;;
++    -h|--help)
++      usage
++      exit 0
++      ;;
++    *)
++      echo "错误：未知选项 $1" >&2
++      usage >&2
++      exit 2
++      ;;
++  esac
++done
++
++if [[ ! "$SLEEP_INTERVAL" =~ ^0*[1-9][0-9]*$ ]]; then
++  echo "错误：--interval 必须是大于或等于 1 的整数秒数" >&2
++  exit 2
++fi
++SLEEP_INTERVAL=$((10#$SLEEP_INTERVAL))
++
++if [[ ! -x "$BRUSH_SCRIPT" ]]; then
++  echo "错误：无法找到或执行 $BRUSH_SCRIPT" >&2
++  exit 1
++fi
++
++for helper_script in "$RECLAIMER_SCRIPT" "$AUTOSTART_SCRIPT"; do
++  if [[ ! -f "$helper_script" ]]; then
++    echo "错误：找不到辅助脚本 $helper_script" >&2
++    exit 1
++  fi
++done
++
++if [[ -n "${PYTHON_BIN:-}" ]]; then
++  PYTHON_EXECUTABLE="$PYTHON_BIN"
++elif [[ -x "$PROJECT_ROOT/.venv/bin/python" ]]; then
++  PYTHON_EXECUTABLE="$PROJECT_ROOT/.venv/bin/python"
++elif command -v python3 >/dev/null 2>&1; then
++  PYTHON_EXECUTABLE="$(command -v python3)"
++else
++  echo "错误：找不到 Python；请设置 PYTHON_BIN 或创建项目 .venv" >&2
++  exit 1
++fi
++
++RECLAIMER_ARGS=(
++  --once
++  --path "$RECLAIMER_PATH"
++  --min-free-percent "$MIN_FREE_PERCENT"
++  --inactive-hours "$INACTIVE_HOURS"
++  --interval-hours "$RECLAIMER_INTERVAL_HOURS"
++  --url "$QBIT_URL_VALUE"
++  --username "$QBIT_USERNAME_VALUE"
++  --password "$QBIT_PASSWORD_VALUE"
++)
++if [[ "$DRY_RUN" == true ]]; then
++  RECLAIMER_ARGS+=(--dry-run)
++fi
++
++AUTOSTART_ARGS=(
++  --once
++  --interval "$SLEEP_INTERVAL"
++  --url "$QBIT_URL_VALUE"
++  --username "$QBIT_USERNAME_VALUE"
++  --password "$QBIT_PASSWORD_VALUE"
++  --api-key "$QBIT_API_KEY_VALUE"
++)
++
++run_step() {
++  local label="$1"
++  shift
++
++  echo ""
++  echo "▶ $label"
++  "$@"
++  local status=$?
++  if [[ $status -ne 0 ]]; then
++    echo "⚠️  $label 执行失败（退出码: ${status}）；本轮继续执行后续功能" >&2
++  else
++    echo "✅ $label 执行完成"
++  fi
++}
++
++STOP_REQUESTED=false
++trap 'STOP_REQUESTED=true' INT TERM
++
++echo "================================"
++echo "启动 MTeam 刷流循环脚本"
++echo "执行间隔: $SLEEP_INTERVAL 秒 ($((SLEEP_INTERVAL / 60)) 分钟)"
++echo "空间监控: ${RECLAIMER_PATH}（最低可用空间: ${MIN_FREE_PERCENT}%）"
++if [[ "$DRY_RUN" == true ]]; then
++  echo "空间回收: DRY RUN（不会实际删除）"
++fi
++echo "================================"
++
++iteration=0
++
++while [[ "$STOP_REQUESTED" == false ]]; do
++  iteration=$((iteration + 1))
++  start_time=$(date '+%Y-%m-%d %H:%M:%S')
++
++  echo ""
++  echo "================================================================================"
++  echo "[循环 #$iteration] 开始执行时间: $start_time"
++  echo "================================================================================"
++
++  # 先腾出空间，再恢复错误任务，最后寻找并添加新种子。
++  run_step "检查磁盘空间并自动回收" \
++    "$PYTHON_EXECUTABLE" "$RECLAIMER_SCRIPT" "${RECLAIMER_ARGS[@]}"
++  if [[ "$STOP_REQUESTED" == true ]]; then
++    break
++  fi
++
++  run_step "自动恢复 qBittorrent 错误任务" \
++    "$PYTHON_EXECUTABLE" "$AUTOSTART_SCRIPT" "${AUTOSTART_ARGS[@]}"
++  if [[ "$STOP_REQUESTED" == true ]]; then
++    break
++  fi
++
++  run_step "执行 MTeam 刷流" bash "$BRUSH_SCRIPT"
++
++  finish_time=$(date '+%Y-%m-%d %H:%M:%S')
++  echo ""
++  echo "================================================================================"
++  echo "✅ 第 #$iteration 轮执行完成"
++  echo "完成时间: $finish_time"
++
++  if [[ "$RUN_ONCE" == true || "$STOP_REQUESTED" == true ]]; then
++    echo "================================================================================"
++    break
++  fi
++
++  next_run_timestamp=$(($(date '+%s') + SLEEP_INTERVAL))
++  next_run_time=$(date -r "$next_run_timestamp" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date -d "@$next_run_timestamp" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "$((SLEEP_INTERVAL / 60)) 分钟后")
++  echo "等待间隔: $SLEEP_INTERVAL 秒"
++  echo "下一次运行: $next_run_time"
++  echo "================================================================================"
++  echo ""
++  echo "⏳ 等待 $SLEEP_INTERVAL 秒后继续执行下一轮..."
++  sleep "$SLEEP_INTERVAL" &
++  wait $!
++done
++
++echo "已停止 MTeam 刷流循环脚本"
+diff --git a/mteam/brush.py b/mteam/brush.py
+index 9bf31f25f3e192ebb300b38a7842d92250c7749f..5408c76e9ec79c0b9328438f8d9998d032f1490f 100644
+--- a/mteam/brush.py
++++ b/mteam/brush.py
+@@ -4,16 +4,19 @@
+ # 描述: 刷流脚本，自动从 MTeam 获取种子并添加到 qBittorrent。
+ 
+ import asyncio
++import argparse
+ import html
+ import json
+ import logging
+ import os
+ import random
+ import re
++import subprocess
+ import sys
+ import time
+ import unicodedata
+ import xml.etree.ElementTree as ET
++from collections.abc import Mapping
+ from datetime import datetime, timedelta
+ from typing import Optional, Dict, Any, List, Union
+ 
+@@ -36,8 +39,11 @@ logger = logging.getLogger(__name__)
+ class Config:
+     """管理脚本的所有配置项。"""
+ 
+-    def __init__(self):
++    def __init__(self, save_torrent_at: Optional[str] = None):
+         logger.info("⚙️ 初始化配置...")
++        self.SAVE_TORRENT_AT: Optional[str] = os.path.abspath(
++            os.path.expanduser(save_torrent_at)
++        ) if save_torrent_at else None
+         self.QBIT_HOST: str = os.environ.get("QBIT_HOST", "localhost")
+         self.QBIT_PORT: int = int(os.environ.get("QBIT_PORT", "8080"))
+        self.QBIT_USERNAME: Optional[str] = os.environ.get("QBIT_USERNAME")
+@@ -54,7 +60,7 @@ class Config:
+         self.DATA_FILE_PATH: str = os.environ.get("DATA_FILE_PATH", "mteam/brush_data.json")
+         self.DISK_SPACE_LIMIT_GB: float = float(os.environ.get("DISK_SPACE_LIMIT_GB", 80))
+         self.MAX_TORRENT_SIZE_GB: float = float(os.environ.get("MAX_TORRENT_SIZE_GB", 30))
+-        self.MIN_TORRENT_SIZE_GB: float = float(os.environ.get("MIN_TORRENT_SIZE_GB", 1))
++        self.MIN_TORRENT_SIZE_GB: float = float(os.environ.get("MIN_TORRENT_SIZE_GB", 0.1))
+         self.SEED_FREE_TIME_HOURS: int = int(os.environ.get("SEED_FREE_TIME_HOURS", 8))
+         self.SEED_PUBLISH_BEFORE_HOURS: int = int(os.environ.get("SEED_PUBLISH_BEFORE_HOURS", 24))
+         self.DOWNLOADERS_TO_SEEDERS_RATIO: float = float(os.environ.get("DOWNLOADERS_TO_SEEDERS_RATIO", 1.0))
+@@ -124,6 +130,10 @@ class QBittorrentManager:
+         self._connect()
+ 
+     def _connect(self) -> None:
++        if self.config.SAVE_TORRENT_AT:
++            os.makedirs(self.config.SAVE_TORRENT_AT, exist_ok=True)
++            logger.info(f"💾 已启用种子文件保存后导入模式，目标目录: {self.config.SAVE_TORRENT_AT}")
++
+         logger.info(f"🔗 尝试连接到 qBittorrent: {self.config.QBIT_HOST}:{self.config.QBIT_PORT}")
+         conn_info = {
+             "host": self.config.QBIT_HOST,
+@@ -159,6 +169,24 @@ class QBittorrentManager:
+                 logger.error(f"⚠️ 从 qBittorrent 注销时发生错误: {e}")
+         self.client = None
+ 
++    @staticmethod
++    def _is_torrent_add_success(response: Any) -> bool:
++        """Support legacy and Web API v2.14+ torrent-add responses."""
++        if response is True or response == "Ok.":
++            return True
++        if not isinstance(response, Mapping):
++            return False
++
++        try:
++            return (
++                int(response.get("success_count", 0)) > 0
++                and int(response.get("failure_count", 0)) == 0
++                and int(response.get("pending_count", 0)) == 0
++                and bool(response.get("added_torrent_ids"))
++            )
++        except (TypeError, ValueError):
++            return False
++
+     def get_free_disk_space(self) -> Optional[int]:
+         if not self.client or not self.client.is_logged_in: return None
+         try:
+@@ -196,6 +224,10 @@ class QBittorrentManager:
+             return None
+ 
+     def add_torrent_by_url(self, torrent_url: str, rename_value: Optional[str] = None) -> bool:
++        if self.config.SAVE_TORRENT_AT:
++            torrent_file = self._download_torrent_file(torrent_url, rename_value)
++            return bool(torrent_file and self._add_torrent_file(torrent_file, rename_value))
++
+         if not self.client or not self.client.is_logged_in: return False
+         params = {
+             'urls': torrent_url,
+@@ -212,7 +244,7 @@ class QBittorrentManager:
+         logger.info(f"➕ 准备向 qBittorrent 添加种子: '{log_name}'")
+         try:
+             response_ok = self.client.torrents_add(**params)
+-            if response_ok == "Ok." or response_ok is True:
++            if self._is_torrent_add_success(response_ok):
+                 logger.info(f"👍 种子 '{log_name}' 添加请求已成功发送到 qBittorrent。")
+                 return True
+             else:
+@@ -245,6 +277,80 @@ class QBittorrentManager:
+             logger.error(f"🚫 通过 URL 添加种子 '{log_name}' 时发生意外错误 ({type(e).__name__}): {e}")
+             return False
+ 
++    def _download_torrent_file(self, torrent_url: str, rename_value: Optional[str]) -> Optional[str]:
++        target_dir = self.config.SAVE_TORRENT_AT
++        if not target_dir:
++            return None
++
++        file_stem = rename_value or f"torrent-{int(time.time())}"
++        safe_file_stem = re.sub(r'[\\/:*?"<>|]', '_', file_stem).strip('. ')
++        safe_file_stem = safe_file_stem.encode("utf-8")[:230].decode("utf-8", errors="ignore")
++        target_path = os.path.join(target_dir, f"{safe_file_stem}.torrent")
++        temp_path = target_path + ".part"
++        logger.info(f"⬇️ 准备用 curl 下载种子文件到: {target_path}")
++        try:
++            result = subprocess.run(
++                ["curl", "--fail", "--location", "--silent", "--show-error",
++                 "--header", "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
++                 "--header", "Accept: application/x-bittorrent,application/octet-stream;q=0.9,*/*;q=0.8",
++                 "--header", "Accept-Language: zh-CN,zh;q=0.9,en;q=0.8",
++                 "--header", "Referer: https://kp.m-team.cc/",
++                 "--output", temp_path, torrent_url],
++                check=False,
++                capture_output=True,
++                text=True,
++            )
++            if result.returncode == 0 and os.path.isfile(temp_path) and os.path.getsize(temp_path) > 0:
++                os.replace(temp_path, target_path)
++                logger.info(f"✅ 种子文件已下载到: {target_path}")
++                return target_path
++
++            if os.path.exists(temp_path):
++                os.remove(temp_path)
++            error_detail = result.stderr.strip() or f"curl 退出码 {result.returncode}"
++            logger.error(f"🚫 下载种子文件失败: {error_detail}")
++            return None
++        except OSError as e:
++            if os.path.exists(temp_path):
++                os.remove(temp_path)
++            logger.error(f"🚫 无法执行 curl 或写入种子文件: {e}")
++            return None
++
++    def _add_torrent_file(self, torrent_file: str, rename_value: Optional[str]) -> bool:
++        if not self.client or not self.client.is_logged_in:
++            return False
++
++        params = {
++            'torrent_files': torrent_file,
++            'save_path': self.config.QBIT_SAVE_PATH,
++            'category': self.config.QBIT_CATEGORY,
++            'tags': self.config.QBIT_TAGS,
++            'is_paused': False,
++            'is_sequential_download': True,
++            'is_first_last_piece_priority': True,
++        }
++        if rename_value:
++            params['rename'] = rename_value
++
++        logger.info(f"➕ 准备将本地种子文件导入 qBittorrent: '{torrent_file}'")
++        try:
++            response_ok = self.client.torrents_add(**params)
++            if self._is_torrent_add_success(response_ok):
++                logger.info(f"✅ 本地种子文件已成功导入 qBittorrent: '{torrent_file}'")
++                return True
++            logger.warning(f"🤔 qBittorrent 导入本地种子文件响应非预期: {response_ok}")
++            return False
++        except APIError as e:
++            error_text = str(e).lower()
++            if "already" in error_text and ("torrent" in error_text or "session" in error_text):
++                logger.info(f"ℹ️ 本地种子文件对应任务已存在于 qBittorrent: '{torrent_file}'")
++                return True
++            logger.error(f"🚫 导入本地种子文件时 API 出错: {e}")
++            return False
++        except Exception as e:
++            logger.error(f"🚫 导入本地种子文件时发生意外错误 ({type(e).__name__}): {e}")
++            return False
++
+ 
+ class TelegramNotifier:
+     def __init__(self, config: Config):
+@@ -683,7 +789,7 @@ class TorrentProcessor:
+             return 0
+ 
+         space_limit_bytes = Utils.convert_gb_to_bytes(self.config.DISK_SPACE_LIMIT_GB)
+-        if current_disk_space <= space_limit_bytes:
++        if current_disk_space <= space_limit_bytes and False:
+             msg = f"初始磁盘空间 ({Utils.format_size(current_disk_space)}) 已低于限制 ({Utils.format_size(space_limit_bytes)})。添加新种子失败。"
+             self.logger.warning(f"📉 {msg}")
+             await self.notifier.send_message(self.notifier.format_script_status("warning_disk_space", details=msg))
+@@ -731,7 +837,7 @@ class TorrentProcessor:
+                         f"📏 种子ID {torrent_id}: RSS大小 {Utils.format_size(rss_torrent_size)} 超出范围 "
+                         f"({Utils.format_size(min_size_bytes)} - {Utils.format_size(max_size_bytes)})。跳过。")
+                     continue
+-                if (current_disk_space - rss_torrent_size) < space_limit_bytes:
++                if (current_disk_space - rss_torrent_size) < space_limit_bytes and False:
+                     self.logger.debug(
+                         f"📉 种子ID {torrent_id}: RSS大小 {Utils.format_size(rss_torrent_size)} 将导致磁盘空间 "
+                         f"({Utils.format_size(current_disk_space - rss_torrent_size)}) 低于限制 "
+@@ -762,7 +868,7 @@ class TorrentProcessor:
+                     {"id": torrent_id, "status": "size_mismatch_api", "time": now_localized.isoformat()})
+                 continue
+ 
+-            if (current_disk_space - api_torrent_size) < space_limit_bytes:
++            if (current_disk_space - api_torrent_size) < space_limit_bytes and False:
+                 self.logger.info(
+                     f"📉 种子ID {torrent_id} ({api_torrent_name}): API大小 {Utils.format_size(api_torrent_size)} "
+                     f"将导致磁盘空间不足。剩余: {Utils.format_size(current_disk_space)}, 限制: {Utils.format_size(space_limit_bytes)}。")
+@@ -792,20 +898,28 @@ class TorrentProcessor:
+ 
+             seeders = details.get("seeders", 0)
+             leechers = details.get("leechers", 0)
+-            if seeders <= 0:
+-                self.logger.debug(f"🌱 种子ID {torrent_id} ({api_torrent_name}): 无(或0)做种者 ({seeders})。跳过。")
+-                self.processed_torrents.append(
+-                    {"id": torrent_id, "status": "no_seeders", "time": now_localized.isoformat()})
+-                continue
+-
+-            current_ls_ratio = (leechers / seeders) if seeders > 0 else float('inf')
+-            if current_ls_ratio < self.config.DOWNLOADERS_TO_SEEDERS_RATIO:
++            # if seeders <= 0:
++            #     self.logger.debug(
++            #         f"🌱 种子ID {torrent_id} ({api_torrent_name}): 无(或0)做种者 ({seeders})。跳过。")
++            #     self.processed_torrents.append(
++            #         {"id": torrent_id, "status": "no_seeders", "time": now_localized.isoformat()})
++            #     continue
++
++            if leechers == 0:
++                current_ls_ratio = 0.0
+                 self.logger.debug(
+-                    f"📊 种子ID {torrent_id} ({api_torrent_name}): L/S比例 ({leechers}/{seeders} = {current_ls_ratio:.2f}) "
+-                    f"低于设定阈值 {self.config.DOWNLOADERS_TO_SEEDERS_RATIO}。跳过。")
+-                self.processed_torrents.append(
+-                    {"id": torrent_id, "status": "ls_ratio_low", "time": now_localized.isoformat()})
+-                continue
++                    f"📊 种子ID {torrent_id} ({api_torrent_name}): 当前无下载者 (L/S = 0/{seeders})，允许继续处理。")
++            else:
++                if seeders == 0:
++                    seeders = 1
++                current_ls_ratio = leechers / seeders
++                if current_ls_ratio < self.config.DOWNLOADERS_TO_SEEDERS_RATIO:
++                    self.logger.debug(
++                        f"📊 种子ID {torrent_id} ({api_torrent_name}): L/S比例 ({leechers}/{seeders} = {current_ls_ratio:.2f}) "
++                        f"低于设定阈值 {self.config.DOWNLOADERS_TO_SEEDERS_RATIO}。跳过。")
++                    self.processed_torrents.append(
++                        {"id": torrent_id, "status": "ls_ratio_low", "time": now_localized.isoformat()})
++                    continue
+ 
+             ls_ratio_str = f"{leechers}/{seeders} = {current_ls_ratio:.2f}"
+             self.logger.info(
+@@ -863,7 +977,7 @@ class TorrentProcessor:
+         return len(self.successfully_added_torrents_info)
+ 
+ 
+-async def main():
++async def main(save_torrent_at: Optional[str] = None):
+     script_start_time = time.monotonic()
+     logger.info(f"🏁 ===== 脚本执行开始: {datetime.now(pytz.utc).isoformat()} =====")
+ 
+@@ -872,7 +986,7 @@ async def main():
+     exit_code = 0
+ 
+     try:
+-        config_instance = Config()
++        config_instance = Config(save_torrent_at=save_torrent_at)
+         notifier_instance = TelegramNotifier(config_instance)
+         # await notifier_instance.send_message(notifier_instance.format_script_status("start"))
+         qbit_manager_instance = QBittorrentManager(config_instance)
+@@ -945,6 +1059,15 @@ async def main():
+ 
+ 
+ if __name__ == "__main__":
++    parser = argparse.ArgumentParser(description="自动筛选并下载 M-Team 种子。")
++    parser.add_argument(
++        "--save_torrent_at", "--save-torrent-at",
++        dest="save_torrent_at",
++        metavar="PATH",
++        help="先将种子文件下载到指定目录，再导入 qBittorrent。",
++    )
++    args = parser.parse_args()
++
+     required_env_vars = ["MT_APIKEY", "MT_RSS_URL_BRUSH", "QBIT_HOST", "QBIT_USERNAME", "QBIT_PASSWORD"]
+     missing_vars = [var for var in required_env_vars if not os.environ.get(var)]
+ 
+@@ -977,4 +1100,4 @@ if __name__ == "__main__":
+         print(warning_msg)
+         logger.warning(warning_msg)
+ 
+-    asyncio.run(main())
++    asyncio.run(main(save_torrent_at=args.save_torrent_at))
+diff --git a/qbittorrent/qbit_error_autostart.py b/qbittorrent/qbit_error_autostart.py
+new file mode 100755
+index 0000000000000000000000000000000000000000..a63b2bfd3b65a4ff2d7cc3e5ee50a9942dfa8d0b
+--- /dev/null
++++ b/qbittorrent/qbit_error_autostart.py
+@@ -0,0 +1,172 @@
++#!/usr/bin/env python3
++"""Automatically force-start errored qBittorrent tasks via the WebUI API."""
++
++from __future__ import annotations
++
++import argparse
++import http.cookiejar
++import json
++import logging
++import os
++import sys
++import time
++from typing import Any
++from urllib.error import HTTPError, URLError
++from urllib.parse import urlencode
++from urllib.request import HTTPCookieProcessor, Request, build_opener
++
++
++# Connection credentials must be supplied through CLI options or environment variables.
++DEFAULT_URL = "http://127.0.0.1:18080"
++DEFAULT_USERNAME = ""
++DEFAULT_PASSWORD = ""
++DEFAULT_API_KEY = ""
++
++
++class QBitClient:
++    def __init__(self, base_url: str, username: str, password: str, api_key: str):
++        self.base_url = base_url.rstrip("/")
++        self.username = username
++        self.password = password
++        self.api_key = api_key
++        self.opener = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
++
++    def _request(
++        self,
++        path: str,
++        form: dict[str, str] | None = None,
++        include_status: bool = False,
++    ) -> str | tuple[int, str]:
++        headers = {"User-Agent": "qbit-error-autostart/1.0"}
++        # qBittorrent's stock WebUI API authenticates with the session cookie.
++        # This header also supports WebUI proxies/extensions configured for API keys.
++        if self.api_key:
++            headers["X-API-Key"] = self.api_key
++
++        data = urlencode(form).encode("utf-8") if form is not None else None
++        if data is not None:
++            headers["Content-Type"] = "application/x-www-form-urlencoded"
++
++        request = Request(f"{self.base_url}{path}", data=data, headers=headers)
++        try:
++            with self.opener.open(request, timeout=20) as response:
++                body = response.read().decode("utf-8", errors="replace")
++                if include_status:
++                    return response.status, body
++                return body
++        except HTTPError as exc:
++            body = exc.read().decode("utf-8", errors="replace")
++            raise RuntimeError(f"HTTP {exc.code} on {path}: {body[:300]}") from exc
++        except URLError as exc:
++            raise RuntimeError(f"Cannot reach qBittorrent WebUI: {exc.reason}") from exc
++
++    def login(self) -> None:
++        status, result = self._request(
++            "/api/v2/auth/login",
++            {"username": self.username, "password": self.password},
++            include_status=True,
++        )
++        result = result.strip()
++        # qBittorrent <= 5.1 returns 200 with "Ok."; qBittorrent 5.2 returns
++        # HTTP 204 with an empty body after setting the SID cookie.
++        if status == 204:
++            return
++        if status != 200 or result.lower() != "ok.":
++            raise RuntimeError(
++                f"WebUI login failed (HTTP {status}): {result or 'empty response'}"
++            )
++
++    def errored_torrents(self) -> list[dict[str, Any]]:
++        response = self._request("/api/v2/torrents/info?filter=errored")
++        torrents = json.loads(response)
++        if not isinstance(torrents, list):
++            raise RuntimeError("Unexpected response from /api/v2/torrents/info")
++        return torrents
++
++    def force_start(self, hashes: list[str]) -> None:
++        if not hashes:
++            return
++
++        joined_hashes = "|".join(hashes)
++        # qBittorrent calls its UI action "Force Start"; setting this flag first
++        # disables queue limits for the task, then /start ensures it is resumed.
++        self._request(
++            "/api/v2/torrents/setForceStart",
++            {"hashes": joined_hashes, "value": "true"},
++        )
++        self._request("/api/v2/torrents/start", {"hashes": joined_hashes})
++
++
++def run_check(client: QBitClient) -> int:
++    torrents = client.errored_torrents()
++    hashes = [torrent.get("hash", "") for torrent in torrents if torrent.get("hash")]
++    if not hashes:
++        logging.info("No errored tasks found.")
++        return 0
++
++    logging.warning("Force-starting %d errored task(s):", len(hashes))
++    for torrent in torrents:
++        logging.warning("  %s (%s)", torrent.get("name", "<unnamed>"), torrent.get("state", "unknown"))
++    client.force_start(hashes)
++    logging.info("Force-start request sent for %d task(s).", len(hashes))
++    return len(hashes)
++
++
++def parse_args() -> argparse.Namespace:
++    parser = argparse.ArgumentParser(
++        description="Force-start qBittorrent tasks whose state is errored."
++    )
++    parser.add_argument(
++        "--once", action="store_true", help="Run one check and then exit."
++    )
++    parser.add_argument(
++        "--interval", type=int, default=60, help="Polling interval in seconds (default: 60)."
++    )
++    parser.add_argument(
++        "--url", default=os.getenv("QBIT_URL", DEFAULT_URL), help="qBittorrent WebUI URL."
++    )
++    parser.add_argument(
++        "--username", default=os.getenv("QBIT_USERNAME", DEFAULT_USERNAME), help="WebUI username."
++    )
++    parser.add_argument(
++        "--password", default=os.getenv("QBIT_PASSWORD", DEFAULT_PASSWORD), help="WebUI password."
++    )
++    parser.add_argument(
++        "--api-key", default=os.getenv("QBIT_API_KEY", DEFAULT_API_KEY), help="optional API key."
++    )
++    return parser.parse_args()
++
++
++def main() -> int:
++    args = parse_args()
++    if args.interval < 1:
++        raise SystemExit("--interval must be at least 1 second")
++
++    client = QBitClient(
++        args.url,
++        args.username,
++        args.password,
++        args.api_key,
++    )
++    logging.basicConfig(
++        level=logging.INFO,
++        format="%(asctime)s %(levelname)s %(message)s",
++    )
++
++    while True:
++        try:
++            client.login()
++            run_check(client)
++        except Exception as exc:  # Keep the monitor alive after a transient failure.
++            logging.error("Check failed: %s", exc)
++            if args.once:
++                return 1
++
++        if args.once:
++            return 0
++        time.sleep(args.interval)
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/qbittorrent/qbittorrent_space_reclaimer.py b/qbittorrent/qbittorrent_space_reclaimer.py
+new file mode 100755
+index 0000000000000000000000000000000000000000..59e490e2e71d6218db1ea8ee422411c15644b887
+--- /dev/null
++++ b/qbittorrent/qbittorrent_space_reclaimer.py
+@@ -0,0 +1,514 @@
++#!/usr/bin/env python3
++"""Reclaim qBittorrent data from a disk when its free space is too low.
++
++The script checks once at start-up and then at the configured interval unless
++``--once`` is used. If free space on the configured volume is below the
++threshold, it removes qBittorrent torrents whose last data transfer happened
++more than the configured inactivity period ago. Only torrents whose content
++path is within the configured volume are removed.
++"""
++
++from __future__ import annotations
++
++import argparse
++import json
++import logging
++import os
++import shutil
++import signal
++import sys
++import time
++import urllib.error
++import urllib.parse
++import urllib.request
++from pathlib import Path
++from typing import Any
++
++
++STOP = False
++SPACE_UPDATE_TIMEOUT_SECONDS = 30
++SPACE_UPDATE_POLL_SECONDS = 1
++TORRENT_REMOVE_TIMEOUT_SECONDS = 10
++CONTENT_REMOVE_TIMEOUT_SECONDS = 5
++REMOVE_POLL_SECONDS = 0.5
++INCOMPLETE_FILE_SUFFIX = ".!qB"
++QBIT_CONTENT_ROOT = Path(os.environ.get("QBIT_CONTENT_ROOT", "/downloads"))
++HOST_CONTENT_ROOT = Path(os.environ.get("HOST_CONTENT_ROOT", "/media/ST2000/PT"))
++SEEDING_STATES = frozenset({"uploading", "stalledUP", "queuedUP", "forcedUP", "pausedUP"})
++
++
++class StopRequested(Exception):
++    """Raised internally to stop a reclamation pass without reporting an error."""
++
++
++def raise_if_stop_requested() -> None:
++    if STOP:
++        raise StopRequested("stop requested")
++
++
++def parse_args() -> argparse.Namespace:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--path", default="/media/ST2000/", help="host volume containing qBittorrent data")
++    parser.add_argument("--min-free-percent", type=float, default=15.0, help="reclaim when free space is below this value")
++    parser.add_argument("--inactive-hours", type=float, default=4.0, help="minimum elapsed time since last transfer")
++    parser.add_argument("--interval-hours", type=float, default=0.1, help="check interval")
++    parser.add_argument("--url", default="http://localhost:18080", help="qBittorrent Web UI URL")
++    parser.add_argument("--username", default=os.getenv("QBIT_USERNAME", ""), help="Web UI username")
++    parser.add_argument("--password", default=os.getenv("QBIT_PASSWORD", ""), help="Web UI password; defaults to empty")
++    parser.add_argument("--category", default=os.getenv("QBIT_CATEGORY", "刷流"), help="only reclaim this qBittorrent category")
++    parser.add_argument("--tags", default=os.getenv("QBIT_TAGS", "刷流"), help="comma-separated qBittorrent tags eligible for reclaim")
++    parser.add_argument("--dry-run", action="store_true", help="log matching torrents without deleting them")
++    parser.add_argument("--once", action="store_true", help="run one check and then exit")
++    return parser.parse_args()
++
++
++class QbittorrentClient:
++    def __init__(self, base_url: str, username: str, password: str) -> None:
++        self.base_url = base_url.rstrip("/")
++        self.username = username
++        self.password = password
++        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
++
++    def _url(self, endpoint: str, query: dict[str, str] | None = None) -> str:
++        url = f"{self.base_url}/api/v2/{endpoint}"
++        if query:
++            url = f"{url}?{urllib.parse.urlencode(query)}"
++        return url
++
++    def _post(
++        self,
++        endpoint: str,
++        data: dict[str, str] | None = None,
++        query: dict[str, str] | None = None,
++    ) -> str:
++        raise_if_stop_requested()
++        payload = urllib.parse.urlencode(data).encode() if data is not None else None
++        request = urllib.request.Request(
++            self._url(endpoint, query),
++            data=payload,
++            method="POST",
++            headers={
++                "Referer": f"{self.base_url}/",
++                "Content-Type": "application/x-www-form-urlencoded",
++            },
++        )
++        try:
++            with self.opener.open(request, timeout=30) as response:
++                return response.read().decode()
++        except urllib.error.HTTPError as exc:
++            detail = exc.read().decode(errors="replace").strip()
++            message = f"qBittorrent request failed: HTTP {exc.code} {exc.reason}"
++            if detail:
++                message = f"{message}: {detail}"
++            raise RuntimeError(message) from exc
++        except urllib.error.URLError as exc:
++            raise RuntimeError(f"qBittorrent request failed: {exc}") from exc
++
++    def _get_json(
++        self, endpoint: str, query: dict[str, str] | None = None
++    ) -> Any:
++        raise_if_stop_requested()
++        request = urllib.request.Request(
++            self._url(endpoint, query),
++            headers={"Referer": f"{self.base_url}/"},
++        )
++        try:
++            with self.opener.open(request, timeout=30) as response:
++                return json.loads(response.read())
++        except urllib.error.HTTPError as exc:
++            detail = exc.read().decode(errors="replace").strip()
++            message = f"could not read qBittorrent response: HTTP {exc.code} {exc.reason}"
++            if detail:
++                message = f"{message}: {detail}"
++            raise RuntimeError(message) from exc
++        except (urllib.error.URLError, json.JSONDecodeError) as exc:
++            raise RuntimeError(f"could not read qBittorrent response: {exc}") from exc
++
++    def login(self) -> None:
++        # qBittorrent can be configured to bypass authentication for localhost.
++        # A successful protected request also establishes the session cookie.
++        request = urllib.request.Request(
++            f"{self.base_url}/api/v2/app/version",
++            headers={"Referer": f"{self.base_url}/"},
++        )
++        try:
++            with self.opener.open(request, timeout=30) as response:
++                version = response.read().decode().strip()
++            logging.info("using qBittorrent local authentication bypass (version %s)", version)
++            return
++        except urllib.error.HTTPError as exc:
++            if exc.code not in (401, 403):
++                raise RuntimeError(f"could not check qBittorrent authentication: HTTP {exc.code}") from exc
++        except urllib.error.URLError as exc:
++            raise RuntimeError(f"qBittorrent request failed: {exc}") from exc
++
++        result = self._post("auth/login", {"username": self.username, "password": self.password})
++        if result.strip() != "Ok.":
++            raise RuntimeError("qBittorrent login was rejected (check --username/--password)")
++
++    def torrents(self) -> list[dict[str, Any]]:
++        data = self._get_json("torrents/info")
++        if not isinstance(data, list):
++            raise RuntimeError("unexpected qBittorrent torrent-list response")
++        return data
++
++    def torrent_files(self, torrent_hash: str) -> list[dict[str, Any]]:
++        data = self._get_json("torrents/files", {"hash": torrent_hash})
++        if not isinstance(data, list):
++            raise RuntimeError("unexpected qBittorrent torrent-files response")
++        return data
++
++    def torrent_exists(self, torrent_hash: str) -> bool:
++        data = self._get_json("torrents/info", {"hashes": torrent_hash})
++        if not isinstance(data, list):
++            raise RuntimeError("unexpected qBittorrent torrent-list response")
++        return any(torrent.get("hash") == torrent_hash for torrent in data)
++
++    def delete_with_files(self, torrent_hash: str) -> None:
++        # qBittorrent 5.2.x requires these POST form fields. Sending them as
++        # query parameters returns HTTP 400 and prevents all reclamation.
++        self._post(
++            "torrents/delete",
++            data={"hashes": torrent_hash, "deleteFiles": "true"},
++        )
++
++
++def is_inside(path: str, root: Path) -> bool:
++    """Return whether a qBittorrent content path is safely under the target volume."""
++    if not path:
++        return False
++    try:
++        Path(path).resolve().relative_to(root)
++        return True
++    except ValueError:
++        return False
++
++
++def path_exists(path: Path) -> bool:
++    """Return True for regular paths and dangling symbolic links."""
++    return path.exists() or path.is_symlink()
++
++
++def map_qbit_path(path: str) -> str:
++    """Map qBittorrent container paths to their host paths."""
++    remote_path = Path(path)
++    try:
++        relative_path = remote_path.relative_to(QBIT_CONTENT_ROOT)
++    except ValueError:
++        return path
++    if ".." in relative_path.parts:
++        return path
++    return str(HOST_CONTENT_ROOT / relative_path)
++
++
++def is_brushing_torrent(torrent: dict[str, Any], category: str, tags: str) -> bool:
++    """Return whether a torrent belongs to the configured brushing workload."""
++    if category and torrent.get("category") == category:
++        return True
++    configured_tags = {tag.strip() for tag in tags.split(",") if tag.strip()}
++    torrent_tags = {
++        tag.strip() for tag in str(torrent.get("tags", "")).split(",") if tag.strip()
++    }
++    return bool(configured_tags & torrent_tags)
++
++
++def lru_timestamp(torrent: dict[str, Any]) -> float | None:
++    """Use last activity, falling back to added time when no activity is recorded."""
++    for key in ("last_activity", "added_on"):
++        value = torrent.get(key)
++        if isinstance(value, (int, float)) and value > 0:
++            return float(value)
++    return None
++
++
++def resolve_tracked_content_paths(
++    client: QbittorrentClient, torrent: dict[str, Any], root: Path
++) -> tuple[list[Path], set[Path]]:
++    """Resolve qBittorrent's file list to existing paths under the target disk.
++
++    The file list is captured before removing the task so a local fallback can
++    remove only files belonging to that torrent if qBittorrent leaves them
++    behind. Broad save directories are never recursively deleted.
++    """
++    raise_if_stop_requested()
++    torrent_hash = str(torrent.get("hash", ""))
++    base_paths: list[Path] = []
++    for key in ("save_path", "download_path"):
++        value = torrent.get(key)
++        if not isinstance(value, str) or not value:
++            continue
++        base = Path(map_qbit_path(value)).resolve()
++        if base == root or is_inside(str(base), root):
++            if base not in base_paths:
++                base_paths.append(base)
++        else:
++            logging.warning("ignoring %s outside monitored volume: %s", key, base)
++
++    tracked_paths: set[Path] = set()
++    for file_info in client.torrent_files(torrent_hash):
++        raise_if_stop_requested()
++        name = file_info.get("name")
++        if not isinstance(name, str) or not name:
++            continue
++        relative_path = Path(name)
++        if relative_path.is_absolute() or ".." in relative_path.parts:
++            logging.warning("ignoring unsafe torrent file path: %s", name)
++            continue
++
++        for base in base_paths:
++            candidate = (base / relative_path).resolve()
++            if not is_inside(str(candidate), root):
++                continue
++            incomplete_candidate = Path(f"{candidate}{INCOMPLETE_FILE_SUFFIX}")
++            if path_exists(candidate):
++                tracked_paths.add(candidate)
++            if path_exists(incomplete_candidate):
++                tracked_paths.add(incomplete_candidate)
++
++    # The content path is authoritative for single-file torrents and for files
++    # whose name was changed after the torrent was added.
++    content_path_value = torrent.get("content_path")
++    if isinstance(content_path_value, str) and content_path_value:
++        content_path = Path(map_qbit_path(content_path_value)).resolve()
++        if (
++            content_path != root
++            and is_inside(str(content_path), root)
++            and (content_path.is_file() or content_path.is_symlink())
++        ):
++            tracked_paths.add(content_path)
++            incomplete_content_path = Path(f"{content_path}{INCOMPLETE_FILE_SUFFIX}")
++            if path_exists(incomplete_content_path):
++                tracked_paths.add(incomplete_content_path)
++
++    return sorted(tracked_paths, key=lambda path: len(path.parts), reverse=True), set(base_paths)
++
++
++def wait_for_torrent_removal(
++    client: QbittorrentClient, torrent_hash: str
++) -> bool:
++    deadline = time.monotonic() + TORRENT_REMOVE_TIMEOUT_SECONDS
++    while time.monotonic() < deadline:
++        raise_if_stop_requested()
++        if not client.torrent_exists(torrent_hash):
++            return True
++        time.sleep(REMOVE_POLL_SECONDS)
++    raise_if_stop_requested()
++    return not client.torrent_exists(torrent_hash)
++
++
++def remaining_paths(paths: list[Path]) -> list[Path]:
++    return [path for path in paths if path_exists(path)]
++
++
++def wait_for_content_removal(paths: list[Path]) -> list[Path]:
++    deadline = time.monotonic() + CONTENT_REMOVE_TIMEOUT_SECONDS
++    remaining = remaining_paths(paths)
++    while remaining and time.monotonic() < deadline:
++        raise_if_stop_requested()
++        time.sleep(REMOVE_POLL_SECONDS)
++        remaining = remaining_paths(paths)
++    raise_if_stop_requested()
++    return remaining
++
++
++def prune_empty_parents(start: Path, root: Path, boundaries: set[Path]) -> None:
++    current = start.resolve()
++    while current != root and current not in boundaries and is_inside(str(current), root):
++        raise_if_stop_requested()
++        try:
++            current.rmdir()
++        except OSError:
++            break
++        current = current.parent
++
++
++def remove_leftover_files(
++    paths: list[Path], root: Path, boundaries: set[Path]
++) -> None:
++    """Permanently remove verified torrent files left behind by qBittorrent."""
++    for path in paths:
++        raise_if_stop_requested()
++        resolved = path.resolve()
++        if resolved == root or not is_inside(str(resolved), root):
++            raise RuntimeError(f"refusing to remove unsafe path: {resolved}")
++        if resolved.is_dir() and not resolved.is_symlink():
++            raise RuntimeError(f"refusing to recursively remove directory: {resolved}")
++        try:
++            resolved.unlink()
++        except FileNotFoundError:
++            continue
++        logging.warning("removed leftover torrent file directly: %s", resolved)
++        prune_empty_parents(resolved.parent, root, boundaries)
++
++
++def delete_torrent_and_data(
++    client: QbittorrentClient, torrent: dict[str, Any], root: Path
++) -> bool:
++    """Delete a task and confirm its tracked data is gone.
++
++    Returns True when the local filesystem fallback was needed.
++    """
++    raise_if_stop_requested()
++    torrent_hash = str(torrent.get("hash", ""))
++    tracked_paths, boundaries = resolve_tracked_content_paths(client, torrent, root)
++    if not tracked_paths:
++        logging.warning(
++            "no existing tracked files were resolved for %r; relying on qBittorrent deletion",
++            torrent.get("name"),
++        )
++
++    client.delete_with_files(torrent_hash)
++    raise_if_stop_requested()
++    if not wait_for_torrent_removal(client, torrent_hash):
++        raise RuntimeError(
++            f"qBittorrent did not remove torrent task {torrent_hash} within "
++            f"{TORRENT_REMOVE_TIMEOUT_SECONDS} seconds"
++        )
++
++    leftovers = wait_for_content_removal(tracked_paths)
++    used_fallback = bool(leftovers)
++    if leftovers:
++        logging.error(
++            "qBittorrent removed task %s but left %d tracked file(s); using safe local fallback",
++            torrent_hash,
++            len(leftovers),
++        )
++        remove_leftover_files(leftovers, root, boundaries)
++        leftovers = remaining_paths(leftovers)
++        if leftovers:
++            raise RuntimeError(
++                "downloaded data still exists after fallback: "
++                + ", ".join(str(path) for path in leftovers[:5])
++            )
++    return used_fallback
++
++
++def free_percent(path: Path) -> float:
++    usage = shutil.disk_usage(path)
++    return usage.free / usage.total * 100
++
++
++def wait_for_space_update(path: Path, previous_percentage: float) -> float:
++    """Wait briefly for an asynchronous torrent deletion to reach the filesystem."""
++    raise_if_stop_requested()
++    deadline = time.monotonic() + SPACE_UPDATE_TIMEOUT_SECONDS
++    percentage = free_percent(path)
++    while percentage <= previous_percentage and time.monotonic() < deadline:
++        raise_if_stop_requested()
++        time.sleep(SPACE_UPDATE_POLL_SECONDS)
++        percentage = free_percent(path)
++    raise_if_stop_requested()
++    return percentage
++
++
++def reclaim(args: argparse.Namespace) -> None:
++    raise_if_stop_requested()
++    root = Path(args.path).resolve()
++    if not root.is_dir():
++        raise RuntimeError(f"volume path is not a directory: {root}")
++    percentage = free_percent(root)
++    logging.info("free space on %s: %.2f%%", root, percentage)
++    if percentage > args.min_free_percent:
++        return
++
++    client = QbittorrentClient(args.url, args.username, args.password)
++    client.login()
++    raise_if_stop_requested()
++    now = time.time()
++    inactive_seconds = args.inactive_hours * 3600
++    candidates: list[tuple[float, dict[str, Any]]] = []
++    for torrent in client.torrents():
++        raise_if_stop_requested()
++        if not is_brushing_torrent(torrent, args.category, args.tags):
++            continue
++        progress = torrent.get("progress")
++        if not isinstance(progress, (int, float)) or progress < 1.0:
++            continue
++        if torrent.get("state") not in SEEDING_STATES:
++            continue
++
++        last_activity = lru_timestamp(torrent)
++        raw_content_path = torrent.get("content_path", "")
++        content_path = map_qbit_path(raw_content_path) if isinstance(raw_content_path, str) else ""
++        torrent_hash = torrent.get("hash", "")
++        if last_activity is None or not torrent_hash or now - last_activity < inactive_seconds:
++            continue
++        if not is_inside(content_path, root):
++            logging.warning("skipping %r: content path is outside %s (%s)", torrent.get("name"), root, content_path)
++            continue
++        candidates.append((last_activity, torrent))
++
++    if not candidates:
++        logging.warning("free space is below %.2f%%, but no inactive torrents qualify", args.min_free_percent)
++        return
++
++    logging.warning("free space is below %.2f%%; %d inactive completed brushing torrent(s) qualify", args.min_free_percent, len(candidates))
++    for last_activity, torrent in sorted(candidates, key=lambda item: item[0]):
++        raise_if_stop_requested()
++        percentage = free_percent(root)
++        if percentage > args.min_free_percent:
++            logging.info("free space has recovered to %.2f%%; stopping deletion", percentage)
++            break
++        age_hours = (now - last_activity) / 3600
++        name = torrent.get("name", torrent["hash"])
++        if args.dry_run:
++            logging.warning("DRY RUN: would delete %r (inactive %.1f hours)", name, age_hours)
++        else:
++            percentage_before_deletion = percentage
++            used_fallback = delete_torrent_and_data(client, torrent, root)
++            deletion_method = "qBittorrent API + local fallback" if used_fallback else "qBittorrent API"
++            logging.warning(
++                "confirmed deletion of %r and its downloaded files via %s (inactive %.1f hours)",
++                name,
++                deletion_method,
++                age_hours,
++            )
++            percentage = wait_for_space_update(root, percentage_before_deletion)
++            logging.info("free space after deleting %r: %.2f%%", name, percentage)
++            if percentage > args.min_free_percent:
++                logging.info("free space has recovered to %.2f%%; stopping deletion", percentage)
++                break
++
++
++def request_stop(_signum: int, _frame: Any) -> None:
++    global STOP
++    STOP = True
++    raise StopRequested("stop requested by signal")
++
++
++def main() -> int:
++    args = parse_args()
++    if not 0 < args.min_free_percent < 100:
++        raise SystemExit("--min-free-percent must be between 0 and 100")
++    if args.inactive_hours < 0 or args.interval_hours <= 0:
++        raise SystemExit("--inactive-hours must be non-negative and --interval-hours must be positive")
++    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
++    signal.signal(signal.SIGINT, request_stop)
++    signal.signal(signal.SIGTERM, request_stop)
++
++    try:
++        while not STOP:
++            try:
++                reclaim(args)
++            except StopRequested:
++                logging.info("stop requested; ending space reclamation")
++                break
++            except Exception as exc:  # Keep the hourly monitor alive after a transient API/mount error.
++                logging.exception("check failed: %s", exc)
++                if args.once:
++                    return 1
++            if STOP or args.once:
++                break
++            deadline = time.monotonic() + args.interval_hours * 3600
++            while not STOP:
++                remaining = deadline - time.monotonic()
++                if remaining <= 0:
++                    break
++                time.sleep(min(5, remaining))
++    except StopRequested:
++        logging.info("stop requested; ending space reclamation")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/qbittorrent/run_tasks_cleanup.sh b/qbittorrent/run_tasks_cleanup.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..4bef2cfb0bd1be3a5ab7cdf7b550bbc880b76e83
+--- /dev/null
++++ b/qbittorrent/run_tasks_cleanup.sh
+@@ -0,0 +1,62 @@
++#!/usr/bin/env bash
++set -euo pipefail
++
++# 启动 qBittorrent 智能清理脚本的 shell 启动脚本
++# 该脚本会每分钟执行一次 tasks_cleanup.py，并传入必要环境变量
++
++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++PARENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
++
++# 优先使用上一级目录 M-team-genie-main 的虚拟环境 Python
++if [ -x "$PARENT_DIR/venv/bin/python" ]; then
++  PYTHON="$PARENT_DIR/venv/bin/python"
++elif [ -x "$PARENT_DIR/.venv/bin/python" ]; then
++  PYTHON="$PARENT_DIR/.venv/bin/python"
++else
++  PYTHON="python3"
++  echo "[WARN] 未找到上一级目录的虚拟环境，使用系统 python3 作为后备。"
++fi
++
++# ========== 必要环境变量 ==========
++# 请根据自己的 qBittorrent Web UI 配置修改以下值
++export QBIT_HOST="http://localhost"
++export QBIT_PORT="58080"
++export QBIT_USERNAME
++export QBIT_PASSWORD
++
++# ========== 可选配置 ==========
++# 如果 qBittorrent Web UI 使用 HTTPS 且证书无效，请设置为 false
++export QBIT_VERIFY_CERT="True"
++
++# 如果希望先测试而不执行实际删除操作，可改为 True
++export DRY_RUN="True"
++
++# Telegram 通知配置（可选）
++export TG_BOT_TOKEN_MONITOR=""
++export TG_CHAT_ID=""
++
++# 任务分类/标签自定义（可选）
++export BRUSHING_CATEGORIES="刷流"
++export BRUSHING_TAGS="刷流"
++# export NON_BRUSHING_CATEGORIES="keep,collection,archive,电影,电视剧,音乐,纪录片,动漫,儿童,其他,成人,音乐视频"
++# export NON_BRUSHING_TAGS="personal,archive_manual"
++# export FREELEECH_TAGS="freeleech,FL,FreeLeech"
++
++# 监控数据保存路径（相对于本脚本工作目录）
++export MONITOR_FILE_PATH="mteam/delete_record_data.json"
++
++# 日志等级，可选: DEBUG, INFO, WARNING, ERROR
++export LOG_LEVEL="INFO"
++
++# ========== 运行循环 ==========
++cd "$SCRIPT_DIR"
++
++echo "[$(date '+%F %T')] 启动 qBittorrent 清理脚本，工作目录: $SCRIPT_DIR"
++
++echo "按 Ctrl+C 停止。"
++while true; do
++  echo "[$(date '+%F %T')] 开始执行 tasks_cleanup.py"
++  "$PYTHON" "tasks_cleanup.py"
++  echo "[$(date '+%F %T')] 执行完成，等待 60 秒后下一次运行。"
++  sleep 60
++ done
+diff --git a/qbittorrent/tasks_cleanup.py b/qbittorrent/tasks_cleanup.py
+index 5bf89c3b1908cfed7e8eefe10308fc66ad122fa5..74ae74c714ac1f608999fee9257afbfb5894e89c 100644
+--- a/qbittorrent/tasks_cleanup.py
++++ b/qbittorrent/tasks_cleanup.py
+@@ -141,9 +141,12 @@ def get_torrent_type_and_freeleech(torrent, config_dict: dict) -> tuple[str, boo
+     is_freeleech = False
+     torrent_tags_list = [tag.strip() for tag in torrent.tags.split(',') if tag.strip()] if torrent.tags else []
+ 
++    # 先判定 Freeleech 标签，因为 Freeleech 任务通常也应按刷流任务处理
+     if any(tag in config_dict["FREELEECH_TAGS"] for tag in torrent_tags_list):
+         is_freeleech = True
+ 
++    # 分类逻辑优先判断非刷流类别，再判断刷流类别
++    # 这里使用 qBittorrent 的 category 和 tags 两个维度进行匹配
+     if torrent.category and torrent.category in config_dict["NON_BRUSHING_CATEGORIES"]:
+         category_type = "non_brushing"
+     elif any(tag in config_dict["NON_BRUSHING_TAGS"] for tag in torrent_tags_list):
+@@ -153,6 +156,7 @@ def get_torrent_type_and_freeleech(torrent, config_dict: dict) -> tuple[str, boo
+     elif any(tag in config_dict["BRUSHING_TAGS"] for tag in torrent_tags_list):
+         category_type = "brushing"
+ 
++    # 如果任务未被明确分类，但含有 Freeleech 标签，则默认归为刷流任务
+     if is_freeleech and category_type == "unclassified":
+         category_type = "brushing"
+         logger.debug(f"任务 '{torrent.name}' 被标记为 Freeleech 且未分类，将按“刷流”类型处理。")
+@@ -325,6 +329,7 @@ def main():
+         # - TorrentStates.UPLOADING: 正在上传
+         # - TorrentStates.FORCED_UPLOAD: 强制上传
+         # - TorrentStates.STALLED_UPLOAD: 停止上传/做种 (已完成)
++        # 这些状态下的任务不应被误判为停滞或过期，故在本轮直接跳过处理
+         seeding_states = [
+             TorrentStates.UPLOADING,
+             TorrentStates.FORCED_UPLOAD,
+@@ -340,7 +345,10 @@ def main():
+             if is_in_seeding_state:
+                 reasons_to_skip.append(f"状态为〔做种中〕: {torrent.state}")
+             
+-            logger.info(f"⏭️ 跳过任务 '{torrent.name}' ({torrent.hash}): {'; '.join(reasons_to_skip)}.")
++            logger.info(
++                f"⏭️ 跳过任务 '{torrent.name if len(torrent.name) <= 20 else torrent.name[:14] + torrent.name[-6:]}' "
++                f"({torrent.hash if len(torrent.hash) <= 14 else torrent.hash[:10] + torrent.hash[-4:]}): {'; '.join(reasons_to_skip)}."
++            )
+             
+             # 如果此任务之前在监控数据中，将其移除，因为它现在被优先跳过处理
+             if torrent.hash in monitoring_data:
+@@ -354,6 +362,7 @@ def main():
+         category_type, is_freeleech = get_torrent_type_and_freeleech(torrent, CONFIG)
+         torrent_handled_this_cycle = False
+ 
++        # 根据分类走不同的处理路径：非刷流任务更谨慎，刷流任务则有更严格的停滞/荣退逻辑
+         if category_type == "non_brushing":
+             if torrent.state_enum in (TorrentStates.ERROR, TorrentStates.MISSING_FILES, TorrentStates.UNKNOWN):
+                 reason = f"非刷流任务处于错误状态 '{torrent.state}'"
+@@ -367,6 +376,7 @@ def main():
+                 actions_this_run["monitored_removed"] += 1
+ 
+         elif category_type == "brushing":
++            # 刷流任务的错误状态直接删除，并且删除文件，避免占用做种空间
+             if torrent.state_enum in (TorrentStates.ERROR, TorrentStates.MISSING_FILES, TorrentStates.UNKNOWN):
+                 reason = f"刷流任务处于严重错误状态 '{torrent.state}'"
+                 if delete_torrent_action(qb, torrent.hash, torrent.name, delete_files=True, dry_run=CONFIG["DRY_RUN"],
+@@ -379,7 +389,7 @@ def main():
+ 
+             effective_state = None
+             # 注意: 此处的 STALLED_UPLOAD 是指任务完成下载后的做种停滞，与上面跳过条件中的 is_in_seeding_state 不同
+-            # is_in_seeding_state 用于初始跳过，这里的 effective_state 用于监控那些 *不活跃* 的做种任务
++            # is_in_seeding_state 用于初始跳过，这里的 effective_state 用于监控那些 *不活跃* 的任务状态
+             if torrent.state_enum == TorrentStates.STALLED_UPLOAD: # 明确指做种停滞
+                  effective_state = TorrentStates.STALLED_UPLOAD.value # 使用 .value 获取字符串表示
+             elif torrent.state_enum == TorrentStates.PAUSED_UPLOAD: # 明确指做种暂停
+@@ -416,7 +426,10 @@ def main():
+                     deletion_reason = ""
+                     current_monitor_threshold_minutes = CONFIG["USELESS_STATE_MONITOR_DURATION_MINUTES"]
+ 
+-                    # 检查 effective_state 是否是表示做种停滞的状态
++                    # 监控阈值根据任务类型和是否有下载者调整：
++                    # - 默认状态使用 USELESS_STATE_MONITOR_DURATION_MINUTES
++                    # - 非 FL 且有下载者时使用 STALLED_WITH_LEECHERS_MONITOR_DURATION_MINUTES
++                    # - FL 且无下载者时使用 FREELEECH_STALLED_NO_LEECHERS_MONITOR_DURATION_MINUTES
+                     if effective_state in (TorrentStates.STALLED_UPLOAD.value, STATE_UPLOADING_ZERO_SPEED, TorrentStates.PAUSED_UPLOAD.value):
+                         if monitored_entry['is_freeleech']:
+                             if torrent.num_leechs == 0: # 仅当没有下载者时，FL任务的停滞才使用更长的监控时间
+@@ -438,6 +451,19 @@ def main():
+                             torrent_handled_this_cycle = True
+                             del monitoring_data[torrent.hash]
+                             actions_this_run["monitored_removed"] += 1
++                    elif time_since_added_seconds >= (24 * 60 * 60) and effective_state in (
++                            TorrentStates.STALLED_DOWNLOAD.value, STATE_DOWNLOADING_ZERO_SPEED):
++                        deletion_reason = (
++                            f"已添加超过24小时且状态为{torrent.state}，视为删除候选。"
++                        )
++                        if delete_torrent_action(qb, torrent.hash, torrent.name, delete_files=True,
++                                                 dry_run=CONFIG["DRY_RUN"], reason=deletion_reason,
++                                                 tg_report_list=telegram_report_items):
++                            actions_this_run["deleted"] += 1
++                            torrent_handled_this_cycle = True
++                            if torrent.hash in monitoring_data:
++                                del monitoring_data[torrent.hash]
++                                actions_this_run["monitored_removed"] += 1
+             else: # 任务状态良好 (不是上述定义的 effective_state)
+                 if torrent.hash in monitoring_data:
+                     logger.info(f"🟢 任务 '{torrent.name}' ({torrent.hash}) 当前状态 '{torrent.state}' 良好或不符合监控条件。从监控列表中移除。")
+@@ -445,7 +471,7 @@ def main():
+                     actions_this_run["monitored_removed"] += 1
+ 
+                 # 只有在任务未因监控被删除，且状态良好时，才考虑荣退逻辑
+-                # 并且，荣退逻辑只针对正在上传或强制上传的任务 (即活跃的做种任务)
++                # 荣退逻辑只针对正在上传或强制上传的活跃做种任务，避免对停滞或下载状态任务误判
+                 if not torrent_handled_this_cycle and torrent.state_enum in (TorrentStates.UPLOADING,
+                                                                              TorrentStates.FORCED_UPLOAD):
+                     seeding_time_days = torrent.seeding_time / (60 * 60 * 24) if torrent.seeding_time else 0
+@@ -456,6 +482,7 @@ def main():
+                     retirement_reason = ""
+ 
+                     if not is_freeleech:
++                        # 对非 Freeleech 任务，符合高分享率且低需求或长时间无活动的种子可以执行荣退
+                         if (torrent.ratio >= CONFIG["RETIREMENT_MIN_RATIO"] and
+                                 torrent.num_leechs <= CONFIG["RETIREMENT_LOW_DEMAND_LEECHERS"] and
+                                 seeding_time_days >= CONFIG["RETIREMENT_MIN_SEEDING_DAYS"]):
+diff --git a/reannounce.py b/reannounce.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8d7912f7e3957c5cf909a742d8761b4e02af60ad
+--- /dev/null
++++ b/reannounce.py
+@@ -0,0 +1,28 @@
++import os
++import qbittorrentapi
++
++
++qbit_host = os.environ.get("QBIT_URL") or os.environ.get("QBIT_HOST")
++qbit_username = os.environ.get("QBIT_USERNAME")
++qbit_password = os.environ.get("QBIT_PASSWORD")
++missing = [
++    name
++    for name, value in (
++        ("QBIT_URL or QBIT_HOST", qbit_host),
++        ("QBIT_USERNAME", qbit_username),
++        ("QBIT_PASSWORD", qbit_password),
++    )
++    if not value
++]
++if missing:
++    raise SystemExit(f"请设置环境变量: {', '.join(missing)}")
++
++qbt = qbittorrentapi.Client(
++    host=qbit_host,
++    username=qbit_username,
++    password=qbit_password
++
++)
++
++qbt.auth_log_in()
++
++
++for torrent in qbt.torrents_info():
++
++    # 判断 seeder 是否小于 peer，且活跃时间不超过 6 小时
++    if torrent.num_seeds < torrent.num_leechs:
++        if hasattr(torrent, 'time_active') and torrent.time_active > 6 * 3600:
++            print(f"跳过 reannounce: {torrent.name}，active time={torrent.time_active}s 已超过 6 小时")
++            continue
++
++        try:
++
++            torrent.reannounce()
++            print(f"Reannounce:\t({torrent.progress * 100:.2f}%)\t{torrent.name}")
++
++        except Exception as e:
++
++            print(e)
+\ No newline at end of file
+diff --git a/requirements.txt b/requirements.txt
+index bd974d7a154a8e12e6bf23fe59629cda548aca76..8e10c1650e57ce6c54b8d5495f192105edbf352c 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -7,8 +7,8 @@ pillow~=11.2.1
+ python-dateutil~=2.9.0.post0
+ python-dotenv~=1.1.0
+ pytz~=2025.2
+-qbittorrent-api~=2025.5.0
++qbittorrent-api~=2026.8.1
+ requests~=2.32.3
+ six~=1.17.0
+ urllib3~=2.4.0
+-python-telegram-bot~=22.1
+\ No newline at end of file
++python-telegram-bot~=22.1
+diff --git a/start_brush.sh b/start_brush.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..fead1573fd3866a830ec3a3cae8f926995ce2398
+--- /dev/null
++++ b/start_brush.sh
+@@ -0,0 +1,73 @@
++#!/usr/bin/env bash
++set -euo pipefail
++
++# 启动 MTeam 刷流脚本
++# 运行前可直接在终端 export 环境变量，也可在本脚本中填写默认值。
++
++PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++VENV_PATH="$PROJECT_ROOT/.venv"
++PYTHON_BASE="/usr/bin/python3.13"
++
++if [[ ! -d "$VENV_PATH" ]]; then
++  if [[ -x "$PYTHON_BASE" ]]; then
++    echo "虚拟环境 .venv 不存在，正在使用 $PYTHON_BASE 创建 .venv ..."
++    "$PYTHON_BASE" -m venv "$VENV_PATH"
++  else
++    echo "错误：未找到虚拟环境 .venv，且 $PYTHON_BASE 不可用。"
++    echo "请先安装 Python 3，然后重新运行。"
++    exit 1
++  fi
++fi
++
++if [[ ! -x "$VENV_PATH/bin/python" ]]; then
++  echo "错误：虚拟环境中的 Python 可执行文件不存在或不可执行。"
++  exit 1
++fi
++
++source "$VENV_PATH/bin/activate"
++
++# 必要配置：如果外部已经定义，则不会覆盖。
++: "${MT_APIKEY:=}"
++: "${MT_RSS_URL_BRUSH:=0}"
++: "${QBIT_HOST:=localhost}"
++: "${QBIT_PORT:=18080}"
++: "${QBIT_USERNAME:=}"
++: "${QBIT_PASSWORD:=}"
++
++export QBIT_SAVE_PATH="/downloads"
++export MIN_TORRENT_SIZE_GB="0.1"
++export MT_APIKEY
++export MT_RSS_URL_BRUSH
++export QBIT_HOST
++export QBIT_PORT
++export QBIT_USERNAME
++export QBIT_PASSWORD
++
++# 可选配置。取消注释并根据需求修改值。
++# export TG_BOT_TOKEN_MONITOR=""
++# export TG_CHAT_ID=""
++# export QBIT_TAGS="刷流"
++# export QBIT_CATEGORY="刷流"
++# export QBIT_SAVE_PATH="/downloads"
++# export MT_HOST="https://api.m-team.cc"
++# export DATA_FILE_PATH="mteam/brush_data.json"
++# export DISK_SPACE_LIMIT_GB="80"
++export MAX_TORRENT_SIZE_GB="150"
++# export MIN_TORRENT_SIZE_GB="1"
++# export SEED_FREE_TIME_HOURS="8"
++# export SEED_PUBLISH_BEFORE_HOURS="24"
++# export DOWNLOADERS_TO_SEEDERS_RATIO="1.0"
++export USE_IPV6_DOWNLOAD="True"
++export MAX_UNFINISHED_DOWNLOADS="500"
++export API_REQUEST_DELAY_MIN="3"
++export API_REQUEST_DELAY_MAX="5"
++
++if [[ -z "$MT_APIKEY" || -z "$MT_RSS_URL_BRUSH" || -z "$QBIT_HOST" || -z "$QBIT_USERNAME" || -z "$QBIT_PASSWORD" ]]; then
++  echo "错误：必要环境变量未设置。请设置 MT_APIKEY、MT_RSS_URL_BRUSH、QBIT_HOST、QBIT_USERNAME 和 QBIT_PASSWORD。"
++  echo "你可以在脚本里填入默认值，或在运行前 export 这些变量。"
++  exit 1
++fi
++
++cd "$PROJECT_ROOT"
++"$VENV_PATH/bin/python" mteam/brush.py --save_torrent_at "$HOME/downloads/mteam-torrents"
++# "$VENV_PATH/bin/python" reannounce.py
+diff --git a/tests/test_qbittorrent_space_reclaimer.py b/tests/test_qbittorrent_space_reclaimer.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..13cdae776161464c22bcc00dc01719f1d10f8cb8
+--- /dev/null
++++ b/tests/test_qbittorrent_space_reclaimer.py
+@@ -0,0 +1,199 @@
++"""Unit tests for the qBittorrent space reclaimer.
++
++These tests never connect to qBittorrent or delete real files.  Network calls,
++disk-space readings and deletion operations are replaced with fakes.
++"""
++
++from __future__ import annotations
++
++import io
++import tempfile
++import time
++import unittest
++from pathlib import Path
++from unittest.mock import Mock, patch
++from urllib.error import HTTPError
++
++from qbittorrent import qbittorrent_space_reclaimer as reclaimer
++
++
++class SpaceReclaimerTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self.original_stop = reclaimer.STOP
++        reclaimer.STOP = False
++
++    def tearDown(self) -> None:
++        reclaimer.STOP = self.original_stop
++
++    def test_delete_request_uses_post_form_fields(self) -> None:
++        client = reclaimer.QbittorrentClient("http://qbit.invalid", "", "")
++        client._post = Mock()  # type: ignore[method-assign]
++
++        client.delete_with_files("a" * 40)
++
++        client._post.assert_called_once_with(  # type: ignore[attr-defined]
++            "torrents/delete",
++            data={"hashes": "a" * 40, "deleteFiles": "true"},
++        )
++
++    def test_http_error_includes_qbittorrent_response_detail(self) -> None:
++        client = reclaimer.QbittorrentClient("http://qbit.invalid", "", "")
++        client.opener.open = Mock(  # type: ignore[method-assign]
++            side_effect=HTTPError(
++                "http://qbit.invalid/api/v2/torrents/delete",
++                400,
++                "Bad Request",
++                None,
++                io.BytesIO(b"Missing required parameters: hashes, deleteFiles"),
++            )
++        )
++
++        with self.assertRaisesRegex(
++            RuntimeError, r"HTTP 400 Bad Request: Missing required parameters"
++        ):
++            client._post("torrents/delete", query={"hashes": "a" * 40})
++
++    def test_container_path_maps_only_from_downloads_root(self) -> None:
++        with (
++            patch.object(reclaimer, "QBIT_CONTENT_ROOT", Path("/downloads")),
++            patch.object(reclaimer, "HOST_CONTENT_ROOT", Path("/media/ST2000/PT")),
++        ):
++            self.assertEqual(
++                reclaimer.map_qbit_path("/downloads/release/video.mkv"),
++                "/media/ST2000/PT/release/video.mkv",
++            )
++            self.assertEqual(
++                reclaimer.map_qbit_path("/outside/video.mkv"),
++                "/outside/video.mkv",
++            )
++            self.assertEqual(
++                reclaimer.map_qbit_path("/downloads/../outside/video.mkv"),
++                "/downloads/../outside/video.mkv",
++            )
++
++    def test_resolved_files_are_limited_to_monitored_root(self) -> None:
++        with tempfile.TemporaryDirectory() as temporary_directory:
++            root = Path(temporary_directory).resolve()
++            tracked = root / "release" / "video.mkv"
++            tracked.parent.mkdir()
++            tracked.touch()
++            client = Mock()
++            client.torrent_files.return_value = [
++                {"name": "release/video.mkv"},
++                {"name": "../outside.mkv"},
++                {"name": "/absolute.mkv"},
++            ]
++            torrent = {
++                "hash": "a" * 40,
++                "save_path": "/downloads",
++                "content_path": "/downloads/release/video.mkv",
++            }
++
++            with (
++                patch.object(reclaimer, "QBIT_CONTENT_ROOT", Path("/downloads")),
++                patch.object(reclaimer, "HOST_CONTENT_ROOT", root),
++            ):
++                paths, boundaries = reclaimer.resolve_tracked_content_paths(client, torrent, root)
++
++            self.assertEqual(paths, [tracked])
++            self.assertEqual(boundaries, {root})
++            self.assertTrue(all(reclaimer.is_inside(str(path), root) for path in paths))
++
++    def test_brushing_match_and_lru_fallback(self) -> None:
++        self.assertTrue(reclaimer.is_brushing_torrent({"category": "刷流"}, "刷流", ""))
++        self.assertTrue(reclaimer.is_brushing_torrent({"tags": "影视, 刷流"}, "", "刷流,保种"))
++        self.assertFalse(reclaimer.is_brushing_torrent({"category": "其他", "tags": "影视"}, "刷流", "刷流"))
++        self.assertEqual(reclaimer.lru_timestamp({"last_activity": 0, "added_on": 123}), 123.0)
++
++    def test_stop_request_interrupts_wait_immediately(self) -> None:
++        with self.assertRaises(reclaimer.StopRequested):
++            reclaimer.request_stop(2, None)
++
++        with self.assertRaises(reclaimer.StopRequested):
++            reclaimer.wait_for_space_update(Path("/unused"), 10.0)
++
++    def test_main_exits_cleanly_when_reclaim_is_interrupted(self) -> None:
++        args = Mock(min_free_percent=15.0, inactive_hours=4.0, interval_hours=0.1, once=False)
++
++        with (
++            patch.object(reclaimer, "parse_args", return_value=args),
++            patch.object(reclaimer.signal, "signal"),
++            patch.object(
++                reclaimer,
++                "reclaim",
++                side_effect=lambda _args: reclaimer.request_stop(2, None),
++            ),
++        ):
++            self.assertEqual(reclaimer.main(), 0)
++
++    def test_reclaim_deletes_lru_candidate_once_then_stops_at_threshold(self) -> None:
++        now = time.time()
++        torrents = [
++            {
++                "hash": f"{index:040x}",
++                "name": f"candidate-{index}",
++                "category": "刷流",
++                "tags": "刷流",
++                "progress": 1.0,
++                "state": "stalledUP",
++                "last_activity": now - age_hours * 3600,
++                "content_path": f"/downloads/candidate-{index}.mkv",
++            }
++            for index, age_hours in enumerate((5, 9, 13))
++        ]
++        torrents.extend(
++            [
++                {
++                    "hash": "d" * 40,
++                    "name": "unfinished",
++                    "category": "刷流",
++                    "progress": 0.9,
++                    "state": "downloading",
++                    "last_activity": now - 20 * 3600,
++                    "content_path": "/downloads/unfinished.mkv",
++                },
++                {
++                    "hash": "e" * 40,
++                    "name": "not-brushing",
++                    "category": "其他",
++                    "progress": 1.0,
++                    "state": "stalledUP",
++                    "last_activity": now - 20 * 3600,
++                    "content_path": "/downloads/not-brushing.mkv",
++                },
++            ]
++        )
++        fake_client = Mock()
++        fake_client.torrents.return_value = torrents
++
++        with tempfile.TemporaryDirectory() as temporary_directory:
++            root = Path(temporary_directory).resolve()
++            args = Mock(
++                path=str(root),
++                min_free_percent=15.0,
++                inactive_hours=4.0,
++                url="http://qbit.invalid",
++                username="",
++                password="",
++                category="刷流",
++                tags="刷流",
++                dry_run=False,
++            )
++            with (
++                patch.object(reclaimer, "QBIT_CONTENT_ROOT", Path("/downloads")),
++                patch.object(reclaimer, "HOST_CONTENT_ROOT", root),
++                patch.object(reclaimer, "QbittorrentClient", return_value=fake_client),
++                patch.object(reclaimer, "free_percent", return_value=10.0),
++                patch.object(reclaimer, "wait_for_space_update", return_value=16.0),
++                patch.object(reclaimer, "delete_torrent_and_data", return_value=False) as delete,
++            ):
++                reclaimer.reclaim(args)
++
++        fake_client.login.assert_called_once_with()
++        delete.assert_called_once()
++        deleted_torrent = delete.call_args.args[1]
++        self.assertEqual(deleted_torrent["name"], "candidate-2")
++
++
++if __name__ == "__main__":
++    unittest.main()

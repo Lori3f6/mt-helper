@@ -4,16 +4,19 @@
 # 描述: 刷流脚本，自动从 MTeam 获取种子并添加到 qBittorrent。
 
 import asyncio
+import argparse
 import html
 import json
 import logging
 import os
 import random
 import re
+import subprocess
 import sys
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List, Union
 
@@ -36,12 +39,15 @@ logger = logging.getLogger(__name__)
 class Config:
     """管理脚本的所有配置项。"""
 
-    def __init__(self):
+    def __init__(self, save_torrent_at: Optional[str] = None):
         logger.info("⚙️ 初始化配置...")
+        self.SAVE_TORRENT_AT: Optional[str] = os.path.abspath(
+            os.path.expanduser(save_torrent_at)
+        ) if save_torrent_at else None
         self.QBIT_HOST: str = os.environ.get("QBIT_HOST", "localhost")
         self.QBIT_PORT: int = int(os.environ.get("QBIT_PORT", "8080"))
-        self.QBIT_USERNAME: str = os.environ.get("QBIT_USERNAME", "admin")
-        self.QBIT_PASSWORD: str = os.environ.get("QBIT_PASSWORD", "adminadmin")
+        self.QBIT_USERNAME: Optional[str] = os.environ.get("QBIT_USERNAME")
+        self.QBIT_PASSWORD: Optional[str] = os.environ.get("QBIT_PASSWORD")
         qbit_tags_str: str = os.environ.get("QBIT_TAGS", "刷流")
         self.QBIT_TAGS: List[str] = [tag.strip() for tag in qbit_tags_str.split(',') if tag.strip()]
         self.QBIT_CATEGORY: str = os.environ.get("QBIT_CATEGORY", "刷流")
@@ -54,7 +60,7 @@ class Config:
         self.DATA_FILE_PATH: str = os.environ.get("DATA_FILE_PATH", "mteam/brush_data.json")
         self.DISK_SPACE_LIMIT_GB: float = float(os.environ.get("DISK_SPACE_LIMIT_GB", 80))
         self.MAX_TORRENT_SIZE_GB: float = float(os.environ.get("MAX_TORRENT_SIZE_GB", 30))
-        self.MIN_TORRENT_SIZE_GB: float = float(os.environ.get("MIN_TORRENT_SIZE_GB", 1))
+        self.MIN_TORRENT_SIZE_GB: float = float(os.environ.get("MIN_TORRENT_SIZE_GB", 0.1))
         self.SEED_FREE_TIME_HOURS: int = int(os.environ.get("SEED_FREE_TIME_HOURS", 8))
         self.SEED_PUBLISH_BEFORE_HOURS: int = int(os.environ.get("SEED_PUBLISH_BEFORE_HOURS", 24))
         self.DOWNLOADERS_TO_SEEDERS_RATIO: float = float(os.environ.get("DOWNLOADERS_TO_SEEDERS_RATIO", 1.0))
@@ -75,6 +81,10 @@ class Config:
             critical_missing.append("MTeam API密钥 (MT_APIKEY)")
         if not self.MT_RSS_URL_BRUSH:
             critical_missing.append("MTeam RSS订阅URL (MT_RSS_URL_BRUSH)")
+        if not self.QBIT_USERNAME:
+            critical_missing.append("qBittorrent用户名 (QBIT_USERNAME)")
+        if not self.QBIT_PASSWORD:
+            critical_missing.append("qBittorrent密码 (QBIT_PASSWORD)")
 
         if critical_missing:
             error_msg = "、".join(critical_missing) + " 未设置。脚本无法运行。"
@@ -124,6 +134,10 @@ class QBittorrentManager:
         self._connect()
 
     def _connect(self) -> None:
+        if self.config.SAVE_TORRENT_AT:
+            os.makedirs(self.config.SAVE_TORRENT_AT, exist_ok=True)
+            logger.info(f"💾 已启用种子文件保存后导入模式，目标目录: {self.config.SAVE_TORRENT_AT}")
+
         logger.info(f"🔗 尝试连接到 qBittorrent: {self.config.QBIT_HOST}:{self.config.QBIT_PORT}")
         conn_info = {
             "host": self.config.QBIT_HOST,
@@ -158,6 +172,24 @@ class QBittorrentManager:
             except Exception as e:
                 logger.error(f"⚠️ 从 qBittorrent 注销时发生错误: {e}")
         self.client = None
+
+    @staticmethod
+    def _is_torrent_add_success(response: Any) -> bool:
+        """Support legacy and Web API v2.14+ torrent-add responses."""
+        if response is True or response == "Ok.":
+            return True
+        if not isinstance(response, Mapping):
+            return False
+
+        try:
+            return (
+                int(response.get("success_count", 0)) > 0
+                and int(response.get("failure_count", 0)) == 0
+                and int(response.get("pending_count", 0)) == 0
+                and bool(response.get("added_torrent_ids"))
+            )
+        except (TypeError, ValueError):
+            return False
 
     def get_free_disk_space(self) -> Optional[int]:
         if not self.client or not self.client.is_logged_in: return None
@@ -196,6 +228,10 @@ class QBittorrentManager:
             return None
 
     def add_torrent_by_url(self, torrent_url: str, rename_value: Optional[str] = None) -> bool:
+        if self.config.SAVE_TORRENT_AT:
+            torrent_file = self._download_torrent_file(torrent_url, rename_value)
+            return bool(torrent_file and self._add_torrent_file(torrent_file, rename_value))
+
         if not self.client or not self.client.is_logged_in: return False
         params = {
             'urls': torrent_url,
@@ -212,7 +248,7 @@ class QBittorrentManager:
         logger.info(f"➕ 准备向 qBittorrent 添加种子: '{log_name}'")
         try:
             response_ok = self.client.torrents_add(**params)
-            if response_ok == "Ok." or response_ok is True:
+            if self._is_torrent_add_success(response_ok):
                 logger.info(f"👍 种子 '{log_name}' 添加请求已成功发送到 qBittorrent。")
                 return True
             else:
@@ -243,6 +279,80 @@ class QBittorrentManager:
             return False
         except Exception as e:
             logger.error(f"🚫 通过 URL 添加种子 '{log_name}' 时发生意外错误 ({type(e).__name__}): {e}")
+            return False
+
+    def _download_torrent_file(self, torrent_url: str, rename_value: Optional[str]) -> Optional[str]:
+        target_dir = self.config.SAVE_TORRENT_AT
+        if not target_dir:
+            return None
+
+        file_stem = rename_value or f"torrent-{int(time.time())}"
+        safe_file_stem = re.sub(r'[\\/:*?"<>|]', '_', file_stem).strip('. ')
+        safe_file_stem = safe_file_stem.encode("utf-8")[:230].decode("utf-8", errors="ignore")
+        target_path = os.path.join(target_dir, f"{safe_file_stem}.torrent")
+        temp_path = target_path + ".part"
+        logger.info(f"⬇️ 准备用 curl 下载种子文件到: {target_path}")
+        try:
+            result = subprocess.run(
+                ["curl", "--fail", "--location", "--silent", "--show-error",
+                 "--header", "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+                 "--header", "Accept: application/x-bittorrent,application/octet-stream;q=0.9,*/*;q=0.8",
+                 "--header", "Accept-Language: zh-CN,zh;q=0.9,en;q=0.8",
+                 "--header", "Referer: https://kp.m-team.cc/",
+                 "--output", temp_path, torrent_url],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode == 0 and os.path.isfile(temp_path) and os.path.getsize(temp_path) > 0:
+                os.replace(temp_path, target_path)
+                logger.info(f"✅ 种子文件已下载到: {target_path}")
+                return target_path
+
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            error_detail = result.stderr.strip() or f"curl 退出码 {result.returncode}"
+            logger.error(f"🚫 下载种子文件失败: {error_detail}")
+            return None
+        except OSError as e:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            logger.error(f"🚫 无法执行 curl 或写入种子文件: {e}")
+            return None
+
+    def _add_torrent_file(self, torrent_file: str, rename_value: Optional[str]) -> bool:
+        if not self.client or not self.client.is_logged_in:
+            return False
+
+        params = {
+            'torrent_files': torrent_file,
+            'save_path': self.config.QBIT_SAVE_PATH,
+            'category': self.config.QBIT_CATEGORY,
+            'tags': self.config.QBIT_TAGS,
+            'is_paused': False,
+            'is_sequential_download': True,
+            'is_first_last_piece_priority': True,
+        }
+        if rename_value:
+            params['rename'] = rename_value
+
+        logger.info(f"➕ 准备将本地种子文件导入 qBittorrent: '{torrent_file}'")
+        try:
+            response_ok = self.client.torrents_add(**params)
+            if self._is_torrent_add_success(response_ok):
+                logger.info(f"✅ 本地种子文件已成功导入 qBittorrent: '{torrent_file}'")
+                return True
+            logger.warning(f"🤔 qBittorrent 导入本地种子文件响应非预期: {response_ok}")
+            return False
+        except APIError as e:
+            error_text = str(e).lower()
+            if "already" in error_text and ("torrent" in error_text or "session" in error_text):
+                logger.info(f"ℹ️ 本地种子文件对应任务已存在于 qBittorrent: '{torrent_file}'")
+                return True
+            logger.error(f"🚫 导入本地种子文件时 API 出错: {e}")
+            return False
+        except Exception as e:
+            logger.error(f"🚫 导入本地种子文件时发生意外错误 ({type(e).__name__}): {e}")
             return False
 
 
@@ -683,7 +793,7 @@ class TorrentProcessor:
             return 0
 
         space_limit_bytes = Utils.convert_gb_to_bytes(self.config.DISK_SPACE_LIMIT_GB)
-        if current_disk_space <= space_limit_bytes:
+        if current_disk_space <= space_limit_bytes and False:
             msg = f"初始磁盘空间 ({Utils.format_size(current_disk_space)}) 已低于限制 ({Utils.format_size(space_limit_bytes)})。添加新种子失败。"
             self.logger.warning(f"📉 {msg}")
             await self.notifier.send_message(self.notifier.format_script_status("warning_disk_space", details=msg))
@@ -731,7 +841,7 @@ class TorrentProcessor:
                         f"📏 种子ID {torrent_id}: RSS大小 {Utils.format_size(rss_torrent_size)} 超出范围 "
                         f"({Utils.format_size(min_size_bytes)} - {Utils.format_size(max_size_bytes)})。跳过。")
                     continue
-                if (current_disk_space - rss_torrent_size) < space_limit_bytes:
+                if (current_disk_space - rss_torrent_size) < space_limit_bytes and False:
                     self.logger.debug(
                         f"📉 种子ID {torrent_id}: RSS大小 {Utils.format_size(rss_torrent_size)} 将导致磁盘空间 "
                         f"({Utils.format_size(current_disk_space - rss_torrent_size)}) 低于限制 "
@@ -762,7 +872,7 @@ class TorrentProcessor:
                     {"id": torrent_id, "status": "size_mismatch_api", "time": now_localized.isoformat()})
                 continue
 
-            if (current_disk_space - api_torrent_size) < space_limit_bytes:
+            if (current_disk_space - api_torrent_size) < space_limit_bytes and False:
                 self.logger.info(
                     f"📉 种子ID {torrent_id} ({api_torrent_name}): API大小 {Utils.format_size(api_torrent_size)} "
                     f"将导致磁盘空间不足。剩余: {Utils.format_size(current_disk_space)}, 限制: {Utils.format_size(space_limit_bytes)}。")
@@ -792,20 +902,28 @@ class TorrentProcessor:
 
             seeders = details.get("seeders", 0)
             leechers = details.get("leechers", 0)
-            if seeders <= 0:
-                self.logger.debug(f"🌱 种子ID {torrent_id} ({api_torrent_name}): 无(或0)做种者 ({seeders})。跳过。")
-                self.processed_torrents.append(
-                    {"id": torrent_id, "status": "no_seeders", "time": now_localized.isoformat()})
-                continue
+            # if seeders <= 0:
+            #     self.logger.debug(
+            #         f"🌱 种子ID {torrent_id} ({api_torrent_name}): 无(或0)做种者 ({seeders})。跳过。")
+            #     self.processed_torrents.append(
+            #         {"id": torrent_id, "status": "no_seeders", "time": now_localized.isoformat()})
+            #     continue
 
-            current_ls_ratio = (leechers / seeders) if seeders > 0 else float('inf')
-            if current_ls_ratio < self.config.DOWNLOADERS_TO_SEEDERS_RATIO:
+            if leechers == 0:
+                current_ls_ratio = 0.0
                 self.logger.debug(
-                    f"📊 种子ID {torrent_id} ({api_torrent_name}): L/S比例 ({leechers}/{seeders} = {current_ls_ratio:.2f}) "
-                    f"低于设定阈值 {self.config.DOWNLOADERS_TO_SEEDERS_RATIO}。跳过。")
-                self.processed_torrents.append(
-                    {"id": torrent_id, "status": "ls_ratio_low", "time": now_localized.isoformat()})
-                continue
+                    f"📊 种子ID {torrent_id} ({api_torrent_name}): 当前无下载者 (L/S = 0/{seeders})，允许继续处理。")
+            else:
+                if seeders == 0:
+                    seeders = 1
+                current_ls_ratio = leechers / seeders
+                if current_ls_ratio < self.config.DOWNLOADERS_TO_SEEDERS_RATIO:
+                    self.logger.debug(
+                        f"📊 种子ID {torrent_id} ({api_torrent_name}): L/S比例 ({leechers}/{seeders} = {current_ls_ratio:.2f}) "
+                        f"低于设定阈值 {self.config.DOWNLOADERS_TO_SEEDERS_RATIO}。跳过。")
+                    self.processed_torrents.append(
+                        {"id": torrent_id, "status": "ls_ratio_low", "time": now_localized.isoformat()})
+                    continue
 
             ls_ratio_str = f"{leechers}/{seeders} = {current_ls_ratio:.2f}"
             self.logger.info(
@@ -863,7 +981,7 @@ class TorrentProcessor:
         return len(self.successfully_added_torrents_info)
 
 
-async def main():
+async def main(save_torrent_at: Optional[str] = None):
     script_start_time = time.monotonic()
     logger.info(f"🏁 ===== 脚本执行开始: {datetime.now(pytz.utc).isoformat()} =====")
 
@@ -872,7 +990,7 @@ async def main():
     exit_code = 0
 
     try:
-        config_instance = Config()
+        config_instance = Config(save_torrent_at=save_torrent_at)
         notifier_instance = TelegramNotifier(config_instance)
         # await notifier_instance.send_message(notifier_instance.format_script_status("start"))
         qbit_manager_instance = QBittorrentManager(config_instance)
@@ -945,6 +1063,15 @@ async def main():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="自动筛选并下载 M-Team 种子。")
+    parser.add_argument(
+        "--save_torrent_at", "--save-torrent-at",
+        dest="save_torrent_at",
+        metavar="PATH",
+        help="先将种子文件下载到指定目录，再导入 qBittorrent。",
+    )
+    args = parser.parse_args()
+
     required_env_vars = ["MT_APIKEY", "MT_RSS_URL_BRUSH", "QBIT_HOST", "QBIT_USERNAME", "QBIT_PASSWORD"]
     missing_vars = [var for var in required_env_vars if not os.environ.get(var)]
 
@@ -977,4 +1104,4 @@ if __name__ == "__main__":
         print(warning_msg)
         logger.warning(warning_msg)
 
-    asyncio.run(main())
+    asyncio.run(main(save_torrent_at=args.save_torrent_at))

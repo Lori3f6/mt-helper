@@ -99,8 +99,8 @@ class Config:
         logger.info("⚙️ 初始化配置信息...")
         self.QBIT_HOST: str = os.environ.get("QBIT_HOST", "localhost")
         self.QBIT_PORT: int = int(os.environ.get("QBIT_PORT", "8080"))
-        self.QBIT_USERNAME: str = os.environ.get("QBIT_USERNAME", "admin")
-        self.QBIT_PASSWORD: str = os.environ.get("QBIT_PASSWORD", "adminadmin")
+        self.QBIT_USERNAME: Optional[str] = os.environ.get("QBIT_USERNAME")
+        self.QBIT_PASSWORD: Optional[str] = os.environ.get("QBIT_PASSWORD")
         self.QBIT_DEFAULT_CATEGORY_FOR_MT: str = os.environ.get("QBIT_DEFAULT_CATEGORY_FOR_MT", "M-Team-DL")
         tags_str: str = os.environ.get("QBIT_DEFAULT_TAGS_FOR_MT", "TG机器人")
         self.QBIT_DEFAULT_TAGS_FOR_MT: List[str] = [tag.strip() for tag in tags_str.split(',') if tag.strip()]

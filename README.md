@@ -119,14 +119,14 @@ M-Team 精灵包含多个模块，各司其职，共同为您打造高效的 PT 
 
     | 环境变量名                     | 描述                                                                  | 示例值                                         |
     | ------------------------------ | --------------------------------------------------------------------- | ---------------------------------------------- |
-    | `TG_BOT_TOKEN`                 | 您的 Telegram Bot 的 Token (从 BotFather 获取)                        | `123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11`    |
+    | `TG_BOT_TOKEN`                 | 您的 Telegram Bot 的 Token (从 BotFather 获取)                        | 请通过环境变量设置                         |
     | `TG_ALLOWED_CHAT_IDS`          | 允许使用此 Bot 的 Telegram 用户或群组的 Chat ID (多个用逗号 `,` 分隔) | `123456789,987654321`                          |
-    | `MT_APIKEY`                    | 您在 M-Team 站点的 API 密钥 (通常在个人控制面板获取)                  | `your_mteam_api_key_here`                      |
+    | `MT_APIKEY`                    | 您在 M-Team 站点的 API 密钥 (通常在个人控制面板获取)                  | 请通过环境变量设置                         |
     | `MT_HOST`                      | M-Team API 服务器地址 (通常默认为 `https://api.m-team.cc` 即可)       | `https://api.m-team.cc`                        |
     | `QBIT_HOST`                    | 您的 qBittorrent WebUI 地址                                           | `http://localhost` 或 `https://qb.example.com` |
     | `QBIT_PORT`                    | qBittorrent WebUI 端口                                                | `8080`                                         |
-    | `QBIT_USERNAME`                | qBittorrent WebUI 登录用户名                                          | `admin`                                        |
-    | `QBIT_PASSWORD`                | qBittorrent WebUI 登录密码                                            | `your_qb_password`                             |
+    | `QBIT_USERNAME`                | qBittorrent WebUI 登录用户名                                          | 请通过环境变量设置                         |
+    | `QBIT_PASSWORD`                | qBittorrent WebUI 登录密码                                            | 请通过环境变量设置                         |
     | `QBIT_DEFAULT_CATEGORY_FOR_MT` | (可选) M-Team 助手添加种子到 qB 时的默认分类名                        | `MTeam-Auto`                                   |
     | `QBIT_DEFAULT_TAGS_FOR_MT`     | (可选) M-Team 助手添加种子到 qB 时的默认标签 (多个用逗号分隔)         | `PT,Telegram下载`                              |
     | `USE_IPV6_DOWNLOAD`            | (可选) M-Team 助手是否优先使用 IPv6 下载种子文件 (`True` 或 `False`)  | `False`                                        |
@@ -186,6 +186,18 @@ M-Team 精灵包含多个模块，各司其职，共同为您打造高效的 PT 
     * 其他脚本 (如 `brush.py`, `tasks_cleanup.py`) 可能适合通过定时任务（如 Linux 的 `cron`，Windows 的“任务计划程序”，或青龙面板的定时任务功能）周期性执行。例如，每隔几小时运行一次刷流脚本，或每天凌晨运行一次任务清理脚本。
 
 **请仔细阅读每个脚本开头的说明（如果有的话）以了解其具体功能、配置需求和推荐的运行方式。**
+
+### 3. 空间回收脚本的单元测试
+
+空间回收相关测试不会连接 qBittorrent，也不会删除真实任务或文件。更新
+`qbittorrent/qbittorrent_space_reclaimer.py` 后，可在项目根目录执行：
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+测试覆盖 qBittorrent 删除请求格式、HTTP 错误信息、Docker 路径映射、候选
+任务筛选与 LRU 顺序，以及可用空间恢复到阈值以上后立即停止删除的行为。
 
 ## 部分截图
 

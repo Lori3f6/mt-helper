@@ -141,9 +141,12 @@ def get_torrent_type_and_freeleech(torrent, config_dict: dict) -> tuple[str, boo
     is_freeleech = False
     torrent_tags_list = [tag.strip() for tag in torrent.tags.split(',') if tag.strip()] if torrent.tags else []
 
+    # 先判定 Freeleech 标签，因为 Freeleech 任务通常也应按刷流任务处理
     if any(tag in config_dict["FREELEECH_TAGS"] for tag in torrent_tags_list):
         is_freeleech = True
 
+    # 分类逻辑优先判断非刷流类别，再判断刷流类别
+    # 这里使用 qBittorrent 的 category 和 tags 两个维度进行匹配
     if torrent.category and torrent.category in config_dict["NON_BRUSHING_CATEGORIES"]:
         category_type = "non_brushing"
     elif any(tag in config_dict["NON_BRUSHING_TAGS"] for tag in torrent_tags_list):
@@ -153,6 +156,7 @@ def get_torrent_type_and_freeleech(torrent, config_dict: dict) -> tuple[str, boo
     elif any(tag in config_dict["BRUSHING_TAGS"] for tag in torrent_tags_list):
         category_type = "brushing"
 
+    # 如果任务未被明确分类，但含有 Freeleech 标签，则默认归为刷流任务
     if is_freeleech and category_type == "unclassified":
         category_type = "brushing"
         logger.debug(f"任务 '{torrent.name}' 被标记为 Freeleech 且未分类，将按“刷流”类型处理。")
@@ -325,6 +329,7 @@ def main():
         # - TorrentStates.UPLOADING: 正在上传
         # - TorrentStates.FORCED_UPLOAD: 强制上传
         # - TorrentStates.STALLED_UPLOAD: 停止上传/做种 (已完成)
+        # 这些状态下的任务不应被误判为停滞或过期，故在本轮直接跳过处理
         seeding_states = [
             TorrentStates.UPLOADING,
             TorrentStates.FORCED_UPLOAD,
@@ -340,7 +345,10 @@ def main():
             if is_in_seeding_state:
                 reasons_to_skip.append(f"状态为〔做种中〕: {torrent.state}")
             
-            logger.info(f"⏭️ 跳过任务 '{torrent.name}' ({torrent.hash}): {'; '.join(reasons_to_skip)}.")
+            logger.info(
+                f"⏭️ 跳过任务 '{torrent.name if len(torrent.name) <= 20 else torrent.name[:14] + torrent.name[-6:]}' "
+                f"({torrent.hash if len(torrent.hash) <= 14 else torrent.hash[:10] + torrent.hash[-4:]}): {'; '.join(reasons_to_skip)}."
+            )
             
             # 如果此任务之前在监控数据中，将其移除，因为它现在被优先跳过处理
             if torrent.hash in monitoring_data:
@@ -354,6 +362,7 @@ def main():
         category_type, is_freeleech = get_torrent_type_and_freeleech(torrent, CONFIG)
         torrent_handled_this_cycle = False
 
+        # 根据分类走不同的处理路径：非刷流任务更谨慎，刷流任务则有更严格的停滞/荣退逻辑
         if category_type == "non_brushing":
             if torrent.state_enum in (TorrentStates.ERROR, TorrentStates.MISSING_FILES, TorrentStates.UNKNOWN):
                 reason = f"非刷流任务处于错误状态 '{torrent.state}'"
@@ -367,6 +376,7 @@ def main():
                 actions_this_run["monitored_removed"] += 1
 
         elif category_type == "brushing":
+            # 刷流任务的错误状态直接删除，并且删除文件，避免占用做种空间
             if torrent.state_enum in (TorrentStates.ERROR, TorrentStates.MISSING_FILES, TorrentStates.UNKNOWN):
                 reason = f"刷流任务处于严重错误状态 '{torrent.state}'"
                 if delete_torrent_action(qb, torrent.hash, torrent.name, delete_files=True, dry_run=CONFIG["DRY_RUN"],
@@ -379,7 +389,7 @@ def main():
 
             effective_state = None
             # 注意: 此处的 STALLED_UPLOAD 是指任务完成下载后的做种停滞，与上面跳过条件中的 is_in_seeding_state 不同
-            # is_in_seeding_state 用于初始跳过，这里的 effective_state 用于监控那些 *不活跃* 的做种任务
+            # is_in_seeding_state 用于初始跳过，这里的 effective_state 用于监控那些 *不活跃* 的任务状态
             if torrent.state_enum == TorrentStates.STALLED_UPLOAD: # 明确指做种停滞
                  effective_state = TorrentStates.STALLED_UPLOAD.value # 使用 .value 获取字符串表示
             elif torrent.state_enum == TorrentStates.PAUSED_UPLOAD: # 明确指做种暂停
@@ -416,7 +426,10 @@ def main():
                     deletion_reason = ""
                     current_monitor_threshold_minutes = CONFIG["USELESS_STATE_MONITOR_DURATION_MINUTES"]
 
-                    # 检查 effective_state 是否是表示做种停滞的状态
+                    # 监控阈值根据任务类型和是否有下载者调整：
+                    # - 默认状态使用 USELESS_STATE_MONITOR_DURATION_MINUTES
+                    # - 非 FL 且有下载者时使用 STALLED_WITH_LEECHERS_MONITOR_DURATION_MINUTES
+                    # - FL 且无下载者时使用 FREELEECH_STALLED_NO_LEECHERS_MONITOR_DURATION_MINUTES
                     if effective_state in (TorrentStates.STALLED_UPLOAD.value, STATE_UPLOADING_ZERO_SPEED, TorrentStates.PAUSED_UPLOAD.value):
                         if monitored_entry['is_freeleech']:
                             if torrent.num_leechs == 0: # 仅当没有下载者时，FL任务的停滞才使用更长的监控时间
@@ -438,6 +451,19 @@ def main():
                             torrent_handled_this_cycle = True
                             del monitoring_data[torrent.hash]
                             actions_this_run["monitored_removed"] += 1
+                    elif time_since_added_seconds >= (24 * 60 * 60) and effective_state in (
+                            TorrentStates.STALLED_DOWNLOAD.value, STATE_DOWNLOADING_ZERO_SPEED):
+                        deletion_reason = (
+                            f"已添加超过24小时且状态为{torrent.state}，视为删除候选。"
+                        )
+                        if delete_torrent_action(qb, torrent.hash, torrent.name, delete_files=True,
+                                                 dry_run=CONFIG["DRY_RUN"], reason=deletion_reason,
+                                                 tg_report_list=telegram_report_items):
+                            actions_this_run["deleted"] += 1
+                            torrent_handled_this_cycle = True
+                            if torrent.hash in monitoring_data:
+                                del monitoring_data[torrent.hash]
+                                actions_this_run["monitored_removed"] += 1
             else: # 任务状态良好 (不是上述定义的 effective_state)
                 if torrent.hash in monitoring_data:
                     logger.info(f"🟢 任务 '{torrent.name}' ({torrent.hash}) 当前状态 '{torrent.state}' 良好或不符合监控条件。从监控列表中移除。")
@@ -445,7 +471,7 @@ def main():
                     actions_this_run["monitored_removed"] += 1
 
                 # 只有在任务未因监控被删除，且状态良好时，才考虑荣退逻辑
-                # 并且，荣退逻辑只针对正在上传或强制上传的任务 (即活跃的做种任务)
+                # 荣退逻辑只针对正在上传或强制上传的活跃做种任务，避免对停滞或下载状态任务误判
                 if not torrent_handled_this_cycle and torrent.state_enum in (TorrentStates.UPLOADING,
                                                                              TorrentStates.FORCED_UPLOAD):
                     seeding_time_days = torrent.seeding_time / (60 * 60 * 24) if torrent.seeding_time else 0
@@ -456,6 +482,7 @@ def main():
                     retirement_reason = ""
 
                     if not is_freeleech:
+                        # 对非 Freeleech 任务，符合高分享率且低需求或长时间无活动的种子可以执行荣退
                         if (torrent.ratio >= CONFIG["RETIREMENT_MIN_RATIO"] and
                                 torrent.num_leechs <= CONFIG["RETIREMENT_LOW_DEMAND_LEECHERS"] and
                                 seeding_time_days >= CONFIG["RETIREMENT_MIN_SEEDING_DAYS"]):
