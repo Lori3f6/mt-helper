@@ -2,8 +2,11 @@
 *.json
 *_log*
 *.json.*
+*.sqlite3
+*.sqlite3-*
 
 /notify.py
 /ql_sample.js
 /ql_sample.py
 /sendNotify.js
+/reference

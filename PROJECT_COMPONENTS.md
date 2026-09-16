@@ -37,9 +37,11 @@ qBittorrent 运维脚本 ──────────────────�
 ├── loop_brush.sh                      # 综合调度：空间回收→错误恢复→刷流
 ├── start_brush.sh                     # 刷流启动包装脚本
 ├── reannounce.py                      # 对符合条件的任务执行 reannounce
+├── start_web.sh                       # 本地网页服务启动脚本
 ├── mteam/                             # M-Team RSS/API 相关脚本
 ├── qbittorrent/                       # qBittorrent 管理、清理和调速脚本
 ├── telegram/                          # Telegram 机器人和新闻推送脚本
+├── webapp/                             # 独立本地网页服务
 ├── tests/                             # 自动化测试
 ├── tmp/                               # 临时目录，目前仅保留 .gitkeep
 └── .venv/                             # 本地 Python 虚拟环境，不属于业务源码
@@ -56,6 +58,7 @@ qBittorrent 运维脚本 ──────────────────�
 | `MTeam-Genie-main-local-vs-main.patch` | 一份功能变更补丁归档，记录空间回收、错误恢复、调度和刷流增强等改动；不需要直接运行。 |
 | `loop_brush.sh` | 将多个自动化步骤组合成一个可循环执行的任务。 |
 | `start_brush.sh` | 初始化刷流运行环境、导出非敏感默认配置并启动 `mteam/brush.py`。 |
+| `start_web.sh` | 使用项目虚拟环境启动独立本地网页服务。 |
 | `reannounce.py` | 使用 qBittorrent API 对“下载者多于做种者且活跃时间不超过 6 小时”的任务调用 `reannounce()`。 |
 
 ### 3.1 `loop_brush.sh`
@@ -86,6 +89,36 @@ qBittorrent 运维脚本 ──────────────────�
 - 以 `--save_torrent_at` 模式启动 `mteam/brush.py`，将下载到的 `.torrent` 文件保存到 `$HOME/downloads/mteam-torrents` 后再导入 qBittorrent。
 
 该脚本没有保存凭据；运行前必须在当前 shell、服务管理器或定时任务中设置环境变量。
+
+### 3.4 `webapp/`：独立网页管理入口
+
+网页服务不导入 Telegram Bot 模块，使用标准库 HTTP 服务和原生 HTML/CSS/JavaScript 实现，默认监听 `127.0.0.1:8765`。
+
+| 文件 | 作用 |
+| --- | --- |
+| `webapp/backend.py` | 本地设置存储、qBittorrent Web API 适配、M-Team API/RSS/考核接口适配，以及搜索、添加、分类和删除等业务操作。 |
+| `webapp/brush.py` | SQLite 刷流状态、每分钟任务指标和刷流日志、RSS 筛选、优惠排序、种子下载、qBittorrent 导入、任务同步、保种清理和后台周期调度。 |
+| `webapp/server.py` | 路由和 HTTP JSON 接口，提供页面、静态文件及 `/api/*` 服务。 |
+| `webapp/templates/index.html` | 任务管理、M-Team 搜索、刷流设置和连接设置四个页面区域。已隐藏“订阅剧集”。 |
+| `webapp/static/app.js` | 前端请求、分页、表格/搜索结果渲染、设置保存和连通性测试交互。 |
+| `webapp/static/app.css` | 简洁的响应式布局和表单、表格、提示样式。 |
+| `webapp/__init__.py` | 标记 `webapp` 为 Python 包。 |
+
+网页功能对应关系：
+
+- 任务管理：对应 Telegram 的 `/qbtasks`、`/listcats`、修改分类和删除任务。
+- 刷流：后台按设置周期读取刷流 RSS，筛选免费种子并导入 qBittorrent；SQLite 默认保存于 `tmp/brush_state.sqlite3`。
+- 刷流日志：每次刷流周期都保存一条周期记录，新增和删除任务另保存任务级记录；首页默认显示最近 24 小时并支持分页，日志默认保留 30 天，可在刷流设置中调整。
+- 保种清理：每分钟读取 qBittorrent 任务状态，只处理 `brush_torrents` 中登记的刷流任务。任务完成且达到最小保种时间后，下载人数/做种人数比例低于阈值或最近一小时上传增量低于阈值时删除；未完成任务还会按未完成下载超时和 stallDL 连续时间判断。每次检查记录进度、下载量、上传量和速度历史，手动删除任务后同步清除历史。因 stallDL 自动删除的任务会按 M-Team 种子 ID 写入冷却表，冷却期内 RSS 再次出现时跳过；冷却时长可在网页设置中调整。
+- 任务分组：数据库中仍存在且 qBittorrent 可找到的刷流任务显示在上方，其他任务收起显示；qBittorrent 中手动删除任务后，下一次同步会删除对应追踪记录。
+- M-Team 搜索：对应 Telegram 的关键词搜索、选择分类和添加任务流程。
+- 新手考核：任务管理页读取 M-Team 当前有效考核，显示状态、时间、目标和当前进度；接口数据异常时显示错误追踪信息。
+- 账号信息：任务管理页读取 M-Team 的用户名、魔力值、分享率、上传量、下载量和当前上传/下载活动数，并在一行显示。
+- 自动刷新：任务管理页每 3 秒刷新 qBittorrent 任务、进度、速度、刷流状态和刷流日志，每 3 分钟刷新 M-Team 考核信息；同类请求不会重叠执行。
+- 设置：连接设置保存 qBittorrent/M-Team 参数；刷流设置分为基本设置、下载条件和保种条件，并提供未完成下载超时与免费剩余时间联动、分类迁移按钮。
+- 删除：提供“删除任务和文件”与“仅删除任务”两种操作；实际删除前浏览器会二次确认。
+
+设置文件默认是 `tmp/web_settings.json`，敏感字段只返回“已设置/未设置”状态，页面不会回显已保存值。刷流数据库默认是 `tmp/brush_state.sqlite3`，可使用 `WEB_SETTINGS_PATH` 和 `WEB_BRUSH_DATABASE_PATH` 改变保存位置。
 
 ### 3.3 `reannounce.py`
 
@@ -295,6 +328,10 @@ Freeleech 标签会被识别为特殊属性；如果任务没有其他分类，�
 - 中断信号处理。
 - 删除一个候选任务后空间恢复到阈值以上即停止。
 
+### `tests/test_web_backend.py`
+
+网页后端的本地测试，覆盖设置文件的敏感字段隐藏、空白凭据保留、主动清除凭据、文件权限、显示格式化函数和 M-Team 考核响应解析，不连接真实 qBittorrent 或 M-Team。
+
 执行测试：
 
 ```bash
@@ -331,6 +368,7 @@ python -m pip install -r requirements.txt
 | `MT_RSS_URL_BRUSH` | `mteam/brush.py` 的刷流 RSS。 |
 | `MT_RSS_URL_MOVIE` | `mteam/rss_monitor.py` 的新种 RSS。 |
 | `MT_HOST` | M-Team API 主机。 |
+| `MT_WEB_ORIGIN` | M-Team 网页来源地址，默认 `https://kp.m-team.cc`，用于 API 来源校验。 |
 | `TG_BOT_TOKEN_MT` | 主 Telegram 管理机器人。 |
 | `TG_BOT_TOKEN_MONITOR` | RSS 监控、刷流摘要和清理报告机器人。 |
 | `TG_ALLOWED_CHAT_IDS` | 主机器人允许操作的聊天 ID 列表。 |
@@ -353,6 +391,9 @@ python -m pip install -r requirements.txt
 # Telegram 管理机器人
 .venv/bin/python telegram/mt_helper.py
 
+# 独立网页管理服务
+./start_web.sh
+
 # 每日新闻图片推送
 .venv/bin/python telegram/daily_news_dayu.py
 
@@ -371,4 +412,3 @@ python -m pip install -r requirements.txt
 5. `loop_brush.sh` 的实际 `QBIT_URL` 默认值与帮助文本中的示例端口存在差异，部署时应显式设置 `QBIT_URL` 或使用 `--url`。
 6. `start_brush.sh` 在重新创建虚拟环境时偏向 `/usr/bin/python3.13`；当前项目 `.venv` 已存在时不会触发该分支。如果删除虚拟环境后重新部署，应确认系统 Python 版本和脚本路径。
 7. `.gitignore` 会忽略 JSON 文件，因此刷流、RSS 监控和清理器的运行状态不会自动进入版本控制；需要备份时应单独处理这些状态文件。
-

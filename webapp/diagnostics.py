@@ -1,0 +1,31 @@
+"""Error diagnostics shared by the HTTP layer and background workers."""
+
+from __future__ import annotations
+
+import re
+import traceback
+from datetime import datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+
+def redact_diagnostics(value: str) -> str:
+    """Remove credentials and signed RSS query values from diagnostics."""
+    patterns = (
+        (r"(?i)(password|passwd|api[-_]?key|token|authorization)\s*[:=]\s*([^\s,;&]+)", r"\1=[REDACTED]"),
+        (r"(?i)(sign|tkeys|uid)=[^&\s]+", r"\1=[REDACTED]"),
+    )
+    result = value
+    for pattern, replacement in patterns:
+        result = re.sub(pattern, replacement, result)
+    return result
+
+
+def exception_diagnostics(exc: Exception) -> dict[str, Any]:
+    return {
+        "trace_id": uuid4().hex[:12],
+        "error_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "error_type": type(exc).__name__,
+        "message": redact_diagnostics(str(exc)),
+        "traceback": redact_diagnostics(traceback.format_exc())[-16000:],
+    }

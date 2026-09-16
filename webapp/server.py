@@ -1,0 +1,260 @@
+"""Standalone local HTTP server for the M-Team/qBittorrent web UI."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import os
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from .backend import WebAppError, WebBackend
+from .diagnostics import exception_diagnostics, redact_diagnostics
+
+
+WEBAPP_ROOT = Path(__file__).resolve().parent
+STATIC_ROOT = WEBAPP_ROOT / "static"
+TEMPLATE_ROOT = WEBAPP_ROOT / "templates"
+
+
+class WebRequestHandler(BaseHTTPRequestHandler):
+    """Translate browser requests into backend operations."""
+
+    server_version = "MTeamHelperWeb/1.0"
+
+    @property
+    def backend(self) -> WebBackend:
+        return self.server.backend  # type: ignore[attr-defined]
+
+    def do_GET(self) -> None:  # noqa: N802 - required by BaseHTTPRequestHandler
+        parsed = urlsplit(self.path)
+        route = parsed.path.rstrip("/") or "/"
+        try:
+            if route == "/":
+                self._send_file(TEMPLATE_ROOT / "index.html", "text/html; charset=utf-8")
+                return
+            if parsed.path.startswith("/static/"):
+                self._serve_static(parsed.path)
+                return
+            if route == "/api/health":
+                self._send_json({"ok": True})
+                return
+            if route == "/api/brush/status":
+                self._send_json(self.backend.brush_status())
+                return
+            if route == "/api/brush/logs":
+                query = parse_qs(parsed.query)
+                page = self._int_query(query, "page", 1)
+                page_size = self._int_query(query, "page_size", 20)
+                hours = self._int_query(query, "hours", 24)
+                self._send_json(self.backend.brush_logs(page, page_size, hours))
+                return
+            if route == "/api/settings":
+                self._send_json(self.backend.public_settings())
+                return
+            if route == "/api/categories":
+                self._send_json({"items": self.backend.list_categories()})
+                return
+            if route == "/api/tasks":
+                query = parse_qs(parsed.query)
+                page = self._int_query(query, "page", 1)
+                page_size = self._int_query(query, "page_size", 20)
+                self._send_json(self.backend.list_tasks(page, page_size))
+                return
+            if route == "/api/search":
+                query = parse_qs(parsed.query)
+                keyword = query.get("keyword", [""])[0]
+                page = self._int_query(query, "page", 1)
+                self._send_json(self.backend.search(keyword, page))
+                return
+            if route == "/api/examinations":
+                self._send_json(self.backend.active_examinations())
+                return
+            if route == "/api/account":
+                self._send_json(self.backend.account_info())
+                return
+            raise WebAppError(f"接口不存在：{parsed.path}", 404)
+        except Exception as exc:
+            self._send_exception(exc)
+
+    def do_POST(self) -> None:  # noqa: N802 - required by BaseHTTPRequestHandler
+        parsed = urlsplit(self.path)
+        try:
+            payload = self._read_json()
+            if parsed.path == "/api/settings":
+                self._send_json(self.backend.save_settings(payload))
+                return
+            if parsed.path == "/api/brush/start":
+                self._send_json(self.backend.start_brush())
+                return
+            if parsed.path == "/api/brush/stop":
+                self._send_json(self.backend.stop_brush())
+                return
+            if parsed.path == "/api/brush/run":
+                self._send_json(self.backend.trigger_brush())
+                return
+            if parsed.path == "/api/brush/migrate-category":
+                self._send_json(self.backend.migrate_brush_category(str(payload.get("category", ""))))
+                return
+            if parsed.path.startswith("/api/test/"):
+                service = parsed.path.removeprefix("/api/test/")
+                self._send_json(self.backend.test_service(service, payload))
+                return
+            if parsed.path == "/api/tasks/add":
+                self._send_json(self.backend.add_torrent(
+                    str(payload.get("id", "")),
+                    payload.get("category"),
+                ))
+                return
+            if parsed.path.startswith("/api/tasks/") and parsed.path.endswith("/category"):
+                hash_value = unquote(parsed.path[len("/api/tasks/"):-len("/category")]).strip("/")
+                self._send_json(self.backend.set_category(hash_value, str(payload.get("category", ""))))
+                return
+            raise WebAppError(f"接口不存在：{parsed.path}", 404)
+        except Exception as exc:
+            self._send_exception(exc)
+
+    def do_DELETE(self) -> None:  # noqa: N802 - required by BaseHTTPRequestHandler
+        parsed = urlsplit(self.path)
+        try:
+            if not parsed.path.startswith("/api/tasks/"):
+                raise WebAppError(f"接口不存在：{parsed.path}", 404)
+            hash_value = unquote(parsed.path[len("/api/tasks/"):]).strip("/")
+            payload = self._read_json(allow_empty=True)
+            self._send_json(self.backend.delete_task(hash_value, bool(payload.get("delete_files", False))))
+        except Exception as exc:
+            self._send_exception(exc)
+
+    def do_HEAD(self) -> None:  # noqa: N802 - required by BaseHTTPRequestHandler
+        if urlsplit(self.path).path == "/":
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+        else:
+            self.send_error(HTTPStatus.NOT_FOUND)
+
+    def _read_json(self, allow_empty: bool = False) -> dict[str, object]:
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError as exc:
+            raise WebAppError("请求体长度无效") from exc
+        if content_length > 2 * 1024 * 1024:
+            raise WebAppError("请求体过大", 413)
+        raw = self.rfile.read(content_length) if content_length else b""
+        if not raw and allow_empty:
+            return {}
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise WebAppError("请求体必须是有效 JSON") from exc
+        if not isinstance(payload, dict):
+            raise WebAppError("请求体必须是 JSON 对象")
+        return payload
+
+    @staticmethod
+    def _int_query(query: dict[str, list[str]], key: str, default: int) -> int:
+        try:
+            return int(query.get(key, [str(default)])[0])
+        except (TypeError, ValueError) as exc:
+            raise WebAppError(f"参数 {key} 必须是整数") from exc
+
+    def _serve_static(self, request_path: str) -> None:
+        relative = unquote(request_path.removeprefix("/static/")).replace("\\", "/")
+        candidate = (STATIC_ROOT / relative).resolve()
+        if candidate != STATIC_ROOT and STATIC_ROOT not in candidate.parents:
+            raise WebAppError("静态文件路径无效", 404)
+        if not candidate.is_file():
+            raise WebAppError("静态文件不存在", 404)
+        content_type = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+        if content_type.startswith(("text/", "application/javascript")):
+            content_type += "; charset=utf-8"
+        self._send_file(candidate, content_type)
+
+    def _send_file(self, path: Path, content_type: str) -> None:
+        try:
+            body = path.read_bytes()
+        except OSError as exc:
+            raise WebAppError("无法读取页面资源", 500) from exc
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_json(self, payload: object, status: int = 200) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_exception(self, exc: Exception) -> None:
+        diagnostic = exception_diagnostics(exc)
+        if isinstance(exc, WebAppError):
+            status = exc.status
+            message = redact_diagnostics(exc.message)
+        else:
+            status = 500
+            message = "服务内部错误"
+        self.log_error(
+            "web error trace_id=%s: %s\n%s",
+            diagnostic["trace_id"],
+            message,
+            diagnostic["traceback"],
+        )
+        self._send_json({
+            "error": message,
+            "error_at": diagnostic["error_at"],
+            "trace_id": diagnostic["trace_id"],
+            "error_type": diagnostic["error_type"],
+            "traceback": diagnostic["traceback"],
+        }, status)
+
+    def log_message(self, format: str, *args: object) -> None:
+        # Keep the default access log, but never log request bodies or secrets.
+        super().log_message(format, *args)
+
+
+class WebServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, address: tuple[str, int], backend: WebBackend) -> None:
+        super().__init__(address, WebRequestHandler)
+        self.backend = backend
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="M-Team/qBittorrent 本地网页管理服务")
+    parser.add_argument("--host", default=os.environ.get("WEB_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("WEB_PORT", "8765")))
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    if not 1 <= args.port <= 65535:
+        raise SystemExit("端口必须在 1-65535 范围内")
+    backend = WebBackend()
+    backend.start()
+    server: WebServer | None = None
+    try:
+        server = WebServer((args.host, args.port), backend)
+        print(f"M-Team 网页管理服务已启动：http://{args.host}:{args.port}")
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n网页管理服务已停止")
+    finally:
+        if server is not None:
+            server.server_close()
+        backend.stop()
+
+
+if __name__ == "__main__":
+    main()
