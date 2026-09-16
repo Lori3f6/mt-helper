@@ -21,12 +21,13 @@ from webapp.backend import (
 )
 from webapp.brush import BrushService, BrushStateStore, parse_rss_items
 from webapp.brush_score import (
-    DELIVERY_FLOOR,
-    delivery_factor,
+    EFFICIENCY_SCALE,
+    efficiency_reference,
+    efficiency_score,
     rate,
-    score_for_task,
     size_factor,
     swarm_counts,
+    torrent_efficiency,
 )
 from webapp.server import redact_diagnostics
 
@@ -89,45 +90,43 @@ class BrushScoreTests(unittest.TestCase):
         self.assertIsNone(swarm_counts({}))
         self.assertIsNone(swarm_counts({"num_complete": "x", "num_incomplete": 1}))
 
-    def test_score_for_task_uses_record_discount_and_size(self) -> None:
-        task = {"hash": "H", "size": 20 * 1024 ** 3, "num_complete": 5, "num_incomplete": 10}
-        self.assertEqual(score_for_task(task, {"discount": "FREE", "size_bytes": 20 * 1024 ** 3}), 20.0)
-        self.assertEqual(score_for_task(task, {"discount": "FREE_2X", "size_bytes": 20 * 1024 ** 3}), 40.0)
-        # 非刷流任务没有记录，优惠按 1.0 计、体积取任务自身的
-        self.assertEqual(score_for_task(task), 20.0)
+    def test_torrent_efficiency_is_upload_per_byte_of_disk(self) -> None:
+        gib = 1024 ** 3
+        # 每小时上传 512 MB，占用 2 GB 磁盘 -> 每小时每字节产出 0.25 字节
+        self.assertAlmostEqual(torrent_efficiency(512 * 1024 ** 2, 2 * gib), 512 * 1024 ** 2 / (2 * gib))
+        # 拿不到实测速率就没有效率可言
+        self.assertIsNone(torrent_efficiency(None, gib))
+        # 体积为 0 时按 1 字节兜底，避免除零
+        self.assertEqual(torrent_efficiency(1024, 0), 1024.0)
 
-    def test_score_for_task_returns_none_without_swarm_data(self) -> None:
-        # 显示端要区分「0 分」和「没数据」，不能都画成 0
-        self.assertIsNone(score_for_task({"hash": "H", "size": 1024}))
-        self.assertIsNone(score_for_task({"hash": "H", "num_complete": 0, "num_incomplete": 0}))
+    def test_efficiency_reference_uses_the_median_not_the_max(self) -> None:
+        # 实测里最高值能到第二名的十几倍，用最大值当基准会让其余任务全体被压得很低
+        values = [1000.0, 0.4, 0.3, 0.2, 0.1]
+        self.assertEqual(efficiency_reference(values, 3), 0.3)
+        self.assertNotEqual(efficiency_reference(values, 3), max(values))
 
-    def test_delivery_factor_is_disabled_without_a_reference(self) -> None:
-        # 参照速率缺失或不合法时返回 1.0（不打折），行为要和引入这个因子之前一致
-        self.assertEqual(delivery_factor(0, 0), 1.0)
-        self.assertEqual(delivery_factor(10 ** 9, None), 1.0)
-        self.assertEqual(delivery_factor(10 ** 9, -1), 1.0)
-        self.assertEqual(delivery_factor(10 ** 9, "abc"), 1.0)
+    def test_efficiency_reference_ignores_tasks_producing_nothing(self) -> None:
+        # 没有产出的任务不参与定标，否则空闲任务多时中位数会被拖到 0
+        self.assertEqual(efficiency_reference([0.0, None, 4.0, 6.0], 2), 5.0)
 
-    def test_delivery_factor_does_not_punish_torrents_without_history(self) -> None:
-        # 刚加入的种子历史不足一小时，实测速率是 None，不能因此被判 0 分
-        self.assertEqual(delivery_factor(None, 200 * 1024 ** 2), 1.0)
+    def test_efficiency_reference_needs_enough_samples(self) -> None:
+        self.assertIsNone(efficiency_reference([1.0, 2.0], 3))
+        self.assertIsNone(efficiency_reference([0.0, None], 1))
+        self.assertIsNone(efficiency_reference([], 1))
 
-    def test_delivery_factor_scales_actual_against_reference_and_caps_at_one(self) -> None:
-        reference = 200 * 1024 ** 2
-        # [0, 1] 线性映射到 [DELIVERY_FLOOR, 1]
-        self.assertEqual(delivery_factor(0, reference), DELIVERY_FLOOR)
-        self.assertAlmostEqual(
-            delivery_factor(reference / 2, reference), DELIVERY_FLOOR + (1 - DELIVERY_FLOOR) / 2
-        )
-        self.assertEqual(delivery_factor(reference, reference), 1.0)
-        # 超过参考速率也不再加分，保证存量分不会超过同等条件的候选分
-        self.assertEqual(delivery_factor(reference * 50, reference), 1.0)
+    def test_efficiency_score_anchors_at_the_reference(self) -> None:
+        reference = 0.25
+        # 效率等于参照值 -> EFFICIENCY_SCALE 分，两倍 -> 两倍分
+        self.assertEqual(efficiency_score(512 * 1024 ** 2, 2 * 1024 ** 3, reference), EFFICIENCY_SCALE)
+        self.assertEqual(efficiency_score(1024 * 1024 ** 2, 2 * 1024 ** 3, reference), EFFICIENCY_SCALE * 2)
+        self.assertEqual(efficiency_score(256 * 1024 ** 2, 2 * 1024 ** 3, reference), EFFICIENCY_SCALE / 2)
 
-    def test_delivery_factor_never_reaches_zero(self) -> None:
-        # 因子归零会让任何正阈值都立刻判它出局，所以留一档下限
-        self.assertEqual(DELIVERY_FLOOR, 0.1)
-        self.assertGreater(delivery_factor(0, 1024), 0.0)
-        self.assertGreaterEqual(delivery_factor(0, 1024), DELIVERY_FLOOR)
+    def test_efficiency_score_returns_none_without_data(self) -> None:
+        gib = 1024 ** 3
+        # 没有实测数据、没有参照值、参照值为 0 都按「无从判断」处理
+        self.assertIsNone(efficiency_score(None, gib, 0.5))
+        self.assertIsNone(efficiency_score(1024, gib, None))
+        self.assertIsNone(efficiency_score(1024, gib, 0))
 
     def test_swarm_counts_treats_all_zero_as_missing_data(self) -> None:
         # 刚加入、tracker 还没回报的任务会两个都是 0，不能当成「没有下载者」。
@@ -431,7 +430,7 @@ class WebBackendTests(unittest.TestCase):
                     result = service._execute_cycle()
 
                 self.assertEqual(result["added"], 0)
-                self.assertIn("已达到限制", result["message"])
+                self.assertIn("已达到设定的空间上限", result["message"])
                 # 40 GB 剩余 - 30 GB 在途 = 10 GB，已经低于保留线
                 self.assertIn("10.00 GB", result["message"])
 
@@ -637,64 +636,39 @@ class WebBackendTests(unittest.TestCase):
         unknown = {"progress": 1.0, "state": "uploading", "num_seeds": 1, "num_leechs": 5}
         self.assertEqual(BrushService._retention_reason(unknown, {"added_at": ""}, [], values, now), "")
 
-    def test_task_score_applies_delivery_factor_against_the_best_torrent(self) -> None:
-        task = {"hash": "H", "size": 20 * 1024 ** 3, "num_complete": 5, "num_incomplete": 10}
-        record = {"discount": "FREE", "size_bytes": 20 * 1024 ** 3}
-        best = 1000 * 1024 ** 2  # 所有任务里上传最多的那个，每小时 1000 MB
-        values = {"brush_delivery_baseline_percent": 200}
+    def test_task_score_is_driven_by_measured_efficiency(self) -> None:
+        """存量分由实测效率决定，不再挂在 swarm 预测分上。
 
-        # 基准 200% -> 免罚线是冠军的一半，20 分满分不打折
-        self.assertEqual(BrushService._task_score(task, record, best / 2, values, best), 20.0)
-        self.assertEqual(BrushService._task_score(task, record, best, values, best), 20.0)
-        # 只有冠军的四分之一 -> 原始比例 0.5，映射到 0.55
-        self.assertEqual(BrushService._task_score(task, record, best / 4, values, best), 11.0)
-        # 完全没产出 -> 打到下限一折，而不是归零
-        self.assertEqual(BrushService._task_score(task, record, 0, values, best), 2.0)
+        这是这次重新设计的核心：两个任务的 swarm 表现一样，但实测产出差很多时，
+        分数必须跟着实测走。旧设计里实测只是一个乘数，基础分的差距乘不回来。
+        """
+        small = {"hash": "A", "size": 2 * 1024 ** 3, "num_complete": 100, "num_incomplete": 50}
+        large = {"hash": "B", "size": 20 * 1024 ** 3, "num_complete": 100, "num_incomplete": 50}
+        reference = 0.25
 
-    def test_task_score_baseline_percent_scales_the_leniency(self) -> None:
-        task = {"hash": "H", "size": 20 * 1024 ** 3, "num_complete": 5, "num_incomplete": 10}
-        best = 1000 * 1024 ** 2
-        quarter = best / 4
+        # 同样每小时上传 512 MB，小的占用磁盘少，效率高，分数就该高
+        small_score = BrushService._task_score(small, None, 512 * 1024 ** 2, reference)
+        large_score = BrushService._task_score(large, None, 512 * 1024 ** 2, reference)
+        self.assertGreater(small_score, large_score)
 
-        # 基准 100%：必须追上冠军才免罚，四分之一产出映射到 0.325
+        # 完全不产出的任务是 0 分，不产出就等于没有价值
+        self.assertEqual(BrushService._task_score(small, None, 0, reference), 0.0)
+
+    def test_task_score_returns_none_when_it_cannot_judge(self) -> None:
+        task = {"hash": "A", "size": 2 * 1024 ** 3}
+        # 历史不足一小时（拿不到速率）或参照值不足时不给分数，
+        # 调用方据此既不淘汰也不显示数字
+        self.assertIsNone(BrushService._task_score(task, None, None, 0.25))
+        self.assertIsNone(BrushService._task_score(task, None, 1024, None))
+
+    def test_task_score_prefers_the_recorded_size(self) -> None:
+        # 体积取加种时记录的，qBittorrent 任务里的 size 可能因为选择性下载而偏小
+        task = {"hash": "A", "size": 1024}
+        record = {"size_bytes": 2 * 1024 ** 3}
         self.assertEqual(
-            BrushService._task_score(
-                task, None, quarter, {"brush_delivery_baseline_percent": 100}, best
-            ),
-            6.5,
+            BrushService._task_score(task, record, 512 * 1024 ** 2, 0.25),
+            efficiency_score(512 * 1024 ** 2, 2 * 1024 ** 3, 0.25),
         )
-        # 基准 400%：四分之一产出也免罚（越大越宽松）
-        self.assertEqual(
-            BrushService._task_score(
-                task, None, quarter, {"brush_delivery_baseline_percent": 400}, best
-            ),
-            20.0,
-        )
-
-    def test_task_score_skips_delivery_factor_without_a_reference(self) -> None:
-        task = {"hash": "H", "size": 20 * 1024 ** 3, "num_complete": 5, "num_incomplete": 10}
-        values = {"brush_delivery_baseline_percent": 200}
-
-        # 有实测数据的任务太少时参照值是 None，不能因此把所有任务打成 0 分
-        self.assertEqual(BrushService._task_score(task, None, 0, values, None), 20.0)
-        # 设置填 0 表示关闭
-        self.assertEqual(
-            BrushService._task_score(task, None, 0, {"brush_delivery_baseline_percent": 0}, 1000),
-            20.0,
-        )
-        # 没有 swarm 数据时仍然是 None
-        self.assertIsNone(BrushService._task_score({"hash": "H"}, None, 0, values, 1000))
-
-    def test_task_score_never_exceeds_the_swarm_score(self) -> None:
-        # 交付因子只减分不加分，存量分不会超过同等条件的候选分，两侧还在同一刻度上
-        task = {"hash": "H", "size": 20 * 1024 ** 3, "num_complete": 5, "num_incomplete": 10}
-        best = 1000 * 1024 ** 2
-        predicted = rate(5, 10, "FREE", 20 * 1024 ** 3)
-        for actual in (0, best / 100, best / 2, best, best * 10):
-            score = BrushService._task_score(
-                task, None, actual, {"brush_delivery_baseline_percent": 200}, best
-            )
-            self.assertLessEqual(score, predicted)
 
     def test_low_score_seconds_requires_an_unbroken_run(self) -> None:
         now = 10000.0
@@ -817,12 +791,16 @@ class WebBackendTests(unittest.TestCase):
                 for offset in range(60, 1861, 60):
                     with patch("webapp.brush.time.time", return_value=base - offset):
                         for task in tasks:
-                            service.state.record_metric(task, records[str(task["hash"])])
+                            service.state.record_metric(
+                                task, records[str(task["hash"])], score=1.0
+                            )
 
                 qbit = Mock()
                 qbit.tasks.return_value = tasks
+                # 这个用例只验证每轮删除上限，分数固定成低分，不牵扯效率分的算法
                 with patch("webapp.brush.QBitClient", return_value=qbit), \
-                    patch("webapp.brush.time.time", return_value=base):
+                    patch("webapp.brush.time.time", return_value=base), \
+                    patch.object(BrushService, "_task_score", staticmethod(lambda *a, **k: 1.0)):
                     result = service._check_retention(settings.load())
 
                 self.assertEqual(result["deleted"], 2)
@@ -953,20 +931,86 @@ class WebBackendTests(unittest.TestCase):
         self.assertEqual(plain["discount_display"], "")
         self.assertFalse(plain["discount_expired"])
 
-    def test_task_view_exposes_the_same_score_used_for_retention(self) -> None:
-        task = {
-            "hash": "H", "name": "n", "size": 20 * 1024 ** 3,
-            "num_complete": 5, "num_incomplete": 10,
-        }
-        record = {"discount": "FREE_2X", "size_bytes": 20 * 1024 ** 3}
+    def test_task_view_shows_the_stored_efficiency_score(self) -> None:
+        task = {"hash": "H", "name": "n", "size": 20 * 1024 ** 3}
+        # 保种周期写下的实测效率分就是列表展示的值
+        self.assertEqual(WebBackend._task_view(task, True, {"score": 42.5})["score"], 42.5)
+        # 还没算过、或不是刷流任务时留空：候选用的 swarm 预测分是另一个刻度
+        self.assertIsNone(WebBackend._task_view(task, True, {})["score"])
+        self.assertIsNone(WebBackend._task_view(task)["score"])
 
-        # 还没跑过保种周期时，退回纯 swarm 分，和保种判定是同一个入口
-        self.assertEqual(WebBackend._task_view(task, True, record)["score"], score_for_task(task, record))
-        # 保种周期写下动态分之后，列表展示的就是那个值（含交付因子），而不是重算一遍
-        stored = dict(record, score=7.5)
-        self.assertEqual(WebBackend._task_view(task, True, stored)["score"], 7.5)
-        # 没有 swarm 数据时给 None，前端显示占位符而不是 0
-        self.assertIsNone(WebBackend._task_view({"hash": "H", "name": "n"})["score"])
+    def test_space_budget_requires_both_limits(self) -> None:
+        gib = 1024 ** 3
+        only_max = {"brush_max_space_gb": 100}
+        self.assertFalse(BrushService._over_space_budget(50 * gib, 10 * gib, only_max))
+        self.assertTrue(BrushService._over_space_budget(101 * gib, 10 * gib, only_max))
+
+        only_free = {"brush_disk_space_limit_gb": 20}
+        self.assertFalse(BrushService._over_space_budget(999 * gib, 20 * gib, only_free))
+        self.assertTrue(BrushService._over_space_budget(0, 19 * gib, only_free))
+
+        # 两个都设时是合取关系，任何一条越线都算越线
+        both = {"brush_max_space_gb": 100, "brush_disk_space_limit_gb": 20}
+        self.assertFalse(BrushService._over_space_budget(50 * gib, 30 * gib, both))
+        self.assertTrue(BrushService._over_space_budget(101 * gib, 30 * gib, both))
+        self.assertTrue(BrushService._over_space_budget(50 * gib, 19 * gib, both))
+
+        # 两个都为 0 表示不限制
+        self.assertFalse(BrushService._over_space_budget(10 ** 15, 0, {}))
+
+    def test_space_budget_counts_the_torrent_about_to_be_added(self) -> None:
+        gib = 1024 ** 3
+        values = {"brush_max_space_gb": 100, "brush_disk_space_limit_gb": 20}
+        # 已有 90，再加 20 就越过 100 的占用上限
+        self.assertTrue(BrushService._over_space_budget(90 * gib, 50 * gib, values, extra=20 * gib))
+        # 剩余 25 减掉要加的 10 只剩 15，低于最低剩余 20
+        self.assertTrue(BrushService._over_space_budget(0, 25 * gib, values, extra=10 * gib))
+        self.assertFalse(BrushService._over_space_budget(0, 50 * gib, values, extra=10 * gib))
+
+    def test_brush_max_space_caps_total_footprint_not_downloaded_bytes(self) -> None:
+        """占用上限按种子总大小算。
+
+        只下了 10% 的任务也要按完整大小计入，否则可以先批量加进来、慢慢下载来绕过上限。
+        """
+        gib = 1024 ** 3
+        with tempfile.TemporaryDirectory() as directory:
+            old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
+            os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
+            try:
+                settings = SettingsStore(Path(directory) / "settings.json")
+                settings.update({
+                    "qbit_username": "user",
+                    "qbit_password": "password",
+                    "mt_api_key": "api-key",
+                    "mt_rss_url_brush": "https://mteam.test/rss",
+                    "brush_max_space_gb": 50,
+                    "brush_disk_space_limit_gb": 0,
+                })
+                service = BrushService(settings)
+                service.state.record_added(
+                    mteam_id="1", qbit_hash="H1", name="[1][刷流][Example]",
+                    category="刷流", size_bytes=60 * gib, discount="FREE",
+                )
+                qbit = Mock()
+                qbit.free_space.return_value = 900 * gib
+                qbit.tasks.return_value = [{
+                    "hash": "H1",
+                    "name": "[1][刷流][Example]",
+                    "progress": 0.1,
+                    "size": 60 * gib,
+                    "amount_left": 54 * gib,
+                }]
+
+                with patch("webapp.brush.QBitClient", return_value=qbit):
+                    result = service._execute_cycle()
+
+                self.assertEqual(result["added"], 0)
+                self.assertIn("已达到设定的空间上限", result["message"])
+            finally:
+                if old_database_path is None:
+                    os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
+                else:
+                    os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
 
     def test_space_eviction_deletes_lowest_scoring_completed_tasks_first(self) -> None:
         gib = 1024 ** 3
@@ -1002,15 +1046,15 @@ class WebBackendTests(unittest.TestCase):
                     for row in service.state.rows() if row["qbit_hash"]
                 }
                 qbit = Mock()
-                deleted, available = service._evict_for_space(
+                deleted, freed = service._evict_for_space(
                     qbit, tasks, brush_hashes, tracked_rows,
-                    available=0, space_limit=25 * gib,
-                    values={"brush_max_score_deletes_per_cycle": 5},
+                    available=0, brush_size=0,
+                    values={"brush_disk_space_limit_gb": 25, "brush_max_score_deletes_per_cycle": 5},
                 )
 
                 # 每个 10 GB，要腾出 25 GB，所以三个都得删
                 self.assertEqual(deleted, 3)
-                self.assertEqual(available, 30 * gib)
+                self.assertEqual(freed, 30 * gib)
                 # 从分数最低的开始删
                 self.assertEqual([call.args[0] for call in qbit.delete.call_args_list], ["H1", "H2", "H0"])
 
@@ -1030,8 +1074,8 @@ class WebBackendTests(unittest.TestCase):
                     tracked_rows[f"h{index}"]["score"] = float(index)
                 capped, _ = service._evict_for_space(
                     qbit, tasks, brush_hashes, tracked_rows,
-                    available=0, space_limit=100 * gib,
-                    values={"brush_max_score_deletes_per_cycle": 2},
+                    available=0, brush_size=0,
+                    values={"brush_disk_space_limit_gb": 100, "brush_max_score_deletes_per_cycle": 2},
                 )
                 self.assertEqual(capped, 2)
             finally:
@@ -1060,12 +1104,48 @@ class WebBackendTests(unittest.TestCase):
                 qbit = Mock()
                 deleted, _ = service._evict_for_space(
                     qbit, tasks, {"down", "young", "ok"}, tracked_rows,
-                    available=0, space_limit=5 * gib,
-                    values={"brush_retention_min_seeding_hours": 2, "brush_max_score_deletes_per_cycle": 5},
+                    available=0, brush_size=0,
+                    values={
+                        "brush_disk_space_limit_gb": 5,
+                        "brush_retention_min_seeding_hours": 2,
+                        "brush_max_score_deletes_per_cycle": 5,
+                    },
                 )
 
                 self.assertEqual(deleted, 1)
                 qbit.delete.assert_called_once_with("OK", delete_files=True)
+            finally:
+                if old_database_path is None:
+                    os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
+                else:
+                    os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
+
+    def test_space_eviction_skips_tasks_without_a_score(self) -> None:
+        # 还判断不了的任务（实测历史不足、或有产出的样本太少）不能按分数淘汰
+        gib = 1024 ** 3
+        with tempfile.TemporaryDirectory() as directory:
+            old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
+            os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
+            try:
+                service = BrushService(SettingsStore(Path(directory) / "settings.json"))
+                base = {
+                    "category": "刷流", "size": 10 * gib, "progress": 1.0,
+                    "seeding_time": 10 * 3600, "num_complete": 5, "num_incomplete": 10,
+                }
+                tasks = [
+                    dict(base, hash="NORANK", name="[1][刷流][NoRank]"),
+                    dict(base, hash="RANKED", name="[2][刷流][Ranked]"),
+                ]
+                tracked_rows = {"norank": {}, "ranked": {"score": 5.0}}
+                qbit = Mock()
+                deleted, _ = service._evict_for_space(
+                    qbit, tasks, {"norank", "ranked"}, tracked_rows,
+                    available=0, brush_size=0,
+                    values={"brush_disk_space_limit_gb": 5, "brush_max_score_deletes_per_cycle": 5},
+                )
+
+                self.assertEqual(deleted, 1)
+                qbit.delete.assert_called_once_with("RANKED", delete_files=True)
             finally:
                 if old_database_path is None:
                     os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)

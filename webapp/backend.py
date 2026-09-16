@@ -21,8 +21,6 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .brush_score import score_for_task
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SETTINGS_PATH = PROJECT_ROOT / "tmp" / "web_settings.json"
@@ -62,12 +60,12 @@ FLOAT_SETTINGS = {
     "brush_max_torrent_size_gb": (0, 100000),
     "brush_downloaders_to_seeders_ratio": (0, 100000),
     "brush_disk_space_limit_gb": (0, 1000000),
+    "brush_max_space_gb": (0, 1000000),
     "brush_api_request_delay_min": (0, 3600),
     "brush_api_request_delay_max": (0, 3600),
     "brush_retention_downloaders_to_seeders_ratio": (0, 100000),
     "brush_retention_upload_mb_per_hour": (0, 100000),
     "brush_score_min": (0, 1000000),
-    "brush_delivery_baseline_percent": (0, 10000),
 }
 
 
@@ -123,7 +121,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         os.environ.get("WEB_BRUSH_INCOMPLETE_TIMEOUT_HOURS", "8")
     ),
     "brush_downloaders_to_seeders_ratio": float(os.environ.get("DOWNLOADERS_TO_SEEDERS_RATIO", "1.0")),
-    "brush_disk_space_limit_gb": float(os.environ.get("DISK_SPACE_LIMIT_GB", "80")),
+    "brush_disk_space_limit_gb": float(os.environ.get("DISK_SPACE_LIMIT_GB", "0")),
+    "brush_max_space_gb": float(os.environ.get("WEB_BRUSH_MAX_SPACE_GB", "0")),
     "brush_max_unfinished_downloads": int(os.environ.get("MAX_UNFINISHED_DOWNLOADS", "500")),
     "brush_api_request_delay_min": float(os.environ.get("API_REQUEST_DELAY_MIN", "3")),
     "brush_api_request_delay_max": float(os.environ.get("API_REQUEST_DELAY_MAX", "5")),
@@ -143,9 +142,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         os.environ.get("WEB_BRUSH_STALL_DL_COOLDOWN_HOURS", "8")
     ),
     "brush_score_min": float(os.environ.get("WEB_BRUSH_SCORE_MIN", "0")),
-    "brush_delivery_baseline_percent": float(
-        os.environ.get("WEB_BRUSH_DELIVERY_BASELINE_PERCENT", "200")
-    ),
     "brush_score_min_minutes": int(os.environ.get("WEB_BRUSH_SCORE_MIN_MINUTES", "30")),
     "brush_max_score_deletes_per_cycle": int(
         os.environ.get("WEB_BRUSH_MAX_SCORE_DELETES_PER_CYCLE", "5")
@@ -960,9 +956,9 @@ class WebBackend:
             "discount": discount,
             "discount_display": format_discount(discount) if discount else "",
             "discount_expired": discount_expired,
-            # 优先用保种周期写下的动态分（含交付因子），那正是判定用的值；还没算过
-            # 就退回纯 swarm 分。两种情况都跟保种判定同一套算法。
-            "score": stored.get("score") if stored.get("score") is not None else score_for_task(task, stored),
+            # 存量分由实测上传效率算出，只有刷流服务追踪的任务才有；其它任务显示为空。
+            # 候选用的 swarm 预测分和它不是同一个刻度，混进同一列会误导。
+            "score": stored.get("score"),
             "name": task.get("name", ""),
             "category": task.get("category", ""),
             "tags": task.get("tags", ""),

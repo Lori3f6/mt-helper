@@ -251,7 +251,7 @@ function renderBrushLogs(data) {
     let type = "—";
     let detail = item.message || "";
     if (item.event_type === "cycle") {
-      type = `刷流周期 · ${logStatusLabel(item.status)}`;
+      type = `刷流周期，${logStatusLabel(item.status)}`;
       detail = `新增 ${Number(item.added_count || 0)} 个，删除 ${Number(item.deleted_count || 0)} 个`;
       if (item.message) detail += `；${item.message}`;
     } else if (item.event_type === "added") {
@@ -260,11 +260,11 @@ function renderBrushLogs(data) {
       if (item.category) detail += `；分类：${item.category}`;
       if (item.size_display) detail += `；大小：${item.size_display}`;
     } else if (item.event_type === "deleted") {
-      type = `${item.source || "刷流"} · 删除任务`;
+      type = `${item.source || "刷流"}，删除任务`;
       detail = item.reason || item.message || "未记录删除原因";
     }
     const task = item.name
-      ? `<div class="task-name">${escapeHtml(item.name)}</div><div class="task-meta">M-Team ID：${escapeHtml(item.mteam_id || "—")}${item.qbit_hash ? ` · hash：${escapeHtml(item.qbit_hash)}` : ""}</div>`
+      ? `<div class="task-name">${escapeHtml(item.name)}</div><div class="task-meta">M-Team ID：${escapeHtml(item.mteam_id || "—")}${item.qbit_hash ? `，hash：${escapeHtml(item.qbit_hash)}` : ""}</div>`
       : "—";
     return `<tr>
       <td>${escapeHtml(formatLogTime(item.occurred_at))}</td>
@@ -575,6 +575,7 @@ function readSettingsForm() {
     brush_delete_unfinished_not_free: form.brush_delete_unfinished_not_free.checked,
     brush_downloaders_to_seeders_ratio: form.brush_downloaders_to_seeders_ratio.value,
     brush_disk_space_limit_gb: form.brush_disk_space_limit_gb.value,
+    brush_max_space_gb: form.brush_max_space_gb.value,
     brush_max_unfinished_downloads: form.brush_max_unfinished_downloads.value,
     brush_api_request_delay_min: form.brush_api_request_delay_min.value,
     brush_api_request_delay_max: form.brush_api_request_delay_max.value,
@@ -584,7 +585,6 @@ function readSettingsForm() {
     brush_retention_stall_dl_minutes: form.brush_retention_stall_dl_minutes.value,
     brush_retention_stall_dl_cooldown_hours: form.brush_retention_stall_dl_cooldown_hours.value,
     brush_score_min: form.brush_score_min.value,
-    brush_delivery_baseline_percent: form.brush_delivery_baseline_percent.value,
     brush_score_min_minutes: form.brush_score_min_minutes.value,
     brush_max_score_deletes_per_cycle: form.brush_max_score_deletes_per_cycle.value,
     brush_log_retention_days: form.brush_log_retention_days.value,
@@ -603,7 +603,6 @@ function fillSettings(data) {
     "brush_retention_downloaders_to_seeders_ratio", "brush_retention_upload_mb_per_hour",
     "brush_retention_min_seeding_hours", "brush_retention_stall_dl_minutes", "brush_retention_stall_dl_cooldown_hours",
     "brush_score_min", "brush_score_min_minutes", "brush_max_score_deletes_per_cycle",
-    "brush_delivery_baseline_percent",
     "brush_log_retention_days",
   ]) {
     if (data[name] !== undefined) form[name].value = data[name] ?? "";

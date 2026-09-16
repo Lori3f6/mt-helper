@@ -64,9 +64,9 @@ def discount_factor(discount: Any) -> float:
 def rate(seeders: Any, leechers: Any, discount: Any, size_bytes: Any) -> float:
     """单个种子的预期刷流收益分。
 
-    没有下载者就没有上传需求，此时直接判 0 —— 这一条与 ptool 不同（ptool 会在
-    做种人数为 0 时给出最高的基础分 50），因为对存量种子来说「swarm 里没人下载」
-    是最明确的淘汰信号。
+    没有下载者就没有上传需求，此时直接判 0。ptool 相反，它会在做种人数为 0 时给出
+    最高的基础分 50。对存量种子来说，swarm 里没人下载是最明确的淘汰信号，所以不采纳
+    那个做法。
     """
     try:
         seeders = max(0, int(seeders or 0))
@@ -79,61 +79,69 @@ def rate(seeders: Any, leechers: Any, discount: Any, size_bytes: Any) -> float:
     return round((base + leechers) * discount_factor(discount) * size_factor(size_bytes, leechers), 2)
 
 
-# 交付因子的下限。产出为 0 时返回这个值而不是 0：因子为 0 会让任何正数的
-# `brush_score_min` 都立刻判它出局，不给任何回旋余地；留一档下限相当于「打到一折」
-# 而不是「直接归零」，分数高但暂时没产出的种子还能靠基础分扛过去。
-DELIVERY_FLOOR = 0.1
+# 存量收益分的刻度：达到参照效率记 100 分，两倍记 200 分。
+EFFICIENCY_SCALE = 100.0
 
 
-def delivery_factor(actual_bytes_per_hour: Any, reference_bytes_per_hour: Any) -> float:
-    """实际产出相对参考速率的完成度，把 [0, 1] 线性映射到 [DELIVERY_FLOOR, 1]。
+def torrent_efficiency(actual_bytes_per_hour: Any, size_bytes: Any) -> float | None:
+    """单位磁盘的实测上传量，即每小时每字节磁盘产出多少字节上传。
 
-    参考速率由调用方给出（刷流服务传的是「所有任务里的最大上传量」按基准缩放后的
-    值）。种子分数乘上这个因子后，光有 swarm 需求但实际没上传量的种子会被压低，
-    从而被淘汰掉。
-
-    返回上限是 1.0，所以存量分永远不会超过同等条件下候选种子的分 —— 两边还在同一个
-    刻度上，`brush_score_min` 这个阈值不会因为引入实测数据而失真。
-
-    参考值 <= 0（功能未开启）或拿不到实测速率（历史不足一小时、刚加入的种子）时返回
-    1.0，也就是不惩罚，行为与引入这个因子之前完全一致。
+    刷流真正受限的资源是磁盘，所以用效率而不是绝对上传量来衡量价值：一个大种子
+    即便绝对上传量不低，只要摊到每 GB 上不如别人，就该排在后面。
     """
+    if actual_bytes_per_hour is None:
+        return None
     try:
-        reference = float(reference_bytes_per_hour or 0)
-    except (TypeError, ValueError):
-        return 1.0
-    if reference <= 0 or actual_bytes_per_hour is None:
-        return 1.0
-    try:
+        size = max(1, int(size_bytes or 0))
         actual = max(0.0, float(actual_bytes_per_hour))
     except (TypeError, ValueError):
-        return 1.0
-    ratio = min(1.0, actual / reference)
-    return DELIVERY_FLOOR + (1 - DELIVERY_FLOOR) * ratio
-
-
-def score_for_task(task: dict[str, Any], record: dict[str, Any] | None = None) -> float | None:
-    """算一个 qBittorrent 任务当前的收益分。
-
-    保种清理判定和任务列表展示共用这一个入口，页面上看到的分数就是判定用的分数。
-    `record` 是 `brush_torrents` 里的记录，提供加种时的优惠和体积；非刷流任务没有
-    这份记录，优惠按 1.0 计。swarm 数据缺失时返回 None，调用方应显示为空而不是 0。
-    """
-    counts = swarm_counts(task)
-    if counts is None:
         return None
-    seeders, leechers = counts
-    stored = record or {}
-    size_bytes = stored.get("size_bytes") or task.get("size")
-    return rate(seeders, leechers, stored.get("discount"), size_bytes)
+    return actual / size
+
+
+def efficiency_reference(
+    efficiencies: list[float | None],
+    minimum_samples: int,
+) -> float | None:
+    """取所有有产出任务的效率中位数作为参照值。
+
+    用中位数而不是最大值：实测里最高值能到第二名的 8 至 11 倍，拿它当基准等于让
+    一个任务给整库定标，其余任务会被统一压到很低的分数上。中位数不会被单个离群值
+    带走，而且「100 分等于中位水平」这个刻度好解释。
+    """
+    positive = sorted(value for value in efficiencies if value and value > 0)
+    if len(positive) < minimum_samples:
+        return None
+    middle = len(positive) // 2
+    if len(positive) % 2:
+        return positive[middle]
+    return (positive[middle - 1] + positive[middle]) / 2
+
+
+def efficiency_score(
+    actual_bytes_per_hour: Any,
+    size_bytes: Any,
+    reference_efficiency: float | None,
+) -> float | None:
+    """存量任务的收益分，按效率相对参照值归一化。
+
+    参照值缺失（有产出的任务太少）或者拿不到实测速率（历史不足）时返回 None，
+    调用方应把它当作「无从判断」，既不淘汰也不显示数字。
+    """
+    if reference_efficiency is None or reference_efficiency <= 0:
+        return None
+    efficiency = torrent_efficiency(actual_bytes_per_hour, size_bytes)
+    if efficiency is None:
+        return None
+    return round(EFFICIENCY_SCALE * efficiency / reference_efficiency, 2)
 
 
 def swarm_counts(task: dict[str, Any]) -> tuple[int, int] | None:
     """从 qBittorrent 任务里取 swarm 的（做种数, 下载数）。
 
-    用 num_complete / num_incomplete（swarm 总数），不用 num_seeds / num_leechs
-    ——后两者只是「当前已连接的」对端数量，对正在做种的任务通常只有 0-3 个，
-    不能代表 swarm 规模，也无法和站点侧报的 swarm 数比较。
+    用 num_complete / num_incomplete（swarm 总数），不用 num_seeds / num_leechs。
+    后两者只是当前已连接的对端数量，对正在做种的任务通常只有 0-3 个，不能代表 swarm
+    规模，也无法和站点侧报的 swarm 数比较。
 
     字段缺失、或做种数和下载数同时为 0 时返回 None，调用方应跳过这一次评分，而不是
     按 0 计算：swarm 数为 0 会走到「没有下载者」分支得到 0 分，被误判成待淘汰。同时

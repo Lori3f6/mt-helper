@@ -27,7 +27,13 @@ from .backend import (
     format_discount,
     make_torrent_name,
 )
-from .brush_score import delivery_factor, rate as rate_torrent, score_for_task, swarm_counts
+from .brush_score import (
+    efficiency_reference,
+    efficiency_score,
+    rate as rate_torrent,
+    swarm_counts,
+    torrent_efficiency,
+)
 from .diagnostics import exception_diagnostics
 
 
@@ -44,15 +50,15 @@ FREE_DISCOUNTS = frozenset({"FREE", "_2X_FREE", "FREE_2X"})
 # 因此每批有上限；免费优惠很少提前结束，半小时一轮足够。
 DISCOUNT_REFRESH_INTERVAL_SECONDS = 30 * 60
 DISCOUNT_REFRESH_BATCH_SIZE = 15
+# 保种检查的执行间隔。它跑在自己的线程里，不受刷流周期时长影响。
+RETENTION_INTERVAL_SECONDS = 60
 # 实测上传速率的统计窗口，与「最近一小时上传增量」这个设置同名同义。
 UPLOAD_RATE_WINDOW_SECONDS = 3600
-# 交付因子的参照值取所有任务里的最大上传量。样本太少时这个最大值不具代表性，
-# 会让其余任务全部归零，所以少于这个数量就干脆不启用交付因子。
-DELIVERY_MIN_SAMPLE_TASKS = 3
+# 效率参照值取有产出任务的中位数。样本太少时中位数没有代表性，少于这个数量就
+# 不给存量任务打分，它们既不显示分数也不会被淘汰。
+EFFICIENCY_MIN_SAMPLE_TASKS = 3
 # 磁盘超限淘汰的删除原因前缀。
 EVICT_REASON_PREFIX = "磁盘超限淘汰 "
-# 用来区分「调用方没传分数，请自己算」和「分数确实是 None（swarm 数据缺失）」。
-_UNSET_SCORE = object()
 
 
 class BrushStopped(Exception):
@@ -752,7 +758,7 @@ class BrushStateStore:
         self,
         task: dict[str, Any],
         record: dict[str, Any] | None = None,
-        score: Any = _UNSET_SCORE,
+        score: float | None = None,
     ) -> None:
         torrent_hash = str(task.get("hash", "")).strip()
         if not torrent_hash:
@@ -762,8 +768,8 @@ class BrushStateStore:
             downloaded = task.get("downloaded")
         counts = swarm_counts(task)
         seeders, leechers = counts if counts is not None else (None, None)
-        if score is _UNSET_SCORE:
-            score = score_for_task(task, record)
+        # 分数由调用方算好传进来（见 `_task_score`）：它是实测效率分，和候选用的
+        # swarm 预测分不同刻度，不能在这里自己算，否则会混进两个量纲。
         observed_unix = time.time()
         with self._lock, self._connection() as connection:
             connection.execute(
@@ -829,10 +835,17 @@ class BrushService:
         self.settings = settings
         self.state = BrushStateStore()
         self._run_lock = threading.Lock()
+        self._retention_lock = threading.Lock()
+        # reconcile 会对比「当前 qBittorrent 任务列表」和数据库记录，删掉对不上的那
+        # 些。两个线程各拿一份快照去调它，就会用旧快照删掉对方刚写入的记录，所以统一
+        # 串行化。
+        self._reconcile_lock = threading.Lock()
         self._wake = threading.Event()
+        self._retention_wake = threading.Event()
         self._stop = threading.Event()
         self._cycle_stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._retention_thread: threading.Thread | None = None
         self._status_lock = threading.Lock()
         self._status: dict[str, Any] = {
             "running": False,
@@ -853,14 +866,20 @@ class BrushService:
         self._stop.clear()
         self._cycle_stop.clear()
         self._thread = threading.Thread(target=self._run_loop, name="web-brush", daemon=True)
+        self._retention_thread = threading.Thread(
+            target=self._retention_loop, name="web-brush-retention", daemon=True
+        )
         self._thread.start()
+        self._retention_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         self._cycle_stop.set()
         self._wake.set()
-        if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=5)
+        self._retention_wake.set()
+        for thread in (self._thread, self._retention_thread):
+            if thread and thread.is_alive():
+                thread.join(timeout=5)
 
     def wake(self) -> None:
         self._wake.set()
@@ -993,17 +1012,15 @@ class BrushService:
         self.state.remove_hash(torrent_hash)
 
     def _run_loop(self) -> None:
+        """刷流周期与优惠复查。这两件事都要走 M-Team API，放在同一个线程里。"""
         next_brush_at = 0.0
-        last_retention_check_at = 0.0
         last_discount_refresh_at = time.monotonic()
         while not self._stop.is_set():
             values = self.settings.load()
             if not bool(values.get("brush_enabled", False)):
                 self._cycle_stop.set()
                 next_brush_at = 0.0
-                last_retention_check_at = 0.0
                 last_discount_refresh_at = time.monotonic()
-                self._sync_only()
                 wait_seconds = 30
             else:
                 now = time.monotonic()
@@ -1013,11 +1030,6 @@ class BrushService:
                 if now >= next_brush_at:
                     self._run_background_cycle()
                     next_brush_at = time.monotonic() + interval
-
-                now = time.monotonic()
-                if now - last_retention_check_at >= 60:
-                    self._run_background_retention(values)
-                    last_retention_check_at = time.monotonic()
 
                 now = time.monotonic()
                 if now - last_discount_refresh_at >= DISCOUNT_REFRESH_INTERVAL_SECONDS:
@@ -1033,6 +1045,29 @@ class BrushService:
                 wait_seconds = max(0.5, min(60, next_brush_at - time.monotonic()))
             self._wake.wait(wait_seconds)
             self._wake.clear()
+
+    def _retention_loop(self) -> None:
+        """保种检查独立成一个线程。
+
+        刷流周期要按 `brush_api_request_delay_*` 的间隔逐个拉 M-Team 详情，间隔设到
+        十几秒时一轮能跑十几分钟。两者原来跑在同一个线程里，这期间保种检查完全不执行，
+        指标出现空洞，stallDL 和「持续低分」这类依赖连续采样的判定也跟着失效。
+        """
+        last_check_at = 0.0
+        while not self._stop.is_set():
+            values = self.settings.load()
+            if not bool(values.get("brush_enabled", False)):
+                last_check_at = 0.0
+                self._sync_only()
+                self._retention_wake.wait(30)
+                self._retention_wake.clear()
+                continue
+            if time.monotonic() - last_check_at >= RETENTION_INTERVAL_SECONDS:
+                self._run_background_retention(values)
+                last_check_at = time.monotonic()
+            remaining = RETENTION_INTERVAL_SECONDS - (time.monotonic() - last_check_at)
+            self._retention_wake.wait(max(1.0, remaining))
+            self._retention_wake.clear()
 
     def _run_discount_refresh(self) -> None:
         """分批刷新刷流任务的优惠状态。
@@ -1114,12 +1149,12 @@ class BrushService:
         except Exception as exc:
             self._record_background_error(exc)
         finally:
-            self._run_lock.release()
+            self._retention_lock.release()
 
     def _run_background_retention(self, values: dict[str, Any]) -> None:
         if not self._retention_configured(values):
             return
-        if not self._run_lock.acquire(blocking=False):
+        if not self._retention_lock.acquire(blocking=False):
             return
         try:
             if not bool(self.settings.load().get("brush_enabled", False)):
@@ -1158,7 +1193,7 @@ class BrushService:
         except Exception as exc:
             self._record_background_error(exc)
         finally:
-            self._run_lock.release()
+            self._retention_lock.release()
 
     def _record_background_error(self, exc: Exception) -> None:
         diagnostic = exception_diagnostics(exc)
@@ -1186,7 +1221,9 @@ class BrushService:
         qbit = QBitClient(values)
         qbit.login()
         tasks = qbit.tasks()
-        tracked_hashes = self.state.reconcile(tasks)
+        # 这里不调 reconcile。它只由刷流周期（和停用时的 _sync_only）调用：保种线程手上
+        # 是一份可能更旧的任务列表，用它去对账会把刷流周期刚加进来的任务当成「已消失」
+        # 删掉。追踪记录直接读数据库，对不上的记录留给下一轮刷流周期清理。
         by_hash = {
             str(task.get("hash", "")).lower(): task
             for task in tasks
@@ -1197,6 +1234,7 @@ class BrushService:
             for row in self.state.rows()
             if row.get("qbit_hash")
         }
+        tracked_hashes = set(tracked_rows)
         history_window = max(
             3600 + 180,
             int(values.get("brush_retention_stall_dl_minutes", 0) or 0) * 60 + 180,
@@ -1208,29 +1246,31 @@ class BrushService:
             now,
             self._stall_dl_cooldown_hours(values),
         )
-        # 先量一遍每个任务的实测上传速率。交付因子的参照值是「所有任务里的最大值」，
-        # 所以得先收集齐才能算分。
+        # 先量一遍每个任务的实测上传效率，参照值是这些效率的中位数，得先收集齐。
         histories: dict[str, list[dict[str, Any]]] = {}
         upload_rates: dict[str, float | None] = {}
+        efficiencies: list[float | None] = []
         for torrent_hash in tracked_hashes:
             task = by_hash.get(torrent_hash)
             if not task:
                 continue
             history = self.state.metrics(torrent_hash, now - history_window)
             histories[torrent_hash] = history
-            upload_rates[torrent_hash] = self._upload_rate_bytes_per_hour(history, now)
+            upload_rate = self._upload_rate_bytes_per_hour(history, now)
+            upload_rates[torrent_hash] = upload_rate
+            record = tracked_rows.get(torrent_hash) or {}
+            efficiencies.append(
+                torrent_efficiency(upload_rate, record.get("size_bytes") or task.get("size"))
+            )
 
-        measured = [rate for rate in upload_rates.values() if rate is not None]
-        reference = max(measured) if len(measured) >= DELIVERY_MIN_SAMPLE_TASKS else None
+        reference = efficiency_reference(efficiencies, EFFICIENCY_MIN_SAMPLE_TASKS)
 
         for torrent_hash in tracked_hashes:
             task = by_hash.get(torrent_hash)
             if not task:
                 continue
             record = tracked_rows.get(torrent_hash)
-            score = self._task_score(
-                task, record, upload_rates.get(torrent_hash), values, reference
-            )
+            score = self._task_score(task, record, upload_rates.get(torrent_hash), reference)
             self.state.record_metric(task, record, score)
 
         # 低分淘汰单独限流：swarm 数据来自 tracker announce，通常 30-60 分钟才刷新一次，
@@ -1297,35 +1337,22 @@ class BrushService:
             float(values.get("brush_score_min", 0) or 0) > 0,
         ))
 
-    @classmethod
+    @staticmethod
     def _task_score(
-        cls,
         task: dict[str, Any],
         record: dict[str, Any] | None,
         actual_bytes_per_hour: float | None,
-        values: dict[str, Any],
-        reference_bytes_per_hour: float | None,
+        reference_efficiency: float | None,
     ) -> float | None:
-        """带交付因子的动态收益分 —— 任务列表展示和保种判定用的都是这一个值。
+        """存量任务的动态收益分，由实测上传效率决定。
 
-        交付因子只减分不加分（上限 1.0），参照值是「所有任务里最近一小时上传量最大的
-        那个」。因为候选种子的分数不带这个因子，存量任务天然吃亏，所以 `基准%` 留了
-        一段免罚余量：达到冠军产出的一定比例以内都按满分算，好任务不会因为这项被
-        候选种子挤掉。基准越大越宽松 —— 200% 表示达到冠军的一半即免罚，100% 表示
-        必须追上冠军才免罚。
-
-        `reference_bytes_per_hour` 由调用方传最大值；样本太少（`reference` 为 None）
-        或者基准小于等于 0 时因子恒为 1.0，等同于不启用。
+        分数 = 100 × （本任务每小时每字节磁盘的上传量）÷（所有有产出任务的中位效率）。
+        100 分表示中位水平，200 分表示两倍。拿不到实测数据或参照值不足时返回 None，
+        调用方按「无从判断」处理，既不淘汰也不显示数字。
         """
-        base = score_for_task(task, record)
-        if base is None:
-            return None
-        percent = float(values.get("brush_delivery_baseline_percent", 0) or 0)
-        if percent <= 0 or not reference_bytes_per_hour:
-            return base
-        # 基准 200% -> 免罚线是最大值的一半，即 actual/max >= 0.5 就满分
-        threshold = float(reference_bytes_per_hour) * 100 / percent
-        return round(base * delivery_factor(actual_bytes_per_hour, threshold), 2)
+        stored = record or {}
+        size_bytes = stored.get("size_bytes") or task.get("size")
+        return efficiency_score(actual_bytes_per_hour, size_bytes, reference_efficiency)
 
     @staticmethod
     def _not_free_reason(record: dict[str, Any], now: float) -> str:
@@ -1482,9 +1509,9 @@ class BrushService:
     def _low_score_seconds(history: list[dict[str, Any]], threshold: float) -> float:
         """最近一次采样往前，持续低于阈值的时长（秒）。
 
-        和 `_stalled_seconds` 一样按 180 秒的采样间隔判断连续性。score 为 NULL 的
-        快照（swarm 数据缺失）既不算低分，也会中断连续段 —— 宁可要求一段没有缺口
-        的低分记录，也不拿缺失的数据当淘汰依据。
+        和 `_stalled_seconds` 一样按 180 秒的采样间隔判断连续性。score 为 NULL 的快照
+        （swarm 数据缺失）既不算低分，也会中断连续段。宁可要求一段没有缺口的低分记录，
+        也不拿缺失的数据当淘汰依据。
         """
         if not history:
             return 0
@@ -1542,7 +1569,8 @@ class BrushService:
         try:
             qbit = QBitClient(values)
             qbit.login()
-            self.state.reconcile(qbit.tasks())
+            with self._reconcile_lock:
+                self.state.reconcile(qbit.tasks())
         except Exception:
             # The next task refresh or brush cycle will retry.  A transient
             # qBittorrent failure must not stop the web service.
@@ -1607,7 +1635,8 @@ class BrushService:
         qbit.login()
         tasks = qbit.tasks()
         self._check_stopped()
-        brush_hashes = self.state.reconcile(tasks)
+        with self._reconcile_lock:
+            brush_hashes = self.state.reconcile(tasks)
         tracked_rows = {
             str(row.get("qbit_hash", "")).lower(): row
             for row in self.state.rows()
@@ -1621,7 +1650,6 @@ class BrushService:
             return {"added": 0, "message": f"未完成任务数 {unfinished} 超过限制 {unfinished_limit}"}
 
         current_free = qbit.free_space()
-        space_limit = int(float(values.get("brush_disk_space_limit_gb", 80)) * 1024 ** 3)
         # 已经加入但还没下完的刷流任务迟早会把 amount_left 这些字节写进磁盘，
         # 所以要先从当前剩余空间里扣掉，得到的才是「全部下完后还剩多少」。
         # 只比较当前剩余的话，每轮都能通过，会一批批加到把保留空间吃穿。
@@ -1631,19 +1659,27 @@ class BrushService:
             if str(task.get("hash", "")).lower() in brush_hashes
         )
         available = current_free - pending_bytes
-        evicted = 0
-        if available <= space_limit:
+        brush_size = sum(
+            int(task.get("size") or 0)
+            for task in tasks
+            if str(task.get("hash", "")).lower() in brush_hashes
+        )
+        evicted, freed = 0, 0
+        if self._over_space_budget(brush_size, available, values):
             # 超支了就先按收益分淘汰一批低产出的任务腾空间，再决定这一轮能不能加。
-            evicted, available = self._evict_for_space(
-                qbit, tasks, brush_hashes, tracked_rows, available, space_limit, values
+            evicted, freed = self._evict_for_space(
+                qbit, tasks, brush_hashes, tracked_rows, brush_size, available, values
             )
-        if available <= space_limit:
+            brush_size -= freed
+            available += freed
+        if self._over_space_budget(brush_size, available, values):
             suffix = f"；已按收益分淘汰 {evicted} 个任务" if evicted else ""
             return {
                 "added": 0,
                 "message": (
-                    f"剩余空间 {format_bytes(current_free)}，扣除未完成刷流任务还需占用的 "
-                    f"{format_bytes(pending_bytes)} 后为 {format_bytes(available)}，已达到限制{suffix}"
+                    f"刷流任务占用 {format_bytes(brush_size)}，扣掉未完成部分的"
+                    f" {format_bytes(pending_bytes)} 后剩余空间为 {format_bytes(available)}，"
+                    f"已达到设定的空间上限{suffix}"
                 ),
             }
 
@@ -1682,7 +1718,7 @@ class BrushService:
             rss_size = int(item.get("size", -1) or -1)
             if rss_size > 0 and not min_size_bytes <= rss_size <= max_size_bytes:
                 continue
-            if available - max(rss_size, 0) <= space_limit:
+            if self._over_space_budget(brush_size, available, values, max(rss_size, 0)):
                 continue
 
             self._delay(delay_min, delay_max)
@@ -1703,7 +1739,7 @@ class BrushService:
                 continue
             if leechers and leechers / max(seeders, 1) < ratio_limit:
                 continue
-            if available - size <= space_limit:
+            if self._over_space_budget(brush_size, available, values, size):
                 continue
 
             candidates.append({
@@ -1733,7 +1769,7 @@ class BrushService:
             name = candidate["name"]
             size = candidate["size"]
             discount = candidate["discount"]
-            if available - size <= space_limit:
+            if self._over_space_budget(brush_size, available, values, size):
                 continue
 
             torrent_name = make_torrent_name(torrent_id, details, category)
@@ -1774,10 +1810,38 @@ class BrushService:
             )
             added += 1
             available -= size
-            if available <= space_limit:
+            brush_size += size
+            if self._over_space_budget(brush_size, available, values):
                 break
 
         return {"added": added, "message": f"本轮添加 {added} 个刷流任务"}
+
+    @staticmethod
+    def _over_space_budget(
+        brush_size: int,
+        available: int,
+        values: dict[str, Any],
+        extra: int = 0,
+    ) -> bool:
+        """刷流是否已经越过了空间上限，两个条件只要有一个不满足就算越线。
+
+        - `brush_max_space_gb`（刷流任务空间最大占用）：所有刷流任务的种子总大小之和
+          不能超过它。按总大小而不是已落盘的字节算，是为了不让「先批量加进来、慢慢下载」
+          绕过上限。
+        - `brush_disk_space_limit_gb`（最低剩余空间）：`available`（磁盘剩余扣掉未完成
+          刷流任务还需占用的字节）不能低于它。这一条保护整块盘，包括被非刷流内容占掉的
+          部分。
+
+        `extra` 是准备新增任务的体积，用来判断加进去之后是否越线。任一为 0 表示不启用
+        该条，两条都为 0 时不做任何限制。
+        """
+        max_space = int(float(values.get("brush_max_space_gb", 0) or 0) * 1024 ** 3)
+        min_free = int(float(values.get("brush_disk_space_limit_gb", 0) or 0) * 1024 ** 3)
+        if max_space > 0 and brush_size + extra > max_space:
+            return True
+        if min_free > 0 and available - extra < min_free:
+            return True
+        return False
 
     def _evict_for_space(
         self,
@@ -1785,17 +1849,18 @@ class BrushService:
         tasks: list[dict[str, Any]],
         brush_hashes: set[str],
         tracked_rows: dict[str, dict[str, Any]],
+        brush_size: int,
         available: int,
-        space_limit: int,
         values: dict[str, Any],
     ) -> tuple[int, int]:
-        """磁盘超出保留空间时，按收益分从低到高淘汰已完成的任务，直到回到线上。
+        """空间超出上限时，按收益分从低到高淘汰已完成的任务，直到回到线上。
 
         只挑已完成、且已经过了最小保种时间的任务：未完成的还在下载，删掉等于白费
         已经下载的部分，那种情况交给超时和 stallDL 那几条规则处理。每轮有数量上限
         （沿用 `brush_max_score_deletes_per_cycle`），避免一次删掉一大批。
 
-        返回（删除数量，估算的可用空间）。
+        返回（删除数量，腾出的字节数）。调用方据此同时更新刷流占用和可用空间：这两项
+        一个减一个增，都是删掉的那些任务的大小。
         """
         min_seeding_hours = int(values.get("brush_retention_min_seeding_hours", 0) or 0)
         per_cycle_limit = max(0, int(values.get("brush_max_score_deletes_per_cycle", 0) or 0))
@@ -1809,16 +1874,17 @@ class BrushService:
                 continue
             if min_seeding_hours > 0 and self._seeding_seconds(task, now) < min_seeding_hours * 3600:
                 continue
-            record = tracked_rows.get(torrent_hash, {})
-            score = record.get("score")
+            score = tracked_rows.get(torrent_hash, {}).get("score")
             if score is None:
-                score = score_for_task(task, record)
-            candidates.append((float(score or 0), task))
+                # 没有分数说明还判断不了（实测历史不足、或样本太少），不按分数淘汰它
+                continue
+            candidates.append((float(score), task))
         candidates.sort(key=lambda item: item[0])
 
         deleted = 0
+        freed = 0
         for score, task in candidates:
-            if available >= space_limit:
+            if not self._over_space_budget(brush_size - freed, available + freed, values):
                 break
             if per_cycle_limit > 0 and deleted >= per_cycle_limit:
                 break
@@ -1847,9 +1913,9 @@ class BrushService:
                 now,
             )
             self.state.remove_hash(torrent_hash)
-            available += size
+            freed += size
             deleted += 1
-        return deleted, available
+        return deleted, freed
 
     @staticmethod
     def _discount_priority(discount: Any) -> int:
