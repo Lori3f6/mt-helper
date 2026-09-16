@@ -86,11 +86,18 @@ h2 { font-size: 18px; }
 .notice.error { color: var(--danger); border-color: #f0b4ae; background: #fff7f6; }
 
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
-table { width: 100%; border-collapse: collapse; min-width: 980px; }
+table { width: 100%; border-collapse: collapse; min-width: 1180px; }
 th, td { text-align: left; vertical-align: middle; padding: 11px 12px; border-bottom: 1px solid var(--border); }
 th { color: var(--muted); font-size: 12px; font-weight: 600; background: #fafbfc; }
+th[data-sort-key] { cursor: pointer; user-select: none; white-space: nowrap; }
+th[data-sort-key]:hover { color: var(--text); background: #f2f5f8; }
+th[aria-sort="ascending"]::after { content: " ▲"; }
+th[aria-sort="descending"]::after { content: " ▼"; }
 tr:last-child td { border-bottom: 0; }
-.task-name { max-width: 340px; font-weight: 600; overflow-wrap: anywhere; }
+.task-name { max-width: 260px; font-weight: 600; overflow-wrap: anywhere; }
+.discount-badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border: 1px solid transparent; border-radius: 3px; font-size: 11px; font-weight: 600; white-space: nowrap; vertical-align: middle; }
+.discount-active { background: #e7f6ec; border-color: #b7e0c6; color: #12703a; }
+.discount-expired { background: #fdecea; border-color: #f2c2bd; color: var(--danger); }
 .task-meta { margin-top: 2px; color: var(--muted); font-size: 12px; }
 .progress { width: 110px; height: 6px; margin-top: 4px; background: #e8edf3; border-radius: 99px; overflow: hidden; }
 .progress > span { display: block; height: 100%; background: var(--primary); }

@@ -1,12 +1,18 @@
 *.log
 *.json
+!package.json
 *_log*
 *.json.*
 *.sqlite3
 *.sqlite3-*
+
+node_modules/
 
 /notify.py
 /ql_sample.js
 /ql_sample.py
 /sendNotify.js
 /reference
+__pycache__/
+*.pyc
+*.pyo

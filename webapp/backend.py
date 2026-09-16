@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from .brush_score import score_for_task
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SETTINGS_PATH = PROJECT_ROOT / "tmp" / "web_settings.json"
@@ -38,6 +40,7 @@ BOOLEAN_SETTINGS = frozenset({
     "use_ipv6_download",
     "brush_enabled",
     "brush_incomplete_timeout_same_as_free_time",
+    "brush_delete_unfinished_not_free",
 })
 
 INTEGER_SETTINGS = {
@@ -49,6 +52,8 @@ INTEGER_SETTINGS = {
     "brush_retention_min_seeding_hours": (0, 8760),
     "brush_retention_stall_dl_minutes": (0, 10080),
     "brush_retention_stall_dl_cooldown_hours": (0, 720),
+    "brush_score_min_minutes": (0, 10080),
+    "brush_max_score_deletes_per_cycle": (0, 1000),
     "brush_log_retention_days": (0, 3650),
 }
 
@@ -60,7 +65,9 @@ FLOAT_SETTINGS = {
     "brush_api_request_delay_min": (0, 3600),
     "brush_api_request_delay_max": (0, 3600),
     "brush_retention_downloaders_to_seeders_ratio": (0, 100000),
-    "brush_retention_upload_gb_per_hour": (0, 100000),
+    "brush_retention_upload_mb_per_hour": (0, 100000),
+    "brush_score_min": (0, 1000000),
+    "brush_delivery_baseline_percent": (0, 10000),
 }
 
 
@@ -100,6 +107,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "brush_incomplete_timeout_same_as_free_time": os.environ.get(
         "WEB_BRUSH_INCOMPLETE_TIMEOUT_SAME_AS_FREE_TIME", "true"
     ).lower() == "true",
+    "brush_delete_unfinished_not_free": os.environ.get(
+        "WEB_BRUSH_DELETE_UNFINISHED_NOT_FREE", "true"
+    ).lower() == "true",
     "brush_interval_seconds": int(os.environ.get("WEB_BRUSH_INTERVAL_SECONDS", "120")),
     "brush_category": os.environ.get("QBIT_CATEGORY", "刷流"),
     "brush_tags": os.environ.get("QBIT_TAGS", "刷流"),
@@ -120,8 +130,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "brush_retention_downloaders_to_seeders_ratio": float(
         os.environ.get("WEB_BRUSH_RETENTION_LS_RATIO", "0")
     ),
-    "brush_retention_upload_gb_per_hour": float(
-        os.environ.get("WEB_BRUSH_RETENTION_UPLOAD_GB_PER_HOUR", "0")
+    "brush_retention_upload_mb_per_hour": float(
+        os.environ.get("WEB_BRUSH_RETENTION_UPLOAD_MB_PER_HOUR", "0")
     ),
     "brush_retention_min_seeding_hours": int(
         os.environ.get("WEB_BRUSH_RETENTION_MIN_SEEDING_HOURS", "0")
@@ -131,6 +141,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     ),
     "brush_retention_stall_dl_cooldown_hours": int(
         os.environ.get("WEB_BRUSH_STALL_DL_COOLDOWN_HOURS", "8")
+    ),
+    "brush_score_min": float(os.environ.get("WEB_BRUSH_SCORE_MIN", "0")),
+    "brush_delivery_baseline_percent": float(
+        os.environ.get("WEB_BRUSH_DELIVERY_BASELINE_PERCENT", "200")
+    ),
+    "brush_score_min_minutes": int(os.environ.get("WEB_BRUSH_SCORE_MIN_MINUTES", "30")),
+    "brush_max_score_deletes_per_cycle": int(
+        os.environ.get("WEB_BRUSH_MAX_SCORE_DELETES_PER_CYCLE", "5")
     ),
     "brush_log_retention_days": int(
         os.environ.get("WEB_BRUSH_LOG_RETENTION_DAYS", "30")
@@ -703,6 +721,13 @@ class MTeamClient:
         return {"message": "RSS 读取成功", "items": count}
 
 
+def to_int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
 def format_bytes(value: Any) -> str:
     try:
         amount = float(value)
@@ -822,15 +847,21 @@ class WebBackend:
         client.login()
         tasks = sorted(client.tasks(), key=lambda item: item.get("added_on", 0), reverse=True)
         brush_hashes = self.brush.tracked_hashes(tasks)
+        records = self.brush.record_map()
+
+        def view(item: dict[str, Any], is_brush: bool) -> dict[str, Any]:
+            return self._task_view(item, is_brush, records.get(str(item.get("hash", "")).lower()))
+
         brush_tasks = [item for item in tasks if str(item.get("hash", "")).lower() in brush_hashes]
         other_tasks = [item for item in tasks if str(item.get("hash", "")).lower() not in brush_hashes]
         total = len(tasks)
         start = (page - 1) * page_size
-        items = [self._task_view(item) for item in tasks[start:start + page_size]]
+        items = [view(item, str(item.get("hash", "")).lower() in brush_hashes)
+                 for item in tasks[start:start + page_size]]
         return {
             "items": items,
-            "brush_items": [self._task_view(item, True) for item in brush_tasks],
-            "other_items": [self._task_view(item, False) for item in other_tasks],
+            "brush_items": [view(item, True) for item in brush_tasks],
+            "other_items": [view(item, False) for item in other_tasks],
             "brush_total": len(brush_tasks),
             "other_total": len(other_tasks),
             "page": page,
@@ -911,10 +942,27 @@ class WebBackend:
         return {"message": "任务删除请求已发送", "hash": torrent_hash, "delete_files": bool(delete_files)}
 
     @staticmethod
-    def _task_view(task: dict[str, Any], is_brush: bool = False) -> dict[str, Any]:
+    def _task_view(
+        task: dict[str, Any],
+        is_brush: bool = False,
+        record: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        # 优惠只有刷流服务记录过，非刷流任务没有对应的 record。
+        stored = record or {}
+        discount = str(stored.get("discount", "") or "").upper()
+        end_unix = stored.get("discount_end_unix")
+        discount_expired = bool(
+            discount and end_unix is not None and float(end_unix) > 0 and time.time() > float(end_unix)
+        )
         return {
             "hash": task.get("hash", ""),
             "is_brush": is_brush,
+            "discount": discount,
+            "discount_display": format_discount(discount) if discount else "",
+            "discount_expired": discount_expired,
+            # 优先用保种周期写下的动态分（含交付因子），那正是判定用的值；还没算过
+            # 就退回纯 swarm 分。两种情况都跟保种判定同一套算法。
+            "score": stored.get("score") if stored.get("score") is not None else score_for_task(task, stored),
             "name": task.get("name", ""),
             "category": task.get("category", ""),
             "tags": task.get("tags", ""),
@@ -922,8 +970,10 @@ class WebBackend:
             "progress": round(float(task.get("progress", 0) or 0) * 100, 1),
             "size": task.get("size", 0),
             "size_display": format_bytes(task.get("size", 0)),
-            "download_speed": format_bytes(task.get("dlspeed", 0)) + "/s",
-            "upload_speed": format_bytes(task.get("upspeed", 0)) + "/s",
+            "dlspeed": to_int(task.get("dlspeed")),
+            "upspeed": to_int(task.get("upspeed")),
+            "uploaded": to_int(task.get("uploaded")),
+            "downloaded": to_int(task.get("downloaded")),
             "added_on": task.get("added_on", 0),
             "content_path": task.get("content_path", ""),
         }

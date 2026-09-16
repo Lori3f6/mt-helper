@@ -1,0 +1,279 @@
+/**
+ * 在最小 DOM 桩上执行真实的 webapp/static/app.js，验证任务表格的排序接线。
+ * 只注册排序相关代码路径用到的选择器，不模拟完整浏览器。
+ */
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const STATIC_ROOT = path.join(__dirname, "..", "..", "webapp", "static");
+const SORT_KEYS = ["name", "score", "state", "progress", "size", "upspeed", "dlspeed", "uploaded", "downloaded", "category"];
+
+class FakeElement {
+  constructor(tagName, dataset = {}) {
+    this.tagName = tagName.toUpperCase();
+    this.dataset = dataset;
+    this.attributes = {};
+    this.listeners = {};
+    this.innerHTML = "";
+    this.textContent = "";
+    this.hidden = false;
+    this.disabled = false;
+    this.classList = { toggle() {}, add() {}, remove() {} };
+  }
+
+  setAttribute(name, value) {
+    this.attributes[name] = String(value);
+  }
+
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+
+  addEventListener(type, handler) {
+    (this.listeners[type] = this.listeners[type] || []).push(handler);
+  }
+
+  dispatch(type, event) {
+    for (const handler of this.listeners[type] || []) handler(event);
+  }
+
+  closest(selector) {
+    if (selector === "th[data-sort-key]" && this.tagName === "TH" && this.dataset.sortKey !== undefined) return this;
+    return null;
+  }
+}
+
+function makeTable(table) {
+  const thead = new FakeElement("thead", { sortTable: table });
+  const headers = SORT_KEYS.map((key) => new FakeElement("th", { sortKey: key }));
+  const actions = new FakeElement("th");
+  return { thead, headers, actions };
+}
+
+function createApp() {
+  const brush = makeTable("brush");
+  const other = makeTable("other");
+  const brushBody = new FakeElement("tbody");
+  const otherBody = new FakeElement("tbody");
+  const brushCount = new FakeElement("span");
+  const otherCount = new FakeElement("span");
+
+  const registry = new Map([
+    ["thead[data-sort-table]", [brush.thead, other.thead]],
+    ['thead[data-sort-table="brush"] th[data-sort-key]', brush.headers],
+    ['thead[data-sort-table="other"] th[data-sort-key]', other.headers],
+    ["#brush-tasks-body", brushBody],
+    ["#other-tasks-body", otherBody],
+    ["#brush-task-count", brushCount],
+    ["#other-task-count", otherCount],
+  ]);
+
+  const document = {
+    querySelector: (selector) => registry.get(selector) || null,
+    querySelectorAll: (selector) => registry.get(selector) || [],
+    addEventListener: () => {},
+  };
+  const window = { setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0 };
+
+  const context = vm.createContext({ document, window, console, TaskSort: undefined });
+  vm.runInContext(fs.readFileSync(path.join(STATIC_ROOT, "task-sort.js"), "utf8"), context);
+  vm.runInContext(
+    fs.readFileSync(path.join(STATIC_ROOT, "app.js"), "utf8") +
+      "\n;globalThis.__app = { state, renderTasks, bindSortHandlers, formatBytes, formatSpeed };",
+    context,
+  );
+
+  const app = context.__app;
+  return { app, brush, other, brushBody, otherBody };
+}
+
+function task(overrides) {
+  return Object.assign({
+    hash: "h", name: "", score: 0, state: "downloading", progress: 0, size: 0,
+    size_display: "0 B", upspeed: 0, dlspeed: 0, uploaded: 0, downloaded: 0, category: "",
+  }, overrides);
+}
+
+function payload(brushItems, otherItems) {
+  return {
+    brush_items: brushItems,
+    other_items: otherItems,
+    brush_total: brushItems.length,
+    other_total: otherItems.length,
+  };
+}
+
+const BRUSH_ITEMS = [
+  task({ hash: "b1", name: "乙", size: 300, progress: 3, dlspeed: 30, upspeed: 3, uploaded: 300, downloaded: 3000, state: "downloading" }),
+  task({ hash: "b2", name: "甲", size: 100, progress: 1, dlspeed: 10, upspeed: 1, uploaded: 100, downloaded: 1000, state: "error" }),
+  task({ hash: "b3", name: "丙", size: 200, progress: 2, dlspeed: 20, upspeed: 2, uploaded: 200, downloaded: 2000, state: "uploading" }),
+];
+
+function rowNames(body) {
+  return [...body.innerHTML.matchAll(/<div class="task-name">(.*?)<\/div>/g)].map((match) => match[1]);
+}
+
+function clickHeader(table, key) {
+  const header = table.headers.find((item) => item.dataset.sortKey === key);
+  table.thead.dispatch("click", { target: header });
+  return header;
+}
+
+test("点击表头三次依次为降序、升序、取消排序", () => {
+  const { app, brush, brushBody } = createApp();
+  app.bindSortHandlers();
+  app.renderTasks(payload(BRUSH_ITEMS, []));
+
+  // 第一次点击：最大值排在最上面
+  clickHeader(brush, "size");
+  assert.equal(brushBody.innerHTML.indexOf(">乙<") < brushBody.innerHTML.indexOf(">甲<"), true, "第一次点击应把 size 最大的排在前");
+
+  // 第二次点击：最小值排在最上面
+  clickHeader(brush, "size");
+  assert.equal(brushBody.innerHTML.indexOf(">甲<") < brushBody.innerHTML.indexOf(">乙<"), true, "第二次点击应把 size 最小的排在前");
+
+  clickHeader(brush, "size");
+  assert.deepEqual(rowNames(brushBody), ["乙", "甲", "丙"], "取消排序后应回到后端原始顺序");
+});
+
+test("排序结果在重新渲染后保持", () => {
+  const { app, brush, brushBody } = createApp();
+  app.bindSortHandlers();
+  app.renderTasks(payload(BRUSH_ITEMS, []));
+  clickHeader(brush, "size");
+  clickHeader(brush, "size");
+  assert.deepEqual(rowNames(brushBody), ["甲", "丙", "乙"], "第二次点击后为升序");
+
+  // 模拟 3 秒自动刷新：定时器会再次调用 renderTasks，不传任何排序参数。
+  app.renderTasks(payload(BRUSH_ITEMS, []));
+  assert.deepEqual(rowNames(brushBody), ["甲", "丙", "乙"], "自动刷新后升序必须保持");
+});
+
+test("两张任务表的排序互不影响", () => {
+  const { app, brush, other, brushBody, otherBody } = createApp();
+  app.bindSortHandlers();
+  const otherItems = [
+    task({ hash: "o1", name: "子", size: 10 }),
+    task({ hash: "o2", name: "丑", size: 20 }),
+  ];
+  app.renderTasks(payload(BRUSH_ITEMS, otherItems));
+
+  clickHeader(brush, "size");
+  assert.deepEqual(rowNames(otherBody), ["子", "丑"], "刷流表排序不应改变其他表的顺序");
+
+  clickHeader(other, "size");
+  clickHeader(other, "size");
+  assert.deepEqual(rowNames(otherBody), ["子", "丑"], "两次点击后按 size 升序");
+  assert.deepEqual(rowNames(brushBody), ["乙", "丙", "甲"], "其他表排序不应影响已经降序的刷流表");
+});
+
+test("表头 aria-sort 反映当前排序方向", () => {
+  const { app, brush } = createApp();
+  app.bindSortHandlers();
+  app.renderTasks(payload(BRUSH_ITEMS, []));
+  const size = brush.headers.find((item) => item.dataset.sortKey === "size");
+
+  assert.equal(size.attributes["aria-sort"], undefined);
+
+  clickHeader(brush, "size");
+  assert.equal(size.attributes["aria-sort"], "descending", "第一次点击是降序");
+
+  clickHeader(brush, "size");
+  assert.equal(size.attributes["aria-sort"], "ascending", "第二次点击是升序");
+
+  clickHeader(brush, "size");
+  assert.equal(size.attributes["aria-sort"], undefined);
+});
+
+test("切换到其他列时只保留一个 aria-sort", () => {
+  const { app, brush } = createApp();
+  app.bindSortHandlers();
+  app.renderTasks(payload(BRUSH_ITEMS, []));
+  const size = brush.headers.find((item) => item.dataset.sortKey === "size");
+  const name = brush.headers.find((item) => item.dataset.sortKey === "name");
+
+  clickHeader(brush, "size");
+  clickHeader(brush, "name");
+  assert.equal(size.attributes["aria-sort"], undefined);
+  assert.equal(name.attributes["aria-sort"], "descending");
+});
+
+test("点击操作列表头不改变排序", () => {
+  const { app, brush, brushBody } = createApp();
+  app.bindSortHandlers();
+  app.renderTasks(payload(BRUSH_ITEMS, []));
+  clickHeader(brush, "size");
+
+  brush.thead.dispatch("click", { target: brush.actions });
+  assert.deepEqual(rowNames(brushBody), ["乙", "丙", "甲"]);
+  assert.equal(brush.headers.find((item) => item.dataset.sortKey === "size").attributes["aria-sort"], "descending");
+});
+
+test("状态列渲染为中文", () => {
+  const { app, brushBody } = createApp();
+  app.renderTasks(payload(BRUSH_ITEMS, []));
+  assert.ok(brushBody.innerHTML.includes("下载中"));
+  assert.ok(brushBody.innerHTML.includes("错误"));
+  assert.ok(brushBody.innerHTML.includes("上传中"));
+  assert.ok(!brushBody.innerHTML.includes("downloading"));
+});
+
+test("速度与累积流量按后端同款单位标签渲染", () => {
+  const { app, brushBody } = createApp();
+  app.renderTasks(payload([task({ hash: "x", name: "甲", dlspeed: 1024 * 1024, upspeed: 0, downloaded: 1024 * 1024 * 1024, uploaded: 512 })], []));
+
+  assert.ok(brushBody.innerHTML.includes("1.00 MB/s"), "下载速度应与后端 format_bytes 一致使用 MB");
+  assert.ok(brushBody.innerHTML.includes("0 B/s"), "零速度显示 0 B/s");
+  assert.ok(brushBody.innerHTML.includes("1.00 GB"), "累积流量应与后端同款单位标签");
+  assert.ok(brushBody.innerHTML.includes("512.00 B"));
+  assert.ok(!brushBody.innerHTML.includes("MiB") && !brushBody.innerHTML.includes("GiB"), "不应混用二进制单位标签");
+});
+
+test("优惠状态在任务名旁渲染为徽章", () => {
+  const { app, brushBody } = createApp();
+  app.renderTasks(payload([
+    task({ hash: "a", name: "甲", discount_display: "免费", discount_expired: false }),
+    task({ hash: "b", name: "乙", discount_display: "2X 免费", discount_expired: false }),
+    task({ hash: "c", name: "丙", discount_display: "免费", discount_expired: true }),
+    task({ hash: "d", name: "丁" }),
+  ], []));
+
+  const badge = (cls, label) =>
+    `<span class="discount-badge ${cls}" title="M-Team 优惠状态">${label}</span>`;
+
+  assert.ok(brushBody.innerHTML.includes(badge("discount-active", "免费")), "免费应显示为有效徽章");
+  assert.ok(brushBody.innerHTML.includes(badge("discount-active", "2X 免费")), "2X 免费应显示为有效徽章");
+  assert.ok(brushBody.innerHTML.includes(badge("discount-expired", "免费已结束")), "到期应显示为失效徽章");
+  assert.ok(
+    brushBody.innerHTML.includes('<div class="task-name">丁</div>'),
+    "没有优惠数据的任务不应渲染徽章",
+  );
+});
+
+test("收益分渲染在任务名右侧，缺失时显示占位符", () => {
+  const { app, brushBody } = createApp();
+  app.renderTasks(payload([
+    task({ hash: "a", name: "甲", score: 708 }),
+    task({ hash: "b", name: "乙", score: 10.5 }),
+    task({ hash: "c", name: "丙", score: null }),
+  ], []));
+
+  const cells = [...brushBody.innerHTML.matchAll(/<td class="task-score"[^>]*>([^<]*)<\/td>/g)]
+    .map((match) => match[1]);
+  assert.deepEqual(cells, ["708", "10.5", "—"], "整数不带小数位，缺失分数显示破折号");
+});
+
+test("formatBytes 与后端 format_bytes 输出一致", () => {
+  const { app } = createApp();
+  assert.equal(app.formatBytes(0), "0 B");
+  assert.equal(app.formatBytes(null), "—");
+  assert.equal(app.formatBytes(undefined), "—");
+  assert.equal(app.formatBytes("abc"), "—");
+  assert.equal(app.formatBytes(1024 * 1024), "1.00 MB");
+  assert.equal(app.formatBytes(1024 * 1024 * 1024), "1.00 GB");
+  assert.equal(app.formatSpeed(1024 * 1024), "1.00 MB/s");
+  assert.equal(app.formatSpeed(0), "0 B/s");
+});

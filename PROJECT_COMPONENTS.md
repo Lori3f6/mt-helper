@@ -54,12 +54,13 @@ qBittorrent 运维脚本 ──────────────────�
 | `README.md` | 项目介绍、安装方式、环境变量说明和基础使用指南。 |
 | `PROJECT_COMPONENTS.md` | 当前项目的组件职责和运行说明。 |
 | `requirements.txt` | Python 依赖清单，包含 `requests`、`pytz`、`qbittorrent-api`、`python-telegram-bot`、`Pillow` 等。 |
-| `.gitignore` | 忽略日志、JSON 配置/状态文件及通知脚本样例等非源码文件。 |
+| `.gitignore` | 忽略日志、JSON 配置/状态文件及通知脚本样例等非源码文件；`package.json` 以 `!` 规则例外保留，并忽略 `node_modules/`。 |
 | `MTeam-Genie-main-local-vs-main.patch` | 一份功能变更补丁归档，记录空间回收、错误恢复、调度和刷流增强等改动；不需要直接运行。 |
 | `loop_brush.sh` | 将多个自动化步骤组合成一个可循环执行的任务。 |
 | `start_brush.sh` | 初始化刷流运行环境、导出非敏感默认配置并启动 `mteam/brush.py`。 |
 | `start_web.sh` | 使用项目虚拟环境启动独立本地网页服务。 |
 | `reannounce.py` | 使用 qBittorrent API 对“下载者多于做种者且活跃时间不超过 6 小时”的任务调用 `reannounce()`。 |
+| `package.json` | 只提供网页前端测试的 `npm test` 入口，不含任何依赖；前端测试使用 Node 内置的 `node:test`。 |
 
 ### 3.1 `loop_brush.sh`
 
@@ -97,11 +98,13 @@ qBittorrent 运维脚本 ──────────────────�
 | 文件 | 作用 |
 | --- | --- |
 | `webapp/backend.py` | 本地设置存储、qBittorrent Web API 适配、M-Team API/RSS/考核接口适配，以及搜索、添加、分类和删除等业务操作。 |
-| `webapp/brush.py` | SQLite 刷流状态、每分钟任务指标和刷流日志、RSS 筛选、优惠排序、种子下载、qBittorrent 导入、任务同步、保种清理和后台周期调度。 |
+| `webapp/brush.py` | SQLite 刷流状态、每分钟任务指标和刷流日志、RSS 筛选、收益分排序、种子下载、qBittorrent 导入、任务同步、保种清理和后台周期调度。 |
+| `webapp/brush_score.py` | 种子收益分公式（做种人数分档、下载人数、优惠倍率、体积系数），候选与存量共用；以及从 qBittorrent 任务取 swarm 总数。 |
 | `webapp/server.py` | 路由和 HTTP JSON 接口，提供页面、静态文件及 `/api/*` 服务。 |
 | `webapp/templates/index.html` | 任务管理、M-Team 搜索、刷流设置和连接设置四个页面区域。已隐藏“订阅剧集”。 |
-| `webapp/static/app.js` | 前端请求、分页、表格/搜索结果渲染、设置保存和连通性测试交互。 |
-| `webapp/static/app.css` | 简洁的响应式布局和表单、表格、提示样式。 |
+| `webapp/static/app.js` | 前端请求、分页、表格/搜索结果渲染、表头排序交互与状态、字节格式化、设置保存和连通性测试交互。 |
+| `webapp/static/task-sort.js` | 排序纯逻辑与 qBittorrent 状态中文映射，用 UMD 包装以同时供浏览器和 node 测试使用。 |
+| `webapp/static/app.css` | 简洁的响应式布局和表单、表格、可排序表头指示、提示样式。 |
 | `webapp/__init__.py` | 标记 `webapp` 为 Python 包。 |
 
 网页功能对应关系：
@@ -109,8 +112,15 @@ qBittorrent 运维脚本 ──────────────────�
 - 任务管理：对应 Telegram 的 `/qbtasks`、`/listcats`、修改分类和删除任务。
 - 刷流：后台按设置周期读取刷流 RSS，筛选免费种子并导入 qBittorrent；SQLite 默认保存于 `tmp/brush_state.sqlite3`。
 - 刷流日志：每次刷流周期都保存一条周期记录，新增和删除任务另保存任务级记录；首页默认显示最近 24 小时并支持分页，日志默认保留 30 天，可在刷流设置中调整。
-- 保种清理：每分钟读取 qBittorrent 任务状态，只处理 `brush_torrents` 中登记的刷流任务。任务完成且达到最小保种时间后，下载人数/做种人数比例低于阈值或最近一小时上传增量低于阈值时删除；未完成任务还会按未完成下载超时和 stallDL 连续时间判断。每次检查记录进度、下载量、上传量和速度历史，手动删除任务后同步清除历史。因 stallDL 自动删除的任务会按 M-Team 种子 ID 写入冷却表，冷却期内 RSS 再次出现时跳过；冷却时长可在网页设置中调整。
+- 优惠展示：`_task_view` 会带上刷流任务加种时记录的优惠码、显示名和是否已到期，前端在任务名旁渲染徽章。非刷流任务没有记录，不显示徽章。已经下载完的任务即使优惠到期也只显示徽章，不会被这条规则删除。
+- 未完成且失去免费优惠：加种时把 `discountEndTime` 存进 `brush_torrents.discount_end_unix`（0 表示免费且不会到期，NULL 表示还没回填）。未完成任务在该时间点之后仍然没下载完，就停止并删除——继续下载只会消耗下载量。整个规则受 `brush_delete_unfinished_not_free` 开关控制，默认开启。
+- 优惠刷新：`_run_discount_refresh` 由 `_run_loop` 每 `DISCOUNT_REFRESH_INTERVAL_SECONDS`（30 分钟）触发一次，取 `discount_refresh_batch` 里的任务调 M-Team 详情接口，写回优惠、到期时间和 `discount_checked_at`。批次上限 `DISCOUNT_REFRESH_BATCH_SIZE`（15）是因为查询和刷流、保种检查共用同一个线程；排序把未完成的放前面（只有它们会被删除），同组内优先最久没查过的，`discount_checked_at` 为 NULL 的历史任务排最前。单个任务查询失败会用 `mark_discount_checked` 标记成已查询，否则它会一直占着队首让后面的任务永远轮不到。
+- 保种清理：每分钟读取 qBittorrent 任务状态，只处理 `brush_torrents` 中登记的刷流任务。任务完成且达到最小保种时间后，下载人数/做种人数比例低于阈值、最近一小时上传增量（`brush_retention_upload_mb_per_hour`，单位 MB）低于阈值或收益分持续低于阈值时删除；未完成任务还会按未完成下载超时和 stallDL 连续时间判断。这里的人比判断取 tracker 报的 swarm 总数（`num_complete`/`num_incomplete`），**不取** `num_seeds`/`num_leechs` —— 后两者是本地客户端当前连上的对端数，做种时经常是 0，用它算比例会把「暂时掉线」误判成「没有市场」而立即删除。每次检查记录进度、下载量、上传量、速度、swarm 人数和当时的收益分，手动删除任务后同步清除历史。因 stallDL 或收益分过低自动删除的任务会按 M-Team 种子 ID 写入冷却表，冷却期内 RSS 再次出现时跳过；冷却时长可在网页设置中调整。
+- 收益分展示：`_task_view` 优先返回保种周期写下到 `brush_torrents.score` 的动态分（含交付因子），那正是判定用的值；还没跑过保种周期时退回 `brush_score.score_for_task` 的纯 swarm 分。两种情况都是同一套算法，页面上看到的分数不会和判定用的分数脱节。`score` 为 `None` 时前端显示「—」，用来区分「0 分」和「swarm 数据还没回来」。非刷流任务没有 `brush_torrents` 记录，走纯 swarm 分。
+- 磁盘超限淘汰：刷流周期里算出 `available`（剩余空间减去未完成刷流任务的在途占用）后，若仍低于保留线，`_evict_for_space` 会按分数升序挑已完成、且 `seeding_time` 已过 `brush_retention_min_seeding_hours` 的任务删除，直到 `available` 回到线上。未完成任务不参与（删掉等于白费已下载的部分），每轮上限沿用 `brush_max_score_deletes_per_cycle`，删除会写 `evict` 冷却防止下一轮被 RSS 重新收录。
+- 收益分：`brush_score.py` 的 `rate()` 由候选种子和存量种子共用，输入是做种人数、下载人数、优惠和体积，输出可比较的分数。候选按 `(优惠档位, -收益分, RSS 序)` 排序后择优添加；存量的分数每分钟由 `_task_score` 算出后随指标一起写入 `brush_torrent_metrics`，并同步写到 `brush_torrents.score` 供任务列表直接读取。`_task_score` 在 `rate()` 之上再乘一个 `delivery_factor`：拿该任务最近一小时（`UPLOAD_RATE_WINDOW_SECONDS`）的实测上传量，去除以「所有任务里的最大上传量 × 100 / `brush_delivery_baseline_percent`」，夹在 [0,1]。基准越大越宽松：200%（默认）时达到冠军产出的一半即免罚，100% 时必须追平冠军。参照值来自 `_check_retention` 里先收集齐的所有任务上传速率，样本少于 `DELIVERY_MIN_SAMPLE_TASKS`（3）时参照值为 None、因子恒为 1；基准填 0 或历史不足一小时同样按 1 算。结果按 [0,1] 线性映射到 [DELIVERY_FLOOR, 1]，也就是最低打到 0.1 而不是 0——归零会让任何正数的 `brush_score_min` 立刻判它出局，留下一折的下限后基础分高的种子还能扛过去。因为上限是 1，存量分不会超过同等条件的候选分，两侧仍在同一个刻度上。低分淘汰由 `_low_score_seconds` 按 180 秒采样间隔寻找一段没有缺口的连续低分记录，达到 `brush_score_min_minutes` 才判定删除，且每个保种周期最多删除 `brush_max_score_deletes_per_cycle` 个。swarm 人数取 `num_complete`/`num_incomplete`（swarm 总数）而非 `num_seeds`/`num_leechs`（已连接数），两者同时为 0 时视为数据缺失而不是没有下载者。
 - 任务分组：数据库中仍存在且 qBittorrent 可找到的刷流任务显示在上方，其他任务收起显示；qBittorrent 中手动删除任务后，下一次同步会删除对应追踪记录。
+- 任务表排序：两张任务表可点击表头排序，同一列连续点击为降序（最大值在上）、升序、取消排序，两张表的状态各自独立保存在 `state.taskSort` 中。可排序的列是任务、收益分、状态、进度、大小、上传速度、下载速度、累积上传、累积下载和分类。排序在 `renderTasks` 每次重渲染时由 `TaskSort.sortTasks` 重新应用，因此 3 秒自动刷新不会丢失排序；表头 `aria-sort` 只在排序状态变化时更新。数值列按原始字节比较，字符串列用 `localeCompare` 的 `zh` 规则排序，状态列按映射后的中文名排序。
 - M-Team 搜索：对应 Telegram 的关键词搜索、选择分类和添加任务流程。
 - 新手考核：任务管理页读取 M-Team 当前有效考核，显示状态、时间、目标和当前进度；接口数据异常时显示错误追踪信息。
 - 账号信息：任务管理页读取 M-Team 的用户名、魔力值、分享率、上传量、下载量和当前上传/下载活动数，并在一行显示。
@@ -330,13 +340,25 @@ Freeleech 标签会被识别为特殊属性；如果任务没有其他分类，�
 
 ### `tests/test_web_backend.py`
 
-网页后端的本地测试，覆盖设置文件的敏感字段隐藏、空白凭据保留、主动清除凭据、文件权限、显示格式化函数和 M-Team 考核响应解析，不连接真实 qBittorrent 或 M-Team。
+网页后端的本地测试，覆盖设置文件的敏感字段隐藏、空白凭据保留、主动清除凭据、文件权限、显示格式化函数、`_task_view` 的原始流量字段和 M-Team 考核响应解析，不连接真实 qBittorrent 或 M-Team。
+
+### `tests/frontend/`
+
+网页前端的 node 测试，使用 Node 内置的 `node:test`，不需要 `npm install`，也不需要浏览器。
+
+- `task-sort.test.cjs`：`task-sort.js` 的纯逻辑，覆盖三态排序循环、各列升降序、数值列不被当作字符串比较、中文按拼音排序、`null` 状态保持原序、排序不修改入参、状态码映射与未知状态回退。
+- `task-table.test.cjs`：在最小 DOM 桩上执行真实的 `webapp/static/app.js`，覆盖表头点击接线、排序在重新渲染后保持、两张表排序互不影响、`aria-sort` 指示器状态、状态列中文渲染，以及字节格式化与后端 `format_bytes` 输出一致。
+
+`.cjs` 后缀用于锁定 CommonJS，不依赖 `package.json` 的 `type` 字段，因此 `unittest discover -s tests` 不会递归进入该目录，也不会匹配这些文件。
 
 执行测试：
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
+node --test tests/frontend/
 ```
+
+表头点击的视觉表现（悬停样式、指示器箭头）由 CSS 渲染，不在自动化测试范围内，需在浏览器中人工确认。
 
 ## 8. 配置和运行
 

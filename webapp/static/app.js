@@ -13,8 +13,15 @@ const state = {
   settings: {},
   tasksLoaded: false,
   tasksLoading: false,
+  taskItems: { brush: [], other: [] },
+  taskSort: { brush: { key: null, order: null }, other: { key: null, order: null } },
   brushStatusLoading: false,
 };
+
+const TASK_GROUPS = [
+  { table: "brush", bodySelector: "#brush-tasks-body" },
+  { table: "other", bodySelector: "#other-tasks-body" },
+];
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -113,15 +120,54 @@ function categoryOptions(selected = "") {
   return options.join("");
 }
 
+// 单位标签与后端 format_bytes 保持一致，避免同一行里「大小」列和速度列两种写法并存。
+function formatBytes(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return "—";
+  if (amount === 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let index = 0;
+  let current = Math.abs(amount);
+  while (current >= 1024 && index < units.length - 1) {
+    current /= 1024;
+    index += 1;
+  }
+  return `${(amount < 0 ? -current : current).toFixed(2)} ${units[index]}`;
+}
+
+function formatSpeed(value) {
+  const text = formatBytes(value);
+  return text === "—" ? text : `${text}/s`;
+}
+
+function discountBadge(task) {
+  if (!task.discount_display) return "";
+  const label = task.discount_expired ? `${task.discount_display}已结束` : task.discount_display;
+  const className = task.discount_expired ? "discount-expired" : "discount-active";
+  return `<span class="discount-badge ${className}" title="M-Team 优惠状态">${escapeHtml(label)}</span>`;
+}
+
+function scoreText(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return "—";
+  return Number.isInteger(amount) ? String(amount) : amount.toFixed(1);
+}
+
 function taskRow(task) {
     const hash = escapeHtml(task.hash);
     const progress = Math.max(0, Math.min(100, Number(task.progress || 0)));
     return `<tr>
-      <td><div class="task-name">${escapeHtml(task.name)}</div><div class="task-meta">${hash}</div></td>
-      <td>${escapeHtml(task.state)}</td>
+      <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}</div><div class="task-meta">${hash}</div></td>
+      <td class="task-score" title="与保种清理判定同一套算法，可据此设置最低收益分">${escapeHtml(scoreText(task.score))}</td>
+      <td>${escapeHtml(TaskSort.stateLabel(task.state))}</td>
       <td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>
       <td>${escapeHtml(task.size_display)}</td>
-      <td>↓ ${escapeHtml(task.download_speed)}<br>↑ ${escapeHtml(task.upload_speed)}</td>
+      <td>${escapeHtml(formatSpeed(task.upspeed))}</td>
+      <td>${escapeHtml(formatSpeed(task.dlspeed))}</td>
+      <td>${escapeHtml(formatBytes(task.uploaded))}</td>
+      <td>${escapeHtml(formatBytes(task.downloaded))}</td>
       <td><select class="task-category" data-hash="${hash}">${categoryOptions(task.category || "")}</select></td>
       <td><div class="actions">
         <button class="button secondary small save-category" data-hash="${hash}">保存分类</button>
@@ -130,22 +176,53 @@ function taskRow(task) {
     </tr>`;
 }
 
-function renderTaskGroup(selector, items) {
-  const body = $(selector);
-  if (!items || !items.length) {
-    body.innerHTML = '<tr><td colspan="7" class="empty">暂无任务。</td></tr>';
+function renderTaskGroup(bodySelector, items, sortState) {
+  const body = $(bodySelector);
+  const ordered = TaskSort.sortTasks(items || [], sortState);
+  if (!ordered.length) {
+    body.innerHTML = '<tr><td colspan="11" class="empty">暂无任务。</td></tr>';
     return;
   }
-  body.innerHTML = items.map(taskRow).join("");
+  body.innerHTML = ordered.map(taskRow).join("");
 }
 
 function renderTasks(data) {
-  const brushItems = data.brush_items || [];
-  const otherItems = data.other_items || [];
-  $("#brush-task-count").textContent = `共 ${data.brush_total ?? brushItems.length} 个`;
-  $("#other-task-count").textContent = `（${data.other_total ?? otherItems.length} 个）`;
-  renderTaskGroup("#brush-tasks-body", brushItems);
-  renderTaskGroup("#other-tasks-body", otherItems);
+  state.taskItems.brush = data.brush_items || [];
+  state.taskItems.other = data.other_items || [];
+  $("#brush-task-count").textContent = `共 ${data.brush_total ?? state.taskItems.brush.length} 个`;
+  $("#other-task-count").textContent = `（${data.other_total ?? state.taskItems.other.length} 个）`;
+  renderTaskGroup("#brush-tasks-body", state.taskItems.brush, state.taskSort.brush);
+  renderTaskGroup("#other-tasks-body", state.taskItems.other, state.taskSort.other);
+}
+
+function refreshTaskGroup(table) {
+  const group = TASK_GROUPS.find((item) => item.table === table);
+  if (!group) return;
+  renderTaskGroup(group.bodySelector, state.taskItems[table], state.taskSort[table]);
+}
+
+function updateSortIndicators(table) {
+  const sort = state.taskSort[table];
+  document.querySelectorAll(`thead[data-sort-table="${table}"] th[data-sort-key]`).forEach((th) => {
+    if (sort.key !== th.dataset.sortKey || !sort.order) {
+      th.removeAttribute("aria-sort");
+      return;
+    }
+    th.setAttribute("aria-sort", sort.order === "asc" ? "ascending" : "descending");
+  });
+}
+
+function bindSortHandlers() {
+  document.querySelectorAll("thead[data-sort-table]").forEach((thead) => {
+    thead.addEventListener("click", (event) => {
+      const th = event.target.closest("th[data-sort-key]");
+      if (!th) return;
+      const table = thead.dataset.sortTable;
+      state.taskSort[table] = TaskSort.nextSortState(state.taskSort[table], th.dataset.sortKey);
+      updateSortIndicators(table);
+      refreshTaskGroup(table);
+    });
+  });
 }
 
 function formatLogTime(value) {
@@ -414,8 +491,8 @@ async function loadTasks({ refreshMTeam = false } = {}) {
     showNotice("tasks-notice", "");
   } catch (error) {
     showNotice("tasks-notice", errorText(error), true);
-    $("#brush-tasks-body").innerHTML = '<tr><td colspan="7" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
-    $("#other-tasks-body").innerHTML = '<tr><td colspan="7" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
+    $("#brush-tasks-body").innerHTML = '<tr><td colspan="11" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
+    $("#other-tasks-body").innerHTML = '<tr><td colspan="11" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
   } finally {
     state.tasksLoading = false;
   }
@@ -495,16 +572,21 @@ function readSettingsForm() {
     brush_seed_publish_before_hours: form.brush_seed_publish_before_hours.value,
     brush_incomplete_timeout_hours: form.brush_incomplete_timeout_hours.value,
     brush_incomplete_timeout_same_as_free_time: form.brush_incomplete_timeout_same_as_free_time.checked,
+    brush_delete_unfinished_not_free: form.brush_delete_unfinished_not_free.checked,
     brush_downloaders_to_seeders_ratio: form.brush_downloaders_to_seeders_ratio.value,
     brush_disk_space_limit_gb: form.brush_disk_space_limit_gb.value,
     brush_max_unfinished_downloads: form.brush_max_unfinished_downloads.value,
     brush_api_request_delay_min: form.brush_api_request_delay_min.value,
     brush_api_request_delay_max: form.brush_api_request_delay_max.value,
     brush_retention_downloaders_to_seeders_ratio: form.brush_retention_downloaders_to_seeders_ratio.value,
-    brush_retention_upload_gb_per_hour: form.brush_retention_upload_gb_per_hour.value,
+    brush_retention_upload_mb_per_hour: form.brush_retention_upload_mb_per_hour.value,
     brush_retention_min_seeding_hours: form.brush_retention_min_seeding_hours.value,
     brush_retention_stall_dl_minutes: form.brush_retention_stall_dl_minutes.value,
     brush_retention_stall_dl_cooldown_hours: form.brush_retention_stall_dl_cooldown_hours.value,
+    brush_score_min: form.brush_score_min.value,
+    brush_delivery_baseline_percent: form.brush_delivery_baseline_percent.value,
+    brush_score_min_minutes: form.brush_score_min_minutes.value,
+    brush_max_score_deletes_per_cycle: form.brush_max_score_deletes_per_cycle.value,
     brush_log_retention_days: form.brush_log_retention_days.value,
     clear_secrets: clearSecrets,
   };
@@ -518,8 +600,10 @@ function fillSettings(data) {
     "brush_min_torrent_size_gb", "brush_max_torrent_size_gb", "brush_seed_free_time_hours",
     "brush_seed_publish_before_hours", "brush_incomplete_timeout_hours", "brush_downloaders_to_seeders_ratio", "brush_disk_space_limit_gb",
     "brush_max_unfinished_downloads", "brush_api_request_delay_min", "brush_api_request_delay_max",
-    "brush_retention_downloaders_to_seeders_ratio", "brush_retention_upload_gb_per_hour",
+    "brush_retention_downloaders_to_seeders_ratio", "brush_retention_upload_mb_per_hour",
     "brush_retention_min_seeding_hours", "brush_retention_stall_dl_minutes", "brush_retention_stall_dl_cooldown_hours",
+    "brush_score_min", "brush_score_min_minutes", "brush_max_score_deletes_per_cycle",
+    "brush_delivery_baseline_percent",
     "brush_log_retention_days",
   ]) {
     if (data[name] !== undefined) form[name].value = data[name] ?? "";
@@ -528,6 +612,7 @@ function fillSettings(data) {
   form.use_ipv6_download.checked = data.use_ipv6_download === true;
   form.brush_enabled.checked = data.brush_enabled === true;
   form.brush_incomplete_timeout_same_as_free_time.checked = data.brush_incomplete_timeout_same_as_free_time !== false;
+  form.brush_delete_unfinished_not_free.checked = data.brush_delete_unfinished_not_free !== false;
   syncIncompleteTimeoutField();
   const status = data.secret_status || {};
   form.qbit_username.placeholder = status.qbit_username ? "已保存，留空保持不变" : "尚未设置";
@@ -684,6 +769,7 @@ function bindEvents() {
   document.querySelectorAll(".nav-button").forEach((button) => {
     button.addEventListener("click", () => switchView(button.dataset.view));
   });
+  bindSortHandlers();
   $("#refresh-tasks").addEventListener("click", () => loadTasks({ refreshMTeam: true }));
   $("#refresh-brush-logs").addEventListener("click", () => loadBrushLogs({ page: 1 }));
   $("#brush-log-hours").addEventListener("change", (event) => {

@@ -10,9 +10,129 @@ import unittest
 from unittest.mock import Mock, patch
 from pathlib import Path
 
-from webapp.backend import MTeamClient, SettingsStore, format_bytes, format_discount, make_torrent_name
+from webapp.backend import (
+    ApiError,
+    MTeamClient,
+    SettingsStore,
+    WebBackend,
+    format_bytes,
+    format_discount,
+    make_torrent_name,
+)
 from webapp.brush import BrushService, BrushStateStore, parse_rss_items
+from webapp.brush_score import (
+    DELIVERY_FLOOR,
+    delivery_factor,
+    rate,
+    score_for_task,
+    size_factor,
+    swarm_counts,
+)
 from webapp.server import redact_diagnostics
+
+
+class BrushScoreTests(unittest.TestCase):
+    def test_no_leechers_scores_zero(self) -> None:
+        self.assertEqual(rate(seeders=1, leechers=0, discount="FREE", size_bytes=1024 ** 3), 0.0)
+
+    def test_seeder_tiers(self) -> None:
+        ten_gib = 10 * 1024 ** 3
+        self.assertEqual(rate(1, 10, "FREE", ten_gib), 120.0)
+        self.assertEqual(rate(3, 10, "FREE", ten_gib), 80.0)
+        self.assertEqual(rate(4, 10, "FREE", ten_gib), 40.0)
+
+    def test_two_x_free_doubles_the_score(self) -> None:
+        twenty_gib = 20 * 1024 ** 3
+        self.assertEqual(rate(1, 10, "FREE", twenty_gib), 60.0)
+        self.assertEqual(rate(1, 10, "FREE_2X", twenty_gib), 120.0)
+        self.assertEqual(rate(1, 10, "_2X_FREE", twenty_gib), 120.0)
+
+    def test_size_factor_favours_smaller_torrents(self) -> None:
+        self.assertEqual(size_factor(500 * 1024 ** 2, 5), 3.0)
+        self.assertEqual(size_factor(5 * 1024 ** 3, 5), 2.0)
+        self.assertEqual(size_factor(15 * 1024 ** 3, 5), 1.0)
+        self.assertEqual(size_factor(30 * 1024 ** 3, 5), 0.5)
+        self.assertEqual(size_factor(80 * 1024 ** 3, 5), 0.1)
+
+    def test_huge_torrents_need_leechers_to_qualify(self) -> None:
+        huge = 200 * 1024 ** 3
+        self.assertEqual(size_factor(huge, 99), 0.0)
+        self.assertEqual(size_factor(huge, 100), 10.0)
+        self.assertEqual(size_factor(huge, 500), 50.0)
+        self.assertEqual(size_factor(huge, 1000), 100.0)
+
+    def test_small_torrent_does_not_outrank_large_high_demand_one(self) -> None:
+        # ≤1 GiB 档从 ptool 的 ×10 降到 ×3，就是为了保住这个顺序。
+        small = rate(1, 20, "FREE", 500 * 1024 ** 2)
+        large = rate(5, 400, "FREE", 20 * 1024 ** 3)
+        self.assertLess(small, large)
+
+    def test_unknown_discount_is_not_scored_as_zero(self) -> None:
+        twenty_gib = 20 * 1024 ** 3
+        self.assertEqual(rate(5, 10, "", twenty_gib), 20.0)
+        self.assertEqual(rate(5, 10, None, twenty_gib), 20.0)
+
+    def test_missing_size_does_not_zero_the_score(self) -> None:
+        self.assertEqual(rate(5, 10, "FREE", None), 20.0)
+        self.assertEqual(rate(5, 10, "FREE", 0), 20.0)
+
+    def test_swarm_counts_use_swarm_totals(self) -> None:
+        # num_seeds/num_leechs 只是已连接的对端数，做种中的任务常常是 0，不能用来评分。
+        self.assertEqual(
+            swarm_counts({"num_complete": 414, "num_incomplete": 19, "num_seeds": 0, "num_leechs": 0}),
+            (414, 19),
+        )
+
+    def test_swarm_counts_returns_none_when_incomplete(self) -> None:
+        self.assertIsNone(swarm_counts({"num_complete": 414}))
+        self.assertIsNone(swarm_counts({"num_incomplete": 19}))
+        self.assertIsNone(swarm_counts({}))
+        self.assertIsNone(swarm_counts({"num_complete": "x", "num_incomplete": 1}))
+
+    def test_score_for_task_uses_record_discount_and_size(self) -> None:
+        task = {"hash": "H", "size": 20 * 1024 ** 3, "num_complete": 5, "num_incomplete": 10}
+        self.assertEqual(score_for_task(task, {"discount": "FREE", "size_bytes": 20 * 1024 ** 3}), 20.0)
+        self.assertEqual(score_for_task(task, {"discount": "FREE_2X", "size_bytes": 20 * 1024 ** 3}), 40.0)
+        # 非刷流任务没有记录，优惠按 1.0 计、体积取任务自身的
+        self.assertEqual(score_for_task(task), 20.0)
+
+    def test_score_for_task_returns_none_without_swarm_data(self) -> None:
+        # 显示端要区分「0 分」和「没数据」，不能都画成 0
+        self.assertIsNone(score_for_task({"hash": "H", "size": 1024}))
+        self.assertIsNone(score_for_task({"hash": "H", "num_complete": 0, "num_incomplete": 0}))
+
+    def test_delivery_factor_is_disabled_without_a_reference(self) -> None:
+        # 参照速率缺失或不合法时返回 1.0（不打折），行为要和引入这个因子之前一致
+        self.assertEqual(delivery_factor(0, 0), 1.0)
+        self.assertEqual(delivery_factor(10 ** 9, None), 1.0)
+        self.assertEqual(delivery_factor(10 ** 9, -1), 1.0)
+        self.assertEqual(delivery_factor(10 ** 9, "abc"), 1.0)
+
+    def test_delivery_factor_does_not_punish_torrents_without_history(self) -> None:
+        # 刚加入的种子历史不足一小时，实测速率是 None，不能因此被判 0 分
+        self.assertEqual(delivery_factor(None, 200 * 1024 ** 2), 1.0)
+
+    def test_delivery_factor_scales_actual_against_reference_and_caps_at_one(self) -> None:
+        reference = 200 * 1024 ** 2
+        # [0, 1] 线性映射到 [DELIVERY_FLOOR, 1]
+        self.assertEqual(delivery_factor(0, reference), DELIVERY_FLOOR)
+        self.assertAlmostEqual(
+            delivery_factor(reference / 2, reference), DELIVERY_FLOOR + (1 - DELIVERY_FLOOR) / 2
+        )
+        self.assertEqual(delivery_factor(reference, reference), 1.0)
+        # 超过参考速率也不再加分，保证存量分不会超过同等条件的候选分
+        self.assertEqual(delivery_factor(reference * 50, reference), 1.0)
+
+    def test_delivery_factor_never_reaches_zero(self) -> None:
+        # 因子归零会让任何正阈值都立刻判它出局，所以留一档下限
+        self.assertEqual(DELIVERY_FLOOR, 0.1)
+        self.assertGreater(delivery_factor(0, 1024), 0.0)
+        self.assertGreaterEqual(delivery_factor(0, 1024), DELIVERY_FLOOR)
+
+    def test_swarm_counts_treats_all_zero_as_missing_data(self) -> None:
+        # 刚加入、tracker 还没回报的任务会两个都是 0，不能当成「没有下载者」。
+        self.assertIsNone(swarm_counts({"num_complete": 0, "num_incomplete": 0}))
+        self.assertEqual(swarm_counts({"num_complete": 320, "num_incomplete": 0}), (320, 0))
 
 
 class WebBackendTests(unittest.TestCase):
@@ -43,6 +163,36 @@ class WebBackendTests(unittest.TestCase):
         self.assertEqual(format_bytes(1024 * 1024), "1.00 MB")
         self.assertEqual(format_discount("FREE_2X"), "2X 免费")
         self.assertIn("[123]", make_torrent_name("123", {"name": "Example Title"}, "刷流"))
+
+    def test_task_view_returns_raw_traffic_values(self) -> None:
+        view = WebBackend._task_view({
+            "hash": "ABC",
+            "name": "example",
+            "state": "downloading",
+            "progress": 0.5,
+            "size": 2048,
+            "dlspeed": 1024,
+            "upspeed": 512,
+            "uploaded": 4096,
+            "downloaded": 8192,
+        })
+
+        self.assertEqual(view["dlspeed"], 1024)
+        self.assertEqual(view["upspeed"], 512)
+        self.assertEqual(view["uploaded"], 4096)
+        self.assertEqual(view["downloaded"], 8192)
+        for key in ("dlspeed", "upspeed", "uploaded", "downloaded"):
+            self.assertIsInstance(view[key], int)
+        self.assertNotIn("download_speed", view)
+        self.assertNotIn("upload_speed", view)
+
+    def test_task_view_defaults_missing_traffic_values_to_zero(self) -> None:
+        view = WebBackend._task_view({"hash": "ABC", "dlspeed": None, "uploaded": "not-a-number"})
+
+        self.assertEqual(view["dlspeed"], 0)
+        self.assertEqual(view["upspeed"], 0)
+        self.assertEqual(view["uploaded"], 0)
+        self.assertEqual(view["downloaded"], 0)
 
     def test_brush_state_tracks_qbit_hash_and_removes_deleted_task(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -98,7 +248,7 @@ class WebBackendTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             store = BrushStateStore(Path(directory) / "brush.sqlite3")
 
-            store.record_stall_dl_deletion("123", 6, now_unix=1000)
+            store.record_deletion_cooldown("123", 6, now_unix=1000)
 
             self.assertTrue(store.is_in_cooldown("123", now_unix=1000 + 5 * 3600))
             self.assertFalse(store.is_in_cooldown("123", now_unix=1000 + 6 * 3600))
@@ -231,6 +381,76 @@ class WebBackendTests(unittest.TestCase):
                 self.assertEqual(logs[0]["event_type"], "cycle")
                 self.assertEqual(logs[0]["status"], "success")
                 self.assertEqual(logs[0]["added_count"], 0)
+            finally:
+                if old_database_path is None:
+                    os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
+                else:
+                    os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
+
+    def test_brush_reserves_space_for_unfinished_torrents(self) -> None:
+        """可用空间要先扣掉未完成刷流任务还需占用的字节。
+
+        只比较当前剩余的话每轮都能通过，会一批批加到把保留空间吃穿。
+        """
+        gib = 1024 ** 3
+        with tempfile.TemporaryDirectory() as directory:
+            old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
+            os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
+            try:
+                settings = SettingsStore(Path(directory) / "settings.json")
+                settings.update({
+                    "qbit_username": "user",
+                    "qbit_password": "password",
+                    "mt_api_key": "api-key",
+                    "mt_rss_url_brush": "https://mteam.test/rss",
+                    "brush_api_request_delay_min": 0,
+                    "brush_api_request_delay_max": 0,
+                    "brush_disk_space_limit_gb": 32,
+                })
+                service = BrushService(settings)
+                service.state.record_added(
+                    mteam_id="1",
+                    qbit_hash="H1",
+                    name="[1][刷流][Example]",
+                    category="刷流",
+                    size_bytes=60 * gib,
+                    discount="FREE",
+                )
+                qbit = Mock()
+                # 剩余 40 GB 高于 32 GB 的保留线，但有个 60 GB 的刷流任务还差 30 GB 没下完
+                qbit.free_space.return_value = 40 * gib
+                qbit.tasks.return_value = [{
+                    "hash": "H1",
+                    "name": "[1][刷流][Example]",
+                    "progress": 0.5,
+                    "size": 60 * gib,
+                    "amount_left": 30 * gib,
+                }]
+
+                with patch("webapp.brush.QBitClient", return_value=qbit):
+                    result = service._execute_cycle()
+
+                self.assertEqual(result["added"], 0)
+                self.assertIn("已达到限制", result["message"])
+                # 40 GB 剩余 - 30 GB 在途 = 10 GB，已经低于保留线
+                self.assertIn("10.00 GB", result["message"])
+
+                # 同一个任务下载完之后，在途占用归零，闸门放行
+                qbit.tasks.return_value = [{
+                    "hash": "H1",
+                    "name": "[1][刷流][Example]",
+                    "progress": 1.0,
+                    "size": 60 * gib,
+                    "amount_left": 0,
+                }]
+                mt = Mock()
+                mt.session.request.return_value = (200, "rss")
+                with patch("webapp.brush.QBitClient", return_value=qbit), \
+                    patch("webapp.brush.MTeamClient", return_value=mt), \
+                    patch("webapp.brush.parse_rss_items", return_value=[]):
+                    passed = service._execute_cycle()
+
+                self.assertEqual(passed["message"], "RSS 中没有可处理的种子")
             finally:
                 if old_database_path is None:
                     os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
@@ -376,12 +596,594 @@ class WebBackendTests(unittest.TestCase):
                 "brush_retention_stall_dl_minutes": 0,
                 "brush_retention_min_seeding_hours": 0,
                 "brush_retention_downloaders_to_seeders_ratio": 0,
-                "brush_retention_upload_gb_per_hour": 0,
+                "brush_retention_upload_mb_per_hour": 0,
             },
             now,
         )
 
         self.assertIn("未完成时间", reason)
+
+    def test_retention_ratio_uses_swarm_totals_not_connected_peers(self) -> None:
+        now = 10000.0
+        values = {
+            "brush_seed_free_time_hours": 0,
+            "brush_incomplete_timeout_same_as_free_time": True,
+            "brush_incomplete_timeout_hours": 0,
+            "brush_retention_stall_dl_minutes": 0,
+            "brush_retention_min_seeding_hours": 0,
+            "brush_retention_downloaders_to_seeders_ratio": 0.5,
+            "brush_retention_upload_mb_per_hour": 0,
+            "brush_score_min": 0,
+        }
+        # 本地一个对端都没连上，但 swarm 里下载者远多于做种者：不该删。
+        # 按已连接数算会是 0/1 = 0，低于阈值而被误删。
+        healthy = {
+            "progress": 1.0, "state": "uploading",
+            "num_seeds": 0, "num_leechs": 0,
+            "num_complete": 10, "num_incomplete": 100,
+        }
+        self.assertEqual(BrushService._retention_reason(healthy, {"added_at": ""}, [], values, now), "")
+
+        # 本地连着一堆对端（99/99），但 swarm 里几乎没人下载：该删。
+        crowded = {
+            "progress": 1.0, "state": "uploading",
+            "num_seeds": 99, "num_leechs": 99,
+            "num_complete": 100, "num_incomplete": 1,
+        }
+        reason = BrushService._retention_reason(crowded, {"added_at": ""}, [], values, now)
+        self.assertIn("下载人数/做种人数", reason)
+
+        # swarm 数据还没回报：不删。
+        unknown = {"progress": 1.0, "state": "uploading", "num_seeds": 1, "num_leechs": 5}
+        self.assertEqual(BrushService._retention_reason(unknown, {"added_at": ""}, [], values, now), "")
+
+    def test_task_score_applies_delivery_factor_against_the_best_torrent(self) -> None:
+        task = {"hash": "H", "size": 20 * 1024 ** 3, "num_complete": 5, "num_incomplete": 10}
+        record = {"discount": "FREE", "size_bytes": 20 * 1024 ** 3}
+        best = 1000 * 1024 ** 2  # 所有任务里上传最多的那个，每小时 1000 MB
+        values = {"brush_delivery_baseline_percent": 200}
+
+        # 基准 200% -> 免罚线是冠军的一半，20 分满分不打折
+        self.assertEqual(BrushService._task_score(task, record, best / 2, values, best), 20.0)
+        self.assertEqual(BrushService._task_score(task, record, best, values, best), 20.0)
+        # 只有冠军的四分之一 -> 原始比例 0.5，映射到 0.55
+        self.assertEqual(BrushService._task_score(task, record, best / 4, values, best), 11.0)
+        # 完全没产出 -> 打到下限一折，而不是归零
+        self.assertEqual(BrushService._task_score(task, record, 0, values, best), 2.0)
+
+    def test_task_score_baseline_percent_scales_the_leniency(self) -> None:
+        task = {"hash": "H", "size": 20 * 1024 ** 3, "num_complete": 5, "num_incomplete": 10}
+        best = 1000 * 1024 ** 2
+        quarter = best / 4
+
+        # 基准 100%：必须追上冠军才免罚，四分之一产出映射到 0.325
+        self.assertEqual(
+            BrushService._task_score(
+                task, None, quarter, {"brush_delivery_baseline_percent": 100}, best
+            ),
+            6.5,
+        )
+        # 基准 400%：四分之一产出也免罚（越大越宽松）
+        self.assertEqual(
+            BrushService._task_score(
+                task, None, quarter, {"brush_delivery_baseline_percent": 400}, best
+            ),
+            20.0,
+        )
+
+    def test_task_score_skips_delivery_factor_without_a_reference(self) -> None:
+        task = {"hash": "H", "size": 20 * 1024 ** 3, "num_complete": 5, "num_incomplete": 10}
+        values = {"brush_delivery_baseline_percent": 200}
+
+        # 有实测数据的任务太少时参照值是 None，不能因此把所有任务打成 0 分
+        self.assertEqual(BrushService._task_score(task, None, 0, values, None), 20.0)
+        # 设置填 0 表示关闭
+        self.assertEqual(
+            BrushService._task_score(task, None, 0, {"brush_delivery_baseline_percent": 0}, 1000),
+            20.0,
+        )
+        # 没有 swarm 数据时仍然是 None
+        self.assertIsNone(BrushService._task_score({"hash": "H"}, None, 0, values, 1000))
+
+    def test_task_score_never_exceeds_the_swarm_score(self) -> None:
+        # 交付因子只减分不加分，存量分不会超过同等条件的候选分，两侧还在同一刻度上
+        task = {"hash": "H", "size": 20 * 1024 ** 3, "num_complete": 5, "num_incomplete": 10}
+        best = 1000 * 1024 ** 2
+        predicted = rate(5, 10, "FREE", 20 * 1024 ** 3)
+        for actual in (0, best / 100, best / 2, best, best * 10):
+            score = BrushService._task_score(
+                task, None, actual, {"brush_delivery_baseline_percent": 200}, best
+            )
+            self.assertLessEqual(score, predicted)
+
+    def test_low_score_seconds_requires_an_unbroken_run(self) -> None:
+        now = 10000.0
+        history = [
+            {"observed_unix": now, "score": 5.0},
+            {"observed_unix": now - 60, "score": 4.0},
+            {"observed_unix": now - 120, "score": 6.0},
+            {"observed_unix": now - 180, "score": 90.0},
+        ]
+        self.assertEqual(BrushService._low_score_seconds(history, 10.0), 120.0)
+
+    def test_low_score_seconds_stops_at_latest_high_score(self) -> None:
+        history = [{"observed_unix": 1000.0, "score": 50.0}, {"observed_unix": 900.0, "score": 1.0}]
+        self.assertEqual(BrushService._low_score_seconds(history, 10.0), 0.0)
+
+    def test_low_score_seconds_breaks_on_sampling_gap(self) -> None:
+        history = [{"observed_unix": 1000.0, "score": 1.0}, {"observed_unix": 600.0, "score": 1.0}]
+        self.assertEqual(BrushService._low_score_seconds(history, 10.0), 0.0)
+
+    def test_low_score_seconds_treats_missing_score_as_a_break(self) -> None:
+        history = [{"observed_unix": 1000.0, "score": 1.0}, {"observed_unix": 940.0, "score": None}]
+        self.assertEqual(BrushService._low_score_seconds(history, 10.0), 0.0)
+
+    def test_low_score_seconds_is_zero_without_history(self) -> None:
+        self.assertEqual(BrushService._low_score_seconds([], 10.0), 0.0)
+
+    def test_low_score_becomes_a_retention_reason_after_the_window(self) -> None:
+        now = 10000.0
+        history = [
+            {"observed_unix": now - offset, "score": 1.0, "progress": 1.0, "state": "uploading"}
+            for offset in range(0, 1861, 60)
+        ]
+        reason = BrushService._retention_reason(
+            {"progress": 1.0, "state": "uploading"},
+            {"added_at": ""},
+            history,
+            {
+                "brush_seed_free_time_hours": 0,
+                "brush_incomplete_timeout_same_as_free_time": True,
+                "brush_incomplete_timeout_hours": 0,
+                "brush_retention_stall_dl_minutes": 0,
+                "brush_retention_min_seeding_hours": 0,
+                "brush_retention_downloaders_to_seeders_ratio": 0,
+                "brush_retention_upload_mb_per_hour": 0,
+                "brush_score_min": 10,
+                "brush_score_min_minutes": 30,
+            },
+            now,
+        )
+        self.assertTrue(reason.startswith("预计收益分 "))
+
+    def test_low_score_is_ignored_before_the_window_elapses(self) -> None:
+        now = 10000.0
+        history = [
+            {"observed_unix": now - offset, "score": 1.0, "progress": 1.0, "state": "uploading"}
+            for offset in (0, 60, 120)
+        ]
+        reason = BrushService._retention_reason(
+            {"progress": 1.0, "state": "uploading"},
+            {"added_at": ""},
+            history,
+            {
+                "brush_seed_free_time_hours": 0,
+                "brush_incomplete_timeout_same_as_free_time": True,
+                "brush_incomplete_timeout_hours": 0,
+                "brush_retention_stall_dl_minutes": 0,
+                "brush_retention_min_seeding_hours": 0,
+                "brush_retention_downloaders_to_seeders_ratio": 0,
+                "brush_retention_upload_mb_per_hour": 0,
+                "brush_score_min": 10,
+                "brush_score_min_minutes": 30,
+            },
+            now,
+        )
+        self.assertEqual(reason, "")
+
+    def test_score_deletions_are_capped_per_retention_cycle(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
+            os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
+            try:
+                settings = SettingsStore(Path(directory) / "settings.json")
+                settings.update({
+                    "qbit_username": "user",
+                    "qbit_password": "password",
+                    "brush_score_min": 10,
+                    "brush_score_min_minutes": 30,
+                    "brush_max_score_deletes_per_cycle": 2,
+                })
+                service = BrushService(settings)
+                tasks = []
+                for index in range(3):
+                    mteam_id = str(1000 + index)
+                    qbit_hash = f"HASH{index}"
+                    service.state.record_added(
+                        mteam_id=mteam_id,
+                        qbit_hash=qbit_hash,
+                        name=f"[{mteam_id}][刷流][Example]",
+                        category="刷流",
+                        size_bytes=1024 ** 3,
+                        discount="FREE",
+                    )
+                    tasks.append({
+                        "hash": qbit_hash,
+                        "name": f"[{mteam_id}][刷流][Example]",
+                        "category": "刷流",
+                        "progress": 1.0,
+                        "state": "uploading",
+                        "size": 1024 ** 3,
+                        "seeding_time": 10 * 3600,
+                        "uploaded": 1024,
+                        "completed": 1024 ** 3,
+                        # swarm 里没有下载者 -> 收益分 0，低于阈值
+                        "num_complete": 50,
+                        "num_incomplete": 0,
+                    })
+                base = time.time()
+                records = {str(row["qbit_hash"]): row for row in service.state.rows()}
+                # 铺一段连续的低分采样历史，跨度要超过 brush_score_min_minutes
+                for offset in range(60, 1861, 60):
+                    with patch("webapp.brush.time.time", return_value=base - offset):
+                        for task in tasks:
+                            service.state.record_metric(task, records[str(task["hash"])])
+
+                qbit = Mock()
+                qbit.tasks.return_value = tasks
+                with patch("webapp.brush.QBitClient", return_value=qbit), \
+                    patch("webapp.brush.time.time", return_value=base):
+                    result = service._check_retention(settings.load())
+
+                self.assertEqual(result["deleted"], 2)
+                self.assertEqual(qbit.delete.call_count, 2)
+            finally:
+                if old_database_path is None:
+                    os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
+                else:
+                    os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
+
+    def test_not_free_reason_covers_expiry_missing_and_permanent_free(self) -> None:
+        now = 10000.0
+        self.assertEqual(
+            BrushService._not_free_reason({"discount": "FREE", "discount_end_unix": 9000}, now),
+            "未完成且非免费：免费期已结束",
+        )
+        # 还没到期
+        self.assertEqual(
+            BrushService._not_free_reason({"discount": "FREE", "discount_end_unix": 11000}, now), ""
+        )
+        # NULL 表示还没回填，不能当依据
+        self.assertEqual(BrushService._not_free_reason({"discount": "FREE"}, now), "")
+        # 0 表示免费且不会到期
+        self.assertEqual(
+            BrushService._not_free_reason({"discount": "FREE", "discount_end_unix": 0}, now), ""
+        )
+        # 优惠档位已经不是免费
+        self.assertIn(
+            "当前优惠为",
+            BrushService._not_free_reason({"discount": "PERCENT_50", "discount_end_unix": 0}, now),
+        )
+
+    def test_incomplete_torrent_losing_free_discount_is_deleted(self) -> None:
+        now = 10000.0
+        values = {
+            "brush_seed_free_time_hours": 0,
+            "brush_incomplete_timeout_same_as_free_time": True,
+            "brush_incomplete_timeout_hours": 0,
+            "brush_retention_stall_dl_minutes": 0,
+            "brush_retention_min_seeding_hours": 0,
+            "brush_retention_downloaders_to_seeders_ratio": 0,
+            "brush_retention_upload_mb_per_hour": 0,
+            "brush_score_min": 0,
+            "brush_delete_unfinished_not_free": True,
+        }
+        record = {"added_at": "", "discount": "FREE", "discount_end_unix": 9000}
+
+        reason = BrushService._retention_reason(
+            {"progress": 0.4, "state": "downloading"}, record, [], values, now
+        )
+        self.assertTrue(reason.startswith("未完成且非免费"))
+
+        # 关掉开关后这条规则不生效
+        off = dict(values, brush_delete_unfinished_not_free=False)
+        self.assertEqual(
+            BrushService._retention_reason({"progress": 0.4, "state": "downloading"}, record, [], off, now),
+            "",
+        )
+
+        # 已经下载完的任务不走这条规则
+        self.assertEqual(
+            BrushService._retention_reason(
+                {"progress": 1.0, "state": "uploading", "num_complete": 10, "num_incomplete": 5},
+                {"added_at": "", "discount": "PERMANENT", "discount_end_unix": 0},
+                [],
+                values,
+                now,
+            ),
+            "",
+        )
+
+    def test_upload_increment_is_configured_in_mb_and_compared_in_bytes(self) -> None:
+        now = 10000.0
+        # 最近一小时上传了 512 MiB
+        history = [
+            {"observed_unix": now, "uploaded_bytes": 512 * 1024 ** 2, "progress": 1.0, "state": "uploading"},
+            {"observed_unix": now - 3600, "uploaded_bytes": 0, "progress": 1.0, "state": "uploading"},
+        ]
+        base = {
+            "brush_seed_free_time_hours": 0,
+            "brush_incomplete_timeout_same_as_free_time": True,
+            "brush_incomplete_timeout_hours": 0,
+            "brush_retention_stall_dl_minutes": 0,
+            "brush_retention_min_seeding_hours": 0,
+            "brush_retention_downloaders_to_seeders_ratio": 0,
+            "brush_score_min": 0,
+        }
+        task = {"progress": 1.0, "state": "uploading"}
+
+        # 阈值 600 MB 高于实际的 512 MB 增量 -> 删
+        reason = BrushService._retention_reason(
+            task, {"added_at": ""}, history,
+            dict(base, brush_retention_upload_mb_per_hour=600), now,
+        )
+        self.assertIn("最近一小时上传增量", reason)
+        # 原因里用与页面一致的单位展示，而不是 GB
+        self.assertIn("512.00 MB", reason)
+        self.assertIn("600.00 MB", reason)
+
+        # 阈值 400 MB 低于实际增量 -> 保留
+        self.assertEqual(
+            BrushService._retention_reason(
+                task, {"added_at": ""}, history,
+                dict(base, brush_retention_upload_mb_per_hour=400), now,
+            ),
+            "",
+        )
+
+    def test_task_view_reports_discount_state(self) -> None:
+        now = time.time()
+        active = WebBackend._task_view(
+            {"hash": "H", "name": "n"},
+            True,
+            {"discount": "FREE_2X", "discount_end_unix": now + 3600},
+        )
+        self.assertEqual(active["discount_display"], "2X 免费")
+        self.assertFalse(active["discount_expired"])
+
+        expired = WebBackend._task_view(
+            {"hash": "H", "name": "n"},
+            True,
+            {"discount": "FREE", "discount_end_unix": now - 1},
+        )
+        self.assertEqual(expired["discount_display"], "免费")
+        self.assertTrue(expired["discount_expired"])
+
+        plain = WebBackend._task_view({"hash": "H", "name": "n"})
+        self.assertEqual(plain["discount_display"], "")
+        self.assertFalse(plain["discount_expired"])
+
+    def test_task_view_exposes_the_same_score_used_for_retention(self) -> None:
+        task = {
+            "hash": "H", "name": "n", "size": 20 * 1024 ** 3,
+            "num_complete": 5, "num_incomplete": 10,
+        }
+        record = {"discount": "FREE_2X", "size_bytes": 20 * 1024 ** 3}
+
+        # 还没跑过保种周期时，退回纯 swarm 分，和保种判定是同一个入口
+        self.assertEqual(WebBackend._task_view(task, True, record)["score"], score_for_task(task, record))
+        # 保种周期写下动态分之后，列表展示的就是那个值（含交付因子），而不是重算一遍
+        stored = dict(record, score=7.5)
+        self.assertEqual(WebBackend._task_view(task, True, stored)["score"], 7.5)
+        # 没有 swarm 数据时给 None，前端显示占位符而不是 0
+        self.assertIsNone(WebBackend._task_view({"hash": "H", "name": "n"})["score"])
+
+    def test_space_eviction_deletes_lowest_scoring_completed_tasks_first(self) -> None:
+        gib = 1024 ** 3
+        with tempfile.TemporaryDirectory() as directory:
+            old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
+            os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
+            try:
+                service = BrushService(SettingsStore(Path(directory) / "settings.json"))
+                tasks = []
+                for index, score in enumerate((500.0, 5.0, 50.0)):
+                    mteam_id = str(index)
+                    service.state.record_added(
+                        mteam_id=mteam_id,
+                        qbit_hash=f"H{index}",
+                        name=f"[{mteam_id}][刷流][Example]",
+                        category="刷流",
+                        size_bytes=10 * gib,
+                        discount="FREE",
+                    )
+                    record = next(r for r in service.state.rows() if r["mteam_id"] == mteam_id)
+                    task = {
+                        "hash": f"H{index}", "name": f"[{mteam_id}][刷流][Example]",
+                        "category": "刷流", "progress": 1.0, "size": 10 * gib,
+                        "seeding_time": 10 * 3600, "num_complete": 5, "num_incomplete": 10,
+                    }
+                    # record_metric 会把分数写回 brush_torrents，淘汰排序读的就是它
+                    service.state.record_metric(task, record, score)
+                    tasks.append(task)
+
+                brush_hashes = {task["hash"].lower() for task in tasks}
+                tracked_rows = {
+                    row["qbit_hash"].lower(): row
+                    for row in service.state.rows() if row["qbit_hash"]
+                }
+                qbit = Mock()
+                deleted, available = service._evict_for_space(
+                    qbit, tasks, brush_hashes, tracked_rows,
+                    available=0, space_limit=25 * gib,
+                    values={"brush_max_score_deletes_per_cycle": 5},
+                )
+
+                # 每个 10 GB，要腾出 25 GB，所以三个都得删
+                self.assertEqual(deleted, 3)
+                self.assertEqual(available, 30 * gib)
+                # 从分数最低的开始删
+                self.assertEqual([call.args[0] for call in qbit.delete.call_args_list], ["H1", "H2", "H0"])
+
+                # 每轮上限同样生效
+                for index in range(3):
+                    service.state.record_added(
+                        mteam_id=str(index), qbit_hash=f"H{index}",
+                        name=f"[{index}][刷流][Example]", category="刷流",
+                        size_bytes=10 * gib, discount="FREE",
+                    )
+                qbit.reset_mock()
+                tracked_rows = {
+                    row["qbit_hash"].lower(): row
+                    for row in service.state.rows() if row["qbit_hash"]
+                }
+                for index in range(3):
+                    tracked_rows[f"h{index}"]["score"] = float(index)
+                capped, _ = service._evict_for_space(
+                    qbit, tasks, brush_hashes, tracked_rows,
+                    available=0, space_limit=100 * gib,
+                    values={"brush_max_score_deletes_per_cycle": 2},
+                )
+                self.assertEqual(capped, 2)
+            finally:
+                if old_database_path is None:
+                    os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
+                else:
+                    os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
+
+    def test_space_eviction_skips_unfinished_and_too_young_tasks(self) -> None:
+        gib = 1024 ** 3
+        with tempfile.TemporaryDirectory() as directory:
+            old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
+            os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
+            try:
+                service = BrushService(SettingsStore(Path(directory) / "settings.json"))
+                base = {"category": "刷流", "size": 10 * gib, "num_complete": 5, "num_incomplete": 10}
+                tasks = [
+                    # 未完成，正在下载：不该被淘汰
+                    dict(base, hash="DOWN", name="[1][刷流][Downloading]", progress=0.4, seeding_time=0),
+                    # 已完成但还没到最小保种时间
+                    dict(base, hash="YOUNG", name="[2][刷流][Young]", progress=1.0, seeding_time=600),
+                    # 合格候选
+                    dict(base, hash="OK", name="[3][刷流][Ok]", progress=1.0, seeding_time=10 * 3600),
+                ]
+                tracked_rows = {task["hash"].lower(): {"score": 1.0} for task in tasks}
+                qbit = Mock()
+                deleted, _ = service._evict_for_space(
+                    qbit, tasks, {"down", "young", "ok"}, tracked_rows,
+                    available=0, space_limit=5 * gib,
+                    values={"brush_retention_min_seeding_hours": 2, "brush_max_score_deletes_per_cycle": 5},
+                )
+
+                self.assertEqual(deleted, 1)
+                qbit.delete.assert_called_once_with("OK", delete_files=True)
+            finally:
+                if old_database_path is None:
+                    os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
+                else:
+                    os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
+
+    def test_discount_refresh_batch_orders_by_incomplete_then_staleness(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = BrushStateStore(Path(directory) / "brush.sqlite3")
+            for index in range(3):
+                store.record_added(
+                    mteam_id=str(index),
+                    qbit_hash=f"H{index}",
+                    name=f"[{index}][刷流][Example]",
+                    category="刷流",
+                    size_bytes=1,
+                    discount="FREE",
+                )
+            # 0 号已经查过、1 号已完成、2 号未完成且没查过
+            store.update_discount("0", "FREE", 0.0, checked_at=1000)
+            store.reconcile([
+                {"hash": "H0", "name": "[0][刷流][Example]", "progress": 1.0, "state": "uploading"},
+                {"hash": "H1", "name": "[1][刷流][Example]", "progress": 1.0, "state": "uploading"},
+                {"hash": "H2", "name": "[2][刷流][Example]", "progress": 0.2, "state": "downloading"},
+            ])
+
+            order = [row["mteam_id"] for row in store.discount_refresh_batch(10)]
+            self.assertEqual(order, ["2", "1", "0"])
+            self.assertEqual([row["mteam_id"] for row in store.discount_refresh_batch(2)], ["2", "1"])
+            self.assertEqual(store.discount_refresh_batch(0), [])
+
+    def test_discount_refresh_backfills_end_time_and_marks_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
+            os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
+            try:
+                settings = SettingsStore(Path(directory) / "settings.json")
+                settings.update({"brush_api_request_delay_min": 0, "brush_api_request_delay_max": 0})
+                service = BrushService(settings)
+                service.state.record_added(
+                    mteam_id="1",
+                    qbit_hash="H1",
+                    name="[1][刷流][Example]",
+                    category="刷流",
+                    size_bytes=1024,
+                    discount="FREE",
+                )
+                self.assertIsNone(service.state.rows()[0]["discount_end_unix"])
+
+                mt = Mock()
+                mt.detail.return_value = {
+                    "status": {"discount": "FREE", "discountEndTime": "2026-09-17 01:23:38"}
+                }
+                with patch("webapp.brush.MTeamClient", return_value=mt):
+                    service._run_discount_refresh()
+
+                row = service.state.rows()[0]
+                self.assertIsNotNone(row["discount_end_unix"])
+                self.assertIsNotNone(row["discount_checked_at"])
+
+                # 永久免费（没有 discountEndTime）写 0，表示不会到期而不是「没查过」
+                mt.detail.return_value = {"status": {"discount": "FREE"}}
+                with patch("webapp.brush.MTeamClient", return_value=mt):
+                    service._run_discount_refresh()
+                self.assertEqual(service.state.rows()[0]["discount_end_unix"], 0.0)
+            finally:
+                if old_database_path is None:
+                    os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
+                else:
+                    os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
+
+    def test_discount_refresh_survives_a_failing_lookup(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
+            os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
+            try:
+                settings = SettingsStore(Path(directory) / "settings.json")
+                settings.update({"brush_api_request_delay_min": 0, "brush_api_request_delay_max": 0})
+                service = BrushService(settings)
+                for index in range(2):
+                    service.state.record_added(
+                        mteam_id=str(index),
+                        qbit_hash=f"H{index}",
+                        name=f"[{index}][刷流][Example]",
+                        category="刷流",
+                        size_bytes=1024,
+                        discount="FREE",
+                    )
+
+                mt = Mock()
+                mt.detail.side_effect = [
+                    ApiError("上游服务请求超时", 504),
+                    {"status": {"discount": "FREE", "discountEndTime": "2026-09-17 01:23:38"}},
+                ]
+                with patch("webapp.brush.MTeamClient", return_value=mt):
+                    service._run_discount_refresh()
+
+                rows = {row["mteam_id"]: row for row in service.state.rows()}
+                # 失败的那个也标记成已查询，否则它一直排在被查询队列的最前面，
+                # 后面所有任务都轮不到
+                self.assertIsNotNone(rows["0"]["discount_checked_at"])
+                self.assertIsNone(rows["0"]["discount_end_unix"])
+                # 同一批里后面的任务照常处理
+                self.assertIsNotNone(rows["1"]["discount_end_unix"])
+            finally:
+                if old_database_path is None:
+                    os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
+                else:
+                    os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
+
+    def test_score_deletion_cooldown_blocks_the_torrent_from_being_readded(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = BrushStateStore(Path(directory) / "brush.sqlite3")
+
+            store.record_deletion_cooldown("456", 8, "score", now_unix=1000)
+
+            self.assertTrue(store.is_in_cooldown("456", now_unix=1000 + 7 * 3600))
+            self.assertFalse(store.is_in_cooldown("456", now_unix=1000 + 9 * 3600))
 
     def test_stalled_download_uses_continuous_metric_history(self) -> None:
         now = 1000.0
@@ -401,7 +1203,7 @@ class WebBackendTests(unittest.TestCase):
                 "brush_retention_stall_dl_minutes": 2,
                 "brush_retention_min_seeding_hours": 0,
                 "brush_retention_downloaders_to_seeders_ratio": 0,
-                "brush_retention_upload_gb_per_hour": 0,
+                "brush_retention_upload_mb_per_hour": 0,
             },
             now,
         )

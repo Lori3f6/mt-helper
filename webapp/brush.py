@@ -27,12 +27,32 @@ from .backend import (
     format_discount,
     make_torrent_name,
 )
+from .brush_score import delivery_factor, rate as rate_torrent, score_for_task, swarm_counts
 from .diagnostics import exception_diagnostics
 
 
 SHANGHAI_TIMEZONE = timezone(timedelta(hours=8))
 LEGACY_DATA_PATH = Path(__file__).resolve().parents[1] / "mteam" / "brush_data.json"
 ID_IN_NAME = re.compile(r"\[(\d+)\]")
+# 低分淘汰的删除原因前缀，同时用作冷却原因标识。
+SCORE_REASON_PREFIX = "预计收益分 "
+# 未完成且失去免费优惠的删除原因前缀。
+NOT_FREE_REASON_PREFIX = "未完成且非免费："
+# M-Team 上算作「免费」的优惠档位。
+FREE_DISCOUNTS = frozenset({"FREE", "_2X_FREE", "FREE_2X"})
+# 优惠状态的复查间隔与每批数量。查询要走 M-Team API 且与刷流共用同一个线程，
+# 因此每批有上限；免费优惠很少提前结束，半小时一轮足够。
+DISCOUNT_REFRESH_INTERVAL_SECONDS = 30 * 60
+DISCOUNT_REFRESH_BATCH_SIZE = 15
+# 实测上传速率的统计窗口，与「最近一小时上传增量」这个设置同名同义。
+UPLOAD_RATE_WINDOW_SECONDS = 3600
+# 交付因子的参照值取所有任务里的最大上传量。样本太少时这个最大值不具代表性，
+# 会让其余任务全部归零，所以少于这个数量就干脆不启用交付因子。
+DELIVERY_MIN_SAMPLE_TASKS = 3
+# 磁盘超限淘汰的删除原因前缀。
+EVICT_REASON_PREFIX = "磁盘超限淘汰 "
+# 用来区分「调用方没传分数，请自己算」和「分数确实是 None（swarm 数据缺失）」。
+_UNSET_SCORE = object()
 
 
 class BrushStopped(Exception):
@@ -135,6 +155,9 @@ class BrushStateStore:
                         category TEXT NOT NULL DEFAULT '',
                         size_bytes INTEGER NOT NULL DEFAULT 0,
                         discount TEXT NOT NULL DEFAULT '',
+                        discount_end_unix REAL,
+                        discount_checked_at REAL,
+                        score REAL,
                         state TEXT NOT NULL DEFAULT 'active',
                         progress REAL NOT NULL DEFAULT 0,
                         added_at TEXT NOT NULL,
@@ -163,7 +186,10 @@ class BrushStateStore:
                         uploaded_bytes INTEGER,
                         download_speed INTEGER,
                         upload_speed INTEGER,
-                        state TEXT NOT NULL DEFAULT ''
+                        state TEXT NOT NULL DEFAULT '',
+                        seeders INTEGER,
+                        leechers INTEGER,
+                        score REAL
                     )
                     """
                 )
@@ -172,6 +198,20 @@ class BrushStateStore:
                     CREATE INDEX IF NOT EXISTS idx_brush_metrics_hash_time
                     ON brush_torrent_metrics (qbit_hash, observed_unix)
                     """
+                )
+                self._ensure_columns(
+                    connection,
+                    "brush_torrent_metrics",
+                    (("seeders", "INTEGER"), ("leechers", "INTEGER"), ("score", "REAL")),
+                )
+                self._ensure_columns(
+                    connection,
+                    "brush_torrents",
+                    (
+                        ("discount_end_unix", "REAL"),
+                        ("discount_checked_at", "REAL"),
+                        ("score", "REAL"),
+                    ),
                 )
                 connection.execute(
                     """
@@ -224,6 +264,20 @@ class BrushStateStore:
                 )
             self.path.chmod(0o600)
         self._migrate_legacy_data()
+
+    @staticmethod
+    def _ensure_columns(
+        connection: sqlite3.Connection,
+        table: str,
+        columns: tuple[tuple[str, str], ...],
+    ) -> None:
+        """为早期版本创建的表补上后加的字段。新库由 CREATE TABLE 直接建好，这里是空操作。"""
+        existing = {
+            str(row["name"]) for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        for name, definition in columns:
+            if name not in existing:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
 
     def _migrate_legacy_data(self) -> None:
         with self._lock:
@@ -302,10 +356,11 @@ class BrushStateStore:
                 (str(mteam_id), hours, float(now_unix)),
             ).fetchone() is not None
 
-    def record_stall_dl_deletion(
+    def record_deletion_cooldown(
         self,
         mteam_id: str,
         cooldown_hours: int | float,
+        reason: str = "stallDL",
         now_unix: float | None = None,
     ) -> None:
         mteam_id = str(mteam_id).strip()
@@ -328,7 +383,7 @@ class BrushStateStore:
                 """
                 INSERT INTO brush_torrent_cooldowns
                 (mteam_id, reason, deleted_at, deleted_unix, cooldown_until, cooldown_until_unix)
-                VALUES (?, 'stallDL', ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(mteam_id) DO UPDATE SET
                     reason = excluded.reason,
                     deleted_at = excluded.deleted_at,
@@ -338,6 +393,7 @@ class BrushStateStore:
                 """,
                 (
                     mteam_id,
+                    str(reason),
                     deleted_at,
                     deleted_unix,
                     cooldown_until,
@@ -543,27 +599,84 @@ class BrushStateStore:
         category: str,
         size_bytes: int,
         discount: str,
+        discount_end_unix: float | None = None,
     ) -> None:
         now = utc_now()
         with self._lock, self._connection() as connection:
             connection.execute(
                 """
                 INSERT INTO brush_torrents
-                (mteam_id, qbit_hash, name, category, size_bytes, discount, state,
+                (mteam_id, qbit_hash, name, category, size_bytes, discount, discount_end_unix, state,
                  progress, added_at, updated_at, last_seen_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?)
                 ON CONFLICT(mteam_id) DO UPDATE SET
                     qbit_hash = excluded.qbit_hash,
                     name = excluded.name,
                     category = excluded.category,
                     size_bytes = excluded.size_bytes,
                     discount = excluded.discount,
+                    discount_end_unix = excluded.discount_end_unix,
                     state = 'active',
                     updated_at = excluded.updated_at,
                     last_seen_at = excluded.last_seen_at
                 """,
-                (str(mteam_id), str(qbit_hash), name, category, int(size_bytes), discount, now, now, now),
+                (
+                    str(mteam_id), str(qbit_hash), name, category, int(size_bytes),
+                    discount, discount_end_unix, now, now, now,
+                ),
             )
+
+    def update_discount(
+        self,
+        mteam_id: str,
+        discount: str,
+        discount_end_unix: float | None,
+        checked_at: float | None = None,
+    ) -> None:
+        """写入单个任务最新的优惠信息，并记录这次查询时间。"""
+        with self._lock, self._connection() as connection:
+            connection.execute(
+                """
+                UPDATE brush_torrents
+                SET discount = ?, discount_end_unix = ?, discount_checked_at = ?, updated_at = ?
+                WHERE mteam_id = ?
+                """,
+                (
+                    str(discount),
+                    discount_end_unix,
+                    time.time() if checked_at is None else float(checked_at),
+                    utc_now(),
+                    str(mteam_id),
+                ),
+            )
+
+    def mark_discount_checked(self, mteam_id: str, checked_at: float | None = None) -> None:
+        """只更新查询时间，不动优惠本身。查询失败时用它把该任务排到队尾。"""
+        with self._lock, self._connection() as connection:
+            connection.execute(
+                "UPDATE brush_torrents SET discount_checked_at = ? WHERE mteam_id = ?",
+                (time.time() if checked_at is None else float(checked_at), str(mteam_id)),
+            )
+
+    def discount_refresh_batch(self, limit: int) -> list[dict[str, Any]]:
+        """挑出下一批要查询优惠的任务。
+
+        未完成的排在前面（只有它们会被「失去免费优惠」这条规则删除），同组里优先
+        最久没查过的；`discount_checked_at` 为 NULL 的历史任务排在最前。每批有上限，
+        因为查询要走 M-Team API，而刷流和保种检查跑在同一个线程里。
+        """
+        if limit <= 0:
+            return []
+        with self._lock, self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM brush_torrents
+                ORDER BY (progress < 1) DESC, discount_checked_at ASC
+                LIMIT ?
+                """,
+                (int(limit),),
+            ).fetchall()
+            return [dict(row) for row in rows]
 
     def reconcile(self, tasks: list[dict[str, Any]]) -> set[str]:
         """Refresh tracked tasks and remove records whose qB task disappeared."""
@@ -635,21 +748,30 @@ class BrushStateStore:
                 "DELETE FROM brush_torrent_metrics WHERE lower(qbit_hash) = lower(?)", (torrent_hash,)
             )
 
-    def record_metric(self, task: dict[str, Any]) -> None:
+    def record_metric(
+        self,
+        task: dict[str, Any],
+        record: dict[str, Any] | None = None,
+        score: Any = _UNSET_SCORE,
+    ) -> None:
         torrent_hash = str(task.get("hash", "")).strip()
         if not torrent_hash:
             return
         downloaded = task.get("completed")
         if downloaded is None:
             downloaded = task.get("downloaded")
+        counts = swarm_counts(task)
+        seeders, leechers = counts if counts is not None else (None, None)
+        if score is _UNSET_SCORE:
+            score = score_for_task(task, record)
         observed_unix = time.time()
         with self._lock, self._connection() as connection:
             connection.execute(
                 """
                 INSERT INTO brush_torrent_metrics
                 (qbit_hash, observed_at, observed_unix, progress, downloaded_bytes,
-                 uploaded_bytes, download_speed, upload_speed, state)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 uploaded_bytes, download_speed, upload_speed, state, seeders, leechers, score)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     torrent_hash,
@@ -661,12 +783,22 @@ class BrushStateStore:
                     self._optional_int(task.get("dlspeed")),
                     self._optional_int(task.get("upspeed")),
                     str(task.get("state", "")),
+                    seeders,
+                    leechers,
+                    score,
                 ),
             )
             connection.execute(
                 "DELETE FROM brush_torrent_metrics WHERE observed_unix < ?",
                 (observed_unix - 8 * 24 * 60 * 60,),
             )
+            # 顺手把最新分数写到追踪表上：任务列表每 3 秒取一次，不能每次都去
+            # 扫指标历史，所以这里落一份快照供展示直接读。
+            mteam_id = str((record or {}).get("mteam_id", "")).strip()
+            if mteam_id:
+                connection.execute(
+                    "UPDATE brush_torrents SET score = ? WHERE mteam_id = ?", (score, mteam_id)
+                )
 
     def metrics(self, torrent_hash: str, since_unix: float = 0) -> list[dict[str, Any]]:
         with self._lock, self._connection() as connection:
@@ -846,6 +978,14 @@ class BrushService:
     def tracked_hashes(self, tasks: list[dict[str, Any]]) -> set[str]:
         return self.state.reconcile(tasks)
 
+    def record_map(self) -> dict[str, dict[str, Any]]:
+        """已追踪的刷流任务记录，按 qBittorrent hash（小写）索引。"""
+        return {
+            str(row.get("qbit_hash", "")).lower(): row
+            for row in self.state.rows()
+            if row.get("qbit_hash")
+        }
+
     def update_category(self, torrent_hash: str, category: str) -> None:
         self.state.update_category(torrent_hash, category)
 
@@ -855,12 +995,14 @@ class BrushService:
     def _run_loop(self) -> None:
         next_brush_at = 0.0
         last_retention_check_at = 0.0
+        last_discount_refresh_at = time.monotonic()
         while not self._stop.is_set():
             values = self.settings.load()
             if not bool(values.get("brush_enabled", False)):
                 self._cycle_stop.set()
                 next_brush_at = 0.0
                 last_retention_check_at = 0.0
+                last_discount_refresh_at = time.monotonic()
                 self._sync_only()
                 wait_seconds = 30
             else:
@@ -877,9 +1019,58 @@ class BrushService:
                     self._run_background_retention(values)
                     last_retention_check_at = time.monotonic()
 
+                now = time.monotonic()
+                if now - last_discount_refresh_at >= DISCOUNT_REFRESH_INTERVAL_SECONDS:
+                    # 必须兜住：这个循环没有外层保护，异常逃出去会让整个刷流线程静默退出。
+                    try:
+                        self._run_discount_refresh()
+                    except BrushStopped:
+                        pass
+                    except Exception as exc:  # noqa: BLE001
+                        self._record_background_error(exc)
+                    last_discount_refresh_at = time.monotonic()
+
                 wait_seconds = max(0.5, min(60, next_brush_at - time.monotonic()))
             self._wake.wait(wait_seconds)
             self._wake.clear()
+
+    def _run_discount_refresh(self) -> None:
+        """分批刷新刷流任务的优惠状态。
+
+        加种时就记录了免费到期时间，但升级前加入的任务没有这份数据，
+        需要补查；免费优惠偶尔也会提前结束，所以定期复查一遍。运行在刷流和保种检查
+        所在的同一个线程里，因此每批都有数量上限，避免长时间占住线程。
+        """
+        rows = self.state.discount_refresh_batch(DISCOUNT_REFRESH_BATCH_SIZE)
+        if not rows:
+            return
+        values = self.settings.load()
+        mt = MTeamClient(values)
+        delay_min = float(values.get("brush_api_request_delay_min", 3))
+        delay_max = float(values.get("brush_api_request_delay_max", 5))
+        for row in rows:
+            mteam_id = str(row.get("mteam_id", "")).strip()
+            if not mteam_id:
+                continue
+            try:
+                self._delay(delay_min, delay_max)
+                details = mt.detail(mteam_id)
+                self._check_stopped()
+                status = details.get("status") if isinstance(details.get("status"), dict) else {}
+                discount = str(status.get("discount") or details.get("discount") or "").upper()
+                free_end = parse_datetime(status.get("discountEndTime"))
+                # 没有到期时间时写 0 而不是 NULL：0 表示「免费且不会到期」，与「还没查过」
+                # 区分开，否则永久免费的种子每次都会被重新查询。
+                self.state.update_discount(
+                    mteam_id, discount, free_end.timestamp() if free_end else 0.0
+                )
+            except BrushStopped:
+                raise
+            except Exception as exc:  # noqa: BLE001 - 单个任务查不到不该拖住整批
+                # 仍然标记成已查询：这批是按「最久没查过」排序的，失败的任务如果一直
+                # 排在队首，后面的任务就永远轮不到。
+                self.state.mark_discount_checked(mteam_id)
+                self._record_background_error(exc)
 
     def _run_background_cycle(self) -> None:
         if not self._run_lock.acquire(blocking=False):
@@ -1009,6 +1200,7 @@ class BrushService:
         history_window = max(
             3600 + 180,
             int(values.get("brush_retention_stall_dl_minutes", 0) or 0) * 60 + 180,
+            int(values.get("brush_score_min_minutes", 30) or 0) * 60 + 180,
         )
         now = time.time()
         self.state.purge_logs(self._log_retention_days(values), now)
@@ -1016,20 +1208,49 @@ class BrushService:
             now,
             self._stall_dl_cooldown_hours(values),
         )
+        # 先量一遍每个任务的实测上传速率。交付因子的参照值是「所有任务里的最大值」，
+        # 所以得先收集齐才能算分。
+        histories: dict[str, list[dict[str, Any]]] = {}
+        upload_rates: dict[str, float | None] = {}
         for torrent_hash in tracked_hashes:
             task = by_hash.get(torrent_hash)
-            if task:
-                self.state.record_metric(task)
+            if not task:
+                continue
+            history = self.state.metrics(torrent_hash, now - history_window)
+            histories[torrent_hash] = history
+            upload_rates[torrent_hash] = self._upload_rate_bytes_per_hour(history, now)
 
+        measured = [rate for rate in upload_rates.values() if rate is not None]
+        reference = max(measured) if len(measured) >= DELIVERY_MIN_SAMPLE_TASKS else None
+
+        for torrent_hash in tracked_hashes:
+            task = by_hash.get(torrent_hash)
+            if not task:
+                continue
+            record = tracked_rows.get(torrent_hash)
+            score = self._task_score(
+                task, record, upload_rates.get(torrent_hash), values, reference
+            )
+            self.state.record_metric(task, record, score)
+
+        # 低分淘汰单独限流：swarm 数据来自 tracker announce，通常 30-60 分钟才刷新一次，
+        # 每个 tick 只删少量可以避免拿一份滞后的数据在一轮里清空一批任务。
+        score_delete_limit = max(0, int(values.get("brush_max_score_deletes_per_cycle", 0) or 0))
+        score_deleted = 0
         deleted = 0
         for torrent_hash, record in tracked_rows.items():
             task = by_hash.get(torrent_hash)
             if not task:
                 continue
-            history = self.state.metrics(torrent_hash, now - history_window)
+            history = histories.get(torrent_hash) or self.state.metrics(torrent_hash, now - history_window)
             reason = self._retention_reason(task, record, history, values, now)
             if not reason:
                 continue
+            is_score_delete = reason.startswith(SCORE_REASON_PREFIX)
+            if is_score_delete:
+                if score_delete_limit > 0 and score_deleted >= score_delete_limit:
+                    continue
+                score_deleted += 1
             qbit.delete(str(task.get("hash", "")), delete_files=True)
             self.state.record_log_event(
                 "deleted",
@@ -1044,10 +1265,20 @@ class BrushService:
                 message="删除刷流任务",
                 occurred_unix=now,
             )
+            # 两种自动删除都要写冷却，否则同一个种子下一轮会被 RSS 重新收录进来，
+            # 形成「加进来-分太低-删掉-再加进来」的空转。
             if reason.startswith("stallDL "):
-                self.state.record_stall_dl_deletion(
+                self.state.record_deletion_cooldown(
                     str(record.get("mteam_id", "")),
                     self._stall_dl_cooldown_hours(values),
+                    "stallDL",
+                    now,
+                )
+            elif is_score_delete:
+                self.state.record_deletion_cooldown(
+                    str(record.get("mteam_id", "")),
+                    self._stall_dl_cooldown_hours(values),
+                    "score",
                     now,
                 )
             self.state.remove_hash(str(task.get("hash", "")))
@@ -1061,9 +1292,56 @@ class BrushService:
         return any((
             timeout_hours > 0,
             float(values.get("brush_retention_downloaders_to_seeders_ratio", 0) or 0) > 0,
-            float(values.get("brush_retention_upload_gb_per_hour", 0) or 0) > 0,
+            float(values.get("brush_retention_upload_mb_per_hour", 0) or 0) > 0,
             int(values.get("brush_retention_stall_dl_minutes", 0) or 0) > 0,
+            float(values.get("brush_score_min", 0) or 0) > 0,
         ))
+
+    @classmethod
+    def _task_score(
+        cls,
+        task: dict[str, Any],
+        record: dict[str, Any] | None,
+        actual_bytes_per_hour: float | None,
+        values: dict[str, Any],
+        reference_bytes_per_hour: float | None,
+    ) -> float | None:
+        """带交付因子的动态收益分 —— 任务列表展示和保种判定用的都是这一个值。
+
+        交付因子只减分不加分（上限 1.0），参照值是「所有任务里最近一小时上传量最大的
+        那个」。因为候选种子的分数不带这个因子，存量任务天然吃亏，所以 `基准%` 留了
+        一段免罚余量：达到冠军产出的一定比例以内都按满分算，好任务不会因为这项被
+        候选种子挤掉。基准越大越宽松 —— 200% 表示达到冠军的一半即免罚，100% 表示
+        必须追上冠军才免罚。
+
+        `reference_bytes_per_hour` 由调用方传最大值；样本太少（`reference` 为 None）
+        或者基准小于等于 0 时因子恒为 1.0，等同于不启用。
+        """
+        base = score_for_task(task, record)
+        if base is None:
+            return None
+        percent = float(values.get("brush_delivery_baseline_percent", 0) or 0)
+        if percent <= 0 or not reference_bytes_per_hour:
+            return base
+        # 基准 200% -> 免罚线是最大值的一半，即 actual/max >= 0.5 就满分
+        threshold = float(reference_bytes_per_hour) * 100 / percent
+        return round(base * delivery_factor(actual_bytes_per_hour, threshold), 2)
+
+    @staticmethod
+    def _not_free_reason(record: dict[str, Any], now: float) -> str:
+        """未完成的刷流任务是否已经失去免费优惠。
+
+        `discount_end_unix` 的三种取值：NULL 表示还没回填、不知道；0 表示免费且没有
+        到期时间（永久免费）；正数表示免费到该时刻。只有明确知道免费已经结束、或者
+        回填时发现优惠已经不是免费档位时才返回原因。
+        """
+        discount = str(record.get("discount", "") or "").upper()
+        end_unix = record.get("discount_end_unix")
+        if end_unix is not None and float(end_unix) > 0 and now > float(end_unix):
+            return f"{NOT_FREE_REASON_PREFIX}免费期已结束"
+        if discount and discount not in FREE_DISCOUNTS:
+            return f"{NOT_FREE_REASON_PREFIX}当前优惠为 {format_discount(discount)}"
+        return ""
 
     @staticmethod
     def _incomplete_timeout_hours(values: dict[str, Any]) -> int:
@@ -1089,6 +1367,10 @@ class BrushService:
         now: float,
     ) -> str:
         progress = float(task.get("progress", 0) or 0)
+        if progress < 1 and bool(values.get("brush_delete_unfinished_not_free", True)):
+            reason = cls._not_free_reason(record, now)
+            if reason:
+                return reason
         timeout_hours = cls._incomplete_timeout_hours(values)
         if progress < 1 and timeout_hours > 0:
             age_seconds = cls._task_age_seconds(task, record, now)
@@ -1109,17 +1391,31 @@ class BrushService:
 
         ratio_limit = float(values.get("brush_retention_downloaders_to_seeders_ratio", 0) or 0)
         if ratio_limit > 0:
-            seeders = max(0, int(task.get("num_seeds", 0) or 0))
-            leechers = max(0, int(task.get("num_leechs", 0) or 0))
-            ratio = leechers / max(seeders, 1)
-            if ratio < ratio_limit:
-                return f"下载人数/做种人数为 {ratio:.2f}，低于 {ratio_limit:.2f}"
+            # 用 tracker 报的 swarm 总数，不用 num_seeds/num_leechs：后者是本地客户端
+            # 当前连上的对端数，做种时经常是 0，会把「掉线」误判成「没人要」而误删。
+            counts = swarm_counts(task)
+            if counts is not None:
+                seeders, leechers = counts
+                ratio = leechers / max(seeders, 1)
+                if ratio < ratio_limit:
+                    return f"下载人数/做种人数为 {ratio:.2f}，低于 {ratio_limit:.2f}"
 
-        upload_limit = float(values.get("brush_retention_upload_gb_per_hour", 0) or 0)
+        # 设置项的单位是 MB，这里统一换算成字节再比较，避免再引入一层浮点单位。
+        upload_limit = float(values.get("brush_retention_upload_mb_per_hour", 0) or 0) * 1024 ** 2
         if upload_limit > 0:
-            upload_rate = cls._upload_rate_gb_per_hour(history, now)
+            upload_rate = cls._upload_rate_bytes_per_hour(history, now)
             if upload_rate is not None and upload_rate < upload_limit:
-                return f"最近一小时上传增量为 {upload_rate:.2f} GB，低于 {upload_limit:.2f} GB"
+                return (
+                    f"最近一小时上传增量为 {format_bytes(upload_rate)}"
+                    f"，低于 {format_bytes(upload_limit)}"
+                )
+
+        threshold = float(values.get("brush_score_min", 0) or 0)
+        if threshold > 0:
+            required_seconds = int(values.get("brush_score_min_minutes", 30) or 0) * 60
+            low_seconds = cls._low_score_seconds(history, threshold)
+            if low_seconds >= required_seconds:
+                return f"{SCORE_REASON_PREFIX}持续 {low_seconds / 60:.1f} 分钟低于 {threshold:.1f}"
         return ""
 
     @staticmethod
@@ -1183,7 +1479,38 @@ class BrushService:
         return max(0, float(history[0]["observed_unix"]) - start)
 
     @staticmethod
-    def _upload_rate_gb_per_hour(history: list[dict[str, Any]], now: float) -> float | None:
+    def _low_score_seconds(history: list[dict[str, Any]], threshold: float) -> float:
+        """最近一次采样往前，持续低于阈值的时长（秒）。
+
+        和 `_stalled_seconds` 一样按 180 秒的采样间隔判断连续性。score 为 NULL 的
+        快照（swarm 数据缺失）既不算低分，也会中断连续段 —— 宁可要求一段没有缺口
+        的低分记录，也不拿缺失的数据当淘汰依据。
+        """
+        if not history:
+            return 0
+
+        def is_low(snapshot: dict[str, Any]) -> bool:
+            score = snapshot.get("score")
+            if score is None:
+                return False
+            try:
+                return float(score) < threshold
+            except (TypeError, ValueError):
+                return False
+
+        latest = history[0]
+        if not is_low(latest):
+            return 0
+        start = float(latest["observed_unix"])
+        for snapshot in history[1:]:
+            current_time = float(snapshot["observed_unix"])
+            if start - current_time > 180 or not is_low(snapshot):
+                break
+            start = current_time
+        return max(0, float(history[0]["observed_unix"]) - start)
+
+    @staticmethod
+    def _upload_rate_bytes_per_hour(history: list[dict[str, Any]], now: float) -> float | None:
         if not history:
             return None
         latest = history[0]
@@ -1191,7 +1518,11 @@ class BrushService:
         if current_uploaded is None:
             return None
         baseline = next(
-            (snapshot for snapshot in history if float(snapshot["observed_unix"]) <= now - 3600),
+            (
+                snapshot
+                for snapshot in history
+                if float(snapshot["observed_unix"]) <= now - UPLOAD_RATE_WINDOW_SECONDS
+            ),
             None,
         )
         if baseline is None or baseline.get("uploaded_bytes") is None:
@@ -1202,7 +1533,7 @@ class BrushService:
         delta = int(current_uploaded) - int(baseline["uploaded_bytes"])
         if delta < 0:
             return None
-        return delta / 1024 ** 3 / (elapsed / 3600)
+        return delta / (elapsed / 3600)
 
     def _sync_only(self) -> None:
         values = self.settings.load()
@@ -1276,7 +1607,12 @@ class BrushService:
         qbit.login()
         tasks = qbit.tasks()
         self._check_stopped()
-        self.state.reconcile(tasks)
+        brush_hashes = self.state.reconcile(tasks)
+        tracked_rows = {
+            str(row.get("qbit_hash", "")).lower(): row
+            for row in self.state.rows()
+            if row.get("qbit_hash")
+        }
         cooldown_hours = self._stall_dl_cooldown_hours(values)
         self.state.purge_expired_cooldowns(cooldown_hours=cooldown_hours)
         unfinished = sum(1 for task in tasks if float(task.get("progress", 0) or 0) < 1)
@@ -1286,8 +1622,30 @@ class BrushService:
 
         current_free = qbit.free_space()
         space_limit = int(float(values.get("brush_disk_space_limit_gb", 80)) * 1024 ** 3)
-        if current_free <= space_limit:
-            return {"added": 0, "message": f"剩余空间 {format_bytes(current_free)} 已达到限制"}
+        # 已经加入但还没下完的刷流任务迟早会把 amount_left 这些字节写进磁盘，
+        # 所以要先从当前剩余空间里扣掉，得到的才是「全部下完后还剩多少」。
+        # 只比较当前剩余的话，每轮都能通过，会一批批加到把保留空间吃穿。
+        pending_bytes = sum(
+            int(task.get("amount_left") or 0)
+            for task in tasks
+            if str(task.get("hash", "")).lower() in brush_hashes
+        )
+        available = current_free - pending_bytes
+        evicted = 0
+        if available <= space_limit:
+            # 超支了就先按收益分淘汰一批低产出的任务腾空间，再决定这一轮能不能加。
+            evicted, available = self._evict_for_space(
+                qbit, tasks, brush_hashes, tracked_rows, available, space_limit, values
+            )
+        if available <= space_limit:
+            suffix = f"；已按收益分淘汰 {evicted} 个任务" if evicted else ""
+            return {
+                "added": 0,
+                "message": (
+                    f"剩余空间 {format_bytes(current_free)}，扣除未完成刷流任务还需占用的 "
+                    f"{format_bytes(pending_bytes)} 后为 {format_bytes(available)}，已达到限制{suffix}"
+                ),
+            }
 
         mt = MTeamClient(values)
         rss_url = str(values["mt_rss_url_brush"]).strip()
@@ -1324,7 +1682,7 @@ class BrushService:
             rss_size = int(item.get("size", -1) or -1)
             if rss_size > 0 and not min_size_bytes <= rss_size <= max_size_bytes:
                 continue
-            if current_free - max(rss_size, 0) <= space_limit:
+            if available - max(rss_size, 0) <= space_limit:
                 continue
 
             self._delay(delay_min, delay_max)
@@ -1338,14 +1696,14 @@ class BrushService:
             leechers = int(status.get("leechers", details.get("leechers", 0)) or 0)
             if size <= 0 or not min_size_bytes <= size <= max_size_bytes:
                 continue
-            if discount not in {"FREE", "_2X_FREE", "FREE_2X"}:
+            if discount not in FREE_DISCOUNTS:
                 continue
             free_end = parse_datetime(status.get("discountEndTime"))
             if free_end and (free_end - now).total_seconds() < free_time_hours * 3600:
                 continue
             if leechers and leechers / max(seeders, 1) < ratio_limit:
                 continue
-            if current_free - size <= space_limit:
+            if available - size <= space_limit:
                 continue
 
             candidates.append({
@@ -1355,10 +1713,16 @@ class BrushService:
                 "name": name,
                 "size": size,
                 "discount": discount,
+                "discount_end_unix": free_end.timestamp() if free_end else None,
+                "seeders": seeders,
+                "leechers": leechers,
+                "score": rate_torrent(seeders, leechers, discount, size),
             })
 
+        # 先按优惠档位（2X 优先），同档内按预估收益分从高到低，分数相同再退回 RSS 原序。
         candidates.sort(key=lambda candidate: (
             self._discount_priority(candidate["discount"]),
+            -candidate["score"],
             candidate["item_index"],
         ))
         added = 0
@@ -1369,7 +1733,7 @@ class BrushService:
             name = candidate["name"]
             size = candidate["size"]
             discount = candidate["discount"]
-            if current_free - size <= space_limit:
+            if available - size <= space_limit:
                 continue
 
             torrent_name = make_torrent_name(torrent_id, details, category)
@@ -1394,6 +1758,7 @@ class BrushService:
                 category=category,
                 size_bytes=size,
                 discount=discount,
+                discount_end_unix=candidate.get("discount_end_unix"),
             )
             self.state.record_log_event(
                 "added",
@@ -1408,11 +1773,83 @@ class BrushService:
                 message=f"新增 {format_discount(discount)} 任务",
             )
             added += 1
-            current_free -= size
-            if current_free <= space_limit:
+            available -= size
+            if available <= space_limit:
                 break
 
         return {"added": added, "message": f"本轮添加 {added} 个刷流任务"}
+
+    def _evict_for_space(
+        self,
+        qbit: QBitClient,
+        tasks: list[dict[str, Any]],
+        brush_hashes: set[str],
+        tracked_rows: dict[str, dict[str, Any]],
+        available: int,
+        space_limit: int,
+        values: dict[str, Any],
+    ) -> tuple[int, int]:
+        """磁盘超出保留空间时，按收益分从低到高淘汰已完成的任务，直到回到线上。
+
+        只挑已完成、且已经过了最小保种时间的任务：未完成的还在下载，删掉等于白费
+        已经下载的部分，那种情况交给超时和 stallDL 那几条规则处理。每轮有数量上限
+        （沿用 `brush_max_score_deletes_per_cycle`），避免一次删掉一大批。
+
+        返回（删除数量，估算的可用空间）。
+        """
+        min_seeding_hours = int(values.get("brush_retention_min_seeding_hours", 0) or 0)
+        per_cycle_limit = max(0, int(values.get("brush_max_score_deletes_per_cycle", 0) or 0))
+        now = time.time()
+        candidates: list[tuple[float, dict[str, Any]]] = []
+        for task in tasks:
+            torrent_hash = str(task.get("hash", "")).lower()
+            if torrent_hash not in brush_hashes:
+                continue
+            if float(task.get("progress", 0) or 0) < 1:
+                continue
+            if min_seeding_hours > 0 and self._seeding_seconds(task, now) < min_seeding_hours * 3600:
+                continue
+            record = tracked_rows.get(torrent_hash, {})
+            score = record.get("score")
+            if score is None:
+                score = score_for_task(task, record)
+            candidates.append((float(score or 0), task))
+        candidates.sort(key=lambda item: item[0])
+
+        deleted = 0
+        for score, task in candidates:
+            if available >= space_limit:
+                break
+            if per_cycle_limit > 0 and deleted >= per_cycle_limit:
+                break
+            torrent_hash = str(task.get("hash", ""))
+            record = tracked_rows.get(torrent_hash.lower(), {})
+            size = int(task.get("size") or 0)
+            reason = f"{EVICT_REASON_PREFIX}(收益分 {score:.1f})"
+            qbit.delete(torrent_hash, delete_files=True)
+            self.state.record_log_event(
+                "deleted",
+                source="磁盘超限",
+                mteam_id=str(record.get("mteam_id", "")),
+                qbit_hash=torrent_hash,
+                name=str(task.get("name", record.get("name", ""))),
+                category=str(task.get("category", record.get("category", ""))),
+                size_bytes=size,
+                discount=str(record.get("discount", "")),
+                reason=reason,
+                message="磁盘占用超过保留空间，按收益分淘汰",
+            )
+            # 和另外两种自动删除一样写冷却，否则下一轮 RSS 又会把它加回来。
+            self.state.record_deletion_cooldown(
+                str(record.get("mteam_id", "")),
+                self._stall_dl_cooldown_hours(values),
+                "evict",
+                now,
+            )
+            self.state.remove_hash(torrent_hash)
+            available += size
+            deleted += 1
+        return deleted, available
 
     @staticmethod
     def _discount_priority(discount: Any) -> int:

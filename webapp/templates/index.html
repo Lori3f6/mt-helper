@@ -62,19 +62,23 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead>
+          <thead data-sort-table="brush">
             <tr>
-              <th>任务</th>
-              <th>状态</th>
-              <th>进度</th>
-              <th>大小</th>
-              <th>速度</th>
-              <th>分类</th>
+              <th data-sort-key="name">任务</th>
+              <th data-sort-key="score">收益分</th>
+              <th data-sort-key="state">状态</th>
+              <th data-sort-key="progress">进度</th>
+              <th data-sort-key="size">大小</th>
+              <th data-sort-key="upspeed">上传速度</th>
+              <th data-sort-key="dlspeed">下载速度</th>
+              <th data-sort-key="uploaded">累积上传</th>
+              <th data-sort-key="downloaded">累积下载</th>
+              <th data-sort-key="category">分类</th>
               <th>操作</th>
             </tr>
           </thead>
           <tbody id="brush-tasks-body">
-            <tr><td colspan="7" class="empty">正在加载任务…</td></tr>
+            <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
           </tbody>
         </table>
       </div>
@@ -83,19 +87,23 @@
           <summary>其他 qBittorrent 任务 <span id="other-task-count" class="task-meta"></span></summary>
           <div class="table-wrap">
             <table>
-              <thead>
+              <thead data-sort-table="other">
                 <tr>
-                  <th>任务</th>
-                  <th>状态</th>
-                  <th>进度</th>
-                  <th>大小</th>
-                  <th>速度</th>
-                  <th>分类</th>
+                  <th data-sort-key="name">任务</th>
+                  <th data-sort-key="score">收益分</th>
+                  <th data-sort-key="state">状态</th>
+                  <th data-sort-key="progress">进度</th>
+                  <th data-sort-key="size">大小</th>
+                  <th data-sort-key="upspeed">上传速度</th>
+                  <th data-sort-key="dlspeed">下载速度</th>
+                  <th data-sort-key="uploaded">累积上传</th>
+                  <th data-sort-key="downloaded">累积下载</th>
+                  <th data-sort-key="category">分类</th>
                   <th>操作</th>
                 </tr>
               </thead>
               <tbody id="other-tasks-body">
-                <tr><td colspan="7" class="empty">正在加载任务…</td></tr>
+                <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
               </tbody>
             </table>
           </div>
@@ -252,31 +260,39 @@
         <fieldset>
           <legend>下载条件</legend>
           <div class="grid two">
-            <label>最小种子大小（GB）<input name="brush_min_torrent_size_gb" type="number" min="0" step="0.1"></label>
-            <label>最大种子大小（GB）<input name="brush_max_torrent_size_gb" type="number" min="0" step="0.1"></label>
+            <label>最小种子大小（GB）<input name="brush_min_torrent_size_gb" type="number" min="0" step="any"></label>
+            <label>最大种子大小（GB）<input name="brush_max_torrent_size_gb" type="number" min="0" step="any"></label>
             <label>免费剩余时间（小时）<input name="brush_seed_free_time_hours" type="number" min="0" step="1"></label>
             <label>发布时间范围（小时）<input name="brush_seed_publish_before_hours" type="number" min="1" step="1"></label>
             <label>未完成任务超时（小时）<input name="brush_incomplete_timeout_hours" type="number" min="0" step="1"></label>
-            <label>下载者/做种者最低比例<input name="brush_downloaders_to_seeders_ratio" type="number" min="0" step="0.1"></label>
+            <label>下载者/做种者最低比例<input name="brush_downloaders_to_seeders_ratio" type="number" min="0" step="any"></label>
             <label>最低剩余空间（GB）<input name="brush_disk_space_limit_gb" type="number" min="0" step="1"></label>
             <label>未完成任务数上限<input name="brush_max_unfinished_downloads" type="number" min="0" step="1"></label>
-            <label>API 最小请求间隔（秒）<input name="brush_api_request_delay_min" type="number" min="0" step="0.1"></label>
-            <label>API 最大请求间隔（秒）<input name="brush_api_request_delay_max" type="number" min="0" step="0.1"></label>
+            <label>API 最小请求间隔（秒）<input name="brush_api_request_delay_min" type="number" min="0" step="any"></label>
+            <label>API 最大请求间隔（秒）<input name="brush_api_request_delay_max" type="number" min="0" step="any"></label>
           </div>
           <label class="check"><input name="brush_incomplete_timeout_same_as_free_time" type="checkbox"> 未完成任务超时与免费剩余时间相同</label>
           <p class="field-help">未完成任务达到超时时间仍未完成就删除，即使当前有下载速度。取消勾选后使用上面的单独时长，填 0 表示关闭。</p>
+          <label class="check"><input name="brush_delete_unfinished_not_free" type="checkbox"> 未完成且失去免费优惠时立即删除</label>
+          <p class="field-help">刷流任务还没下载完、而免费优惠已经结束时，继续下载会消耗下载量却没有收益，因此直接停止并删除。优惠到期时间在加种时记录，历史任务会在后续刷流周期里逐个补查（每轮一个）。没有 FREE / 2X 免费标记的任务不受影响。</p>
         </fieldset>
 
         <fieldset>
           <legend>保种条件</legend>
           <div class="grid two">
-            <label>下载人数/做种人数低于<input name="brush_retention_downloaders_to_seeders_ratio" type="number" min="0" step="0.1" placeholder="0 表示关闭"></label>
-            <label>最近一小时上传增量低于（GB）<input name="brush_retention_upload_gb_per_hour" type="number" min="0" step="0.1" placeholder="0 表示关闭"></label>
+            <label>下载人数/做种人数低于<input name="brush_retention_downloaders_to_seeders_ratio" type="number" min="0" step="any" placeholder="0 表示关闭"></label>
+            <label>最近一小时上传增量低于（MB）<input name="brush_retention_upload_mb_per_hour" type="number" min="0" step="any" placeholder="0 表示关闭"></label>
             <label>最小保种时间（小时）<input name="brush_retention_min_seeding_hours" type="number" min="0" step="1" placeholder="0 表示立即检查"></label>
             <label>stallDL 连续时间（分钟）<input name="brush_retention_stall_dl_minutes" type="number" min="0" step="1" placeholder="0 表示关闭"></label>
             <label>stallDL 删除后再次收录冷却（小时）<input name="brush_retention_stall_dl_cooldown_hours" type="number" min="0" step="1" placeholder="0 表示关闭"></label>
+            <label>最低收益分<input name="brush_score_min" type="number" min="0" step="1" placeholder="0 表示关闭"></label>
+            <label>收益分低于阈值持续（分钟）<input name="brush_score_min_minutes" type="number" min="0" step="1" placeholder="默认 30，0 表示立即"></label>
+            <label>每轮最多按低分删除<input name="brush_max_score_deletes_per_cycle" type="number" min="0" step="1" placeholder="默认 5，0 表示不限"></label>
+            <label>交付因子免罚基准（%）<input name="brush_delivery_baseline_percent" type="number" min="0" step="any" placeholder="默认 200，0 表示关闭"></label>
           </div>
           <p class="field-help">未完成任务按超时时间和 stallDL 连续时间检查；完成任务达到最小保种时间后，检查人数比例和上传增量。因 stallDL 删除的种子会在冷却时间内跳过再次收录。</p>
+          <p class="field-help">收益分由做种人数、下载人数和体积算出，候选种子和已加入的种子用同一套公式，因此高分候选会优先加入、低分的存量种子会被淘汰。填了「最低收益分」才会启用淘汰：收益分连续低于该值达到「持续」时长后才删除，删除后同样进入再次收录冷却。swarm 数据由站点定期刷新，建议持续时长不要低于 30 分钟，并保留每轮删除上限，避免用一份滞后的数据一次删掉一批任务。</p>
+          <p class="field-help">已加入的任务还会乘一个「交付因子」：拿它最近一小时的实际上传量，去比所有任务里上传最多的那个。这个因子只减分不加分，而候选种子的分数不带它，存量任务会吃亏，所以「免罚基准」留了余量——200% 表示产出达到冠军的一半以内都按满分算，只有明显不出活的才扣分；100% 表示必须追上冠军才免罚。基准越大越宽松，填 0 表示关闭。有实测数据的任务少于 3 个时也会自动跳过，避免参照值不具代表性时把所有任务打成 0 分。</p>
           <div class="test-line"><span id="brush-settings-status" class="test-result"></span></div>
         </fieldset>
 
@@ -289,6 +305,7 @@
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/static/task-sort.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
