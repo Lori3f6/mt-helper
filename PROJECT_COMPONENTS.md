@@ -17,13 +17,16 @@
 M-Team RSS/API ──┬──> mteam/brush.py ───────────────> qBittorrent
                  └──> mteam/rss_monitor.py ─────────> Telegram
 
+网页用户 ───────────> webapp/backend.py ──> webapp/drivers/ ──┬──> M-Team
+                                                             └──> qBittorrent
+
 Telegram 用户 ───────> telegram/mt_helper.py ──┬──> M-Team API
                                                └──> qBittorrent
 
 qBittorrent 运维脚本 ─────────────────────────────> 任务清理/调速/错误恢复/空间回收
 ```
 
-所有登录密码、API key 和 Bot token 均不应写入代码或脚本，当前实现统一通过环境变量或命令行参数读取。
+登录密码、API key 和 Bot token 不写入代码或脚本。脚本从环境变量或命令行参数读取，网页服务把凭据保存在权限为 0600 的运行时设置文件中。
 
 ## 2. 目录结构
 
@@ -38,12 +41,18 @@ qBittorrent 运维脚本 ──────────────────�
 ├── start_brush.sh                     # 刷流启动包装脚本
 ├── reannounce.py                      # 对符合条件的任务执行 reannounce
 ├── start_web.sh                       # 本地网页服务启动脚本
+├── build_web_release.sh                # 生成网页发布压缩包
+├── README_WEB.md                       # 网页发布版使用说明
+├── requirements-web.txt                # 网页发布版依赖说明
+├── VERSION                             # 网页发布版版本号
 ├── mteam/                             # M-Team RSS/API 相关脚本
 ├── qbittorrent/                       # qBittorrent 管理、清理和调速脚本
 ├── telegram/                          # Telegram 机器人和新闻推送脚本
 ├── webapp/                             # 独立本地网页服务
+│   └── drivers/                         # BT 客户端和 PT 站点驱动
 ├── tests/                             # 自动化测试
-├── tmp/                               # 临时目录，目前仅保留 .gitkeep
+├── data/                              # 网页服务默认设置和 SQLite 状态，不进入版本控制
+├── tmp/                               # 旧脚本和测试使用的运行时目录
 └── .venv/                             # 本地 Python 虚拟环境，不属于业务源码
 ```
 
@@ -59,6 +68,10 @@ qBittorrent 运维脚本 ──────────────────�
 | `loop_brush.sh` | 将多个自动化步骤组合成一个可循环执行的任务。 |
 | `start_brush.sh` | 初始化刷流运行环境、导出非敏感默认配置并启动 `mteam/brush.py`。 |
 | `start_web.sh` | 使用项目虚拟环境启动独立本地网页服务。 |
+| `build_web_release.sh` | 只选取网页服务运行所需的源码和说明文件，生成不含运行数据的发布压缩包。 |
+| `README_WEB.md` | 网页发布版的启动、数据目录和安全说明。 |
+| `requirements-web.txt` | 说明网页服务只依赖 Python 标准库。 |
+| `VERSION` | 网页发布版的当前版本号。 |
 | `reannounce.py` | 使用 qBittorrent API 对“下载者多于做种者且活跃时间不超过 6 小时”的任务调用 `reannounce()`。 |
 | `package.json` | 只提供网页前端测试的 `npm test` 入口，不含任何依赖；前端测试使用 Node 内置的 `node:test`。 |
 
@@ -97,9 +110,16 @@ qBittorrent 运维脚本 ──────────────────�
 
 | 文件 | 作用 |
 | --- | --- |
-| `webapp/backend.py` | 本地设置存储、qBittorrent Web API 适配、M-Team API/RSS/考核接口适配，以及搜索、添加、分类和删除等业务操作。 |
+| `webapp/backend.py` | 本地设置存储和网页业务操作；外部服务通过驱动工厂访问。 |
 | `webapp/brush.py` | SQLite 刷流状态、每分钟任务指标和刷流日志、RSS 筛选、收益分排序、种子下载、qBittorrent 导入、任务同步、保种清理和后台周期调度。 |
 | `webapp/brush_score.py` | 种子收益分公式（做种人数分档、下载人数、优惠倍率、体积系数），候选与存量共用；以及从 qBittorrent 任务取 swarm 总数。 |
+| `webapp/errors.py` | 网页错误和上游 API 错误类型，供业务层、驱动层和 HTTP 层共享。 |
+| `webapp/drivers/base.py` | BT 客户端、站点驱动和规范化任务/种子数据模型；不保存项目状态。 |
+| `webapp/drivers/http.py` | 基于标准库的 HTTP 会话，统一 Cookie、证书、表单、JSON、二进制下载和上游错误处理。 |
+| `webapp/drivers/qbittorrent.py` | qBittorrent Web API 驱动，提供登录、任务、分类、空间、添加、分类迁移、删除、暂停和恢复接口。 |
+| `webapp/drivers/mteams.py` | M-Team API/RSS 驱动，提供搜索、详情、下载 token、RSS、账号、考核和优惠倍率规范化。支持 `50% OFF` 与 `2X 50% OFF` 数据。 |
+| `webapp/drivers/factory.py` | BT 客户端和 PT 站点驱动注册表；当前默认分别为 qBittorrent 和 mteams，后续可注册 Transmission 或 NexusPHP 驱动。 |
+| `webapp/drivers/__init__.py` | 统一导出驱动、工厂、接口和数据模型。 |
 | `webapp/server.py` | 路由和 HTTP JSON 接口，提供页面、静态文件及 `/api/*` 服务。 |
 | `webapp/templates/index.html` | 任务管理、M-Team 搜索、刷流设置和连接设置四个页面区域。已隐藏“订阅剧集”。 |
 | `webapp/static/app.js` | 前端请求、分页、表格/搜索结果渲染、表头排序交互与状态、字节格式化、设置保存和连通性测试交互。 |
@@ -110,7 +130,7 @@ qBittorrent 运维脚本 ──────────────────�
 网页功能对应关系：
 
 - 任务管理：对应 Telegram 的 `/qbtasks`、`/listcats`、修改分类和删除任务。
-- 刷流：后台按设置周期读取刷流 RSS，筛选免费种子并导入 qBittorrent；SQLite 默认保存于 `tmp/brush_state.sqlite3`。
+- 刷流：后台按设置周期读取刷流 RSS，筛选免费种子并导入 qBittorrent；SQLite 默认保存于 `data/brush_state.sqlite3`。
 - 刷流日志：每次刷流周期都保存一条周期记录，新增和删除任务另保存任务级记录；首页默认显示最近 24 小时并支持分页，日志默认保留 30 天，可在刷流设置中调整。
 - 优惠展示：`_task_view` 会带上刷流任务加种时记录的优惠码、显示名和是否已到期，前端在任务名旁渲染徽章。非刷流任务没有记录，不显示徽章。已经下载完的任务即使优惠到期也只显示徽章，不会被这条规则删除。
 - 未完成且失去免费优惠：加种时把 `discountEndTime` 存进 `brush_torrents.discount_end_unix`（0 表示免费且不会到期，NULL 表示还没回填）。未完成任务在该时间点之后仍然没下载完，就停止并删除，因为继续下载只会消耗下载量。整个规则受 `brush_delete_unfinished_not_free` 开关控制，默认开启。
@@ -119,7 +139,7 @@ qBittorrent 运维脚本 ──────────────────�
 - 收益分展示：任务列表的「收益分」列显示保种周期写进 `brush_torrents.score` 的实测效率分，那正是判定用的值。非刷流任务没有这份记录，显示为空；候选用的 swarm 预测分和它不是同一个刻度，不混进这一列。
 - 存量收益分：`brush_score.efficiency_score` 用「最近一小时上传量 ÷ 体积」衡量单位磁盘的产出，再除以 `efficiency_reference` 给出的参照效率乘上 `EFFICIENCY_SCALE`（100）。参照值取所有有产出任务的中位效率，用中位数而不是最大值是因为实测最高值能到第二名的十几倍，拿它定标其余任务会被统一压低。有产出的任务少于 `EFFICIENCY_MIN_SAMPLE_TASKS`（3）个时不打分，返回 `None`，这类任务既不显示分数也不参与淘汰。完全不产出的任务记 0 分。
 - 候选收益分：候选没有实测数据，仍用 `brush_score.rate()` 按 swarm 的做种人数、下载人数、优惠和体积预测。候选按 `(优惠档位, -收益分, RSS 序)` 排序后择优添加。两套分数不混用：候选分只用于候选之间的排序，存量分只用于淘汰和磁盘腾退，两者没有直接比较的场合。
-- 空间上限：`_over_space_budget` 同时管两条，任一越线就返回 True。`brush_max_space_gb`（刷流任务空间最大占用）比的是所有刷流任务的**种子总大小**之和，按总大小而不是已落盘的字节算，避免先批量加进来、慢慢下载来绕过上限；`brush_disk_space_limit_gb`（最低剩余空间）比的是 `available`，也就是磁盘剩余扣掉未完成刷流任务还需要占用的字节。两者任一为 0 表示不启用该条，都为 0 时不做任何限制，磁盘腾退也不会触发。
+- 空间上限：`_over_space_budget` 同时管两条，任一越线就返回 True。`brush_max_space_gb`（刷流任务空间最大占用）只统计刷流任务的**种子总大小**之和，按总大小而不是已落盘的字节算；`brush_disk_space_limit_gb`（刷流可用空间下限）使用 qBittorrent 剩余空间，加回用户任务已经占用的逻辑字节，再扣除未完成刷流任务的 `amount_left`。用户任务不计入刷流空间预算。两者任一为 0 表示不启用该条，都为 0 时不做任何限制，磁盘腾退也不会触发。
 - 磁盘超限淘汰：刷流周期里算出 `available` 和 `brush_size`（刷流任务总大小）后，只要 `_over_space_budget` 判定越线，`_evict_for_space` 就按分数升序挑已完成、且 `seeding_time` 已过 `brush_retention_min_seeding_hours` 的任务删除，直到两条上限都满足，返回删除数量和腾出的字节数（调用方据此同时更新 `brush_size` 和 `available`，这两项一个减一个增）。未完成任务不参与，删掉等于白费已下载的部分；每轮上限沿用 `brush_max_score_deletes_per_cycle`；删除会写 `evict` 冷却，防止下一轮被 RSS 重新收录。
 - 淘汰与腾退里的未打分任务：`_evict_for_space` 跳过没有分数的任务，`_low_score_seconds` 遇到 `score` 为 NULL 的快照会中断连续段，因此数据不足的任务不会因为「读不到数据」被删掉。
 - 任务分组：数据库中仍存在且 qBittorrent 可找到的刷流任务显示在上方，其他任务收起显示；qBittorrent 中手动删除任务后，下一次同步会删除对应追踪记录。
@@ -129,9 +149,12 @@ qBittorrent 运维脚本 ──────────────────�
 - 账号信息：任务管理页读取 M-Team 的用户名、魔力值、分享率、上传量、下载量和当前上传/下载活动数，并在一行显示。
 - 自动刷新：任务管理页每 3 秒刷新 qBittorrent 任务、进度、速度、刷流状态和刷流日志，每 3 分钟刷新 M-Team 考核信息；同类请求不会重叠执行。
 - 设置：连接设置保存 qBittorrent/M-Team 参数；刷流设置分为基本设置、下载条件和保种条件，并提供未完成下载超时与免费剩余时间联动、分类迁移按钮。
+- 刷流预算：刷流未完成任务数、刷流任务总大小、刷流可用空间和超限淘汰只统计数据库登记的刷流任务；用户任务不计入这些预算。
 - 删除：提供“删除任务和文件”与“仅删除任务”两种操作；实际删除前浏览器会二次确认。
 
-设置文件默认是 `tmp/web_settings.json`，敏感字段只返回“已设置/未设置”状态，页面不会回显已保存值。刷流数据库默认是 `tmp/brush_state.sqlite3`，可使用 `WEB_SETTINGS_PATH` 和 `WEB_BRUSH_DATABASE_PATH` 改变保存位置。
+网页业务只依赖 `BTClient` 和 `SiteDriver` 接口。qBittorrent 通过 `QBittorrentDriver` 实现，M-Team 通过 `MTeamsDriver` 实现。刷流的项目归属、指标、冷却和日志仍由 `webapp/brush.py` 的 SQLite 表维护，不从任务名称、标签或其它 qBittorrent 元数据推断项目状态。
+
+设置文件默认是 `data/web_settings.json`，敏感字段只返回“已设置/未设置”状态，页面不会回显已保存值。刷流数据库默认是 `data/brush_state.sqlite3`，可使用 `WEB_SETTINGS_PATH` 和 `WEB_BRUSH_DATABASE_PATH` 改变保存位置。旧的 `tmp/` 运行时文件不会被网页服务启动流程删除或搬移。
 
 ### 3.3 `reannounce.py`
 
@@ -344,6 +367,10 @@ Freeleech 标签会被识别为特殊属性；如果任务没有其他分类，�
 ### `tests/test_web_backend.py`
 
 网页后端的本地测试，覆盖设置文件的敏感字段隐藏、空白凭据保留、主动清除凭据、文件权限、显示格式化函数、`_task_view` 的原始流量字段和 M-Team 考核响应解析，不连接真实 qBittorrent 或 M-Team。
+
+### `tests/test_drivers.py`
+
+驱动层本地测试，覆盖默认工厂、qBittorrent 任务规范化、M-Team 候选规范化、`50% OFF` 倍率和 RSS 驱动入口，不连接真实服务。
 
 ### `tests/frontend/`
 

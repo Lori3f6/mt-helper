@@ -540,122 +540,108 @@ async function loadSearch(page = 1) {
   }
 }
 
-function readSettingsForm() {
-  const form = $("#settings-form");
-  const clearSecrets = [];
-  if (form.clear_qbit_username.checked) clearSecrets.push("qbit_username");
-  if (form.clear_qbit_password.checked) clearSecrets.push("qbit_password");
-  if (form.clear_qbit_api_key.checked) clearSecrets.push("qbit_api_key");
-  if (form.clear_mt_api_key.checked) clearSecrets.push("mt_api_key");
-  return {
-    qbit_url: form.qbit_url.value.trim(),
-    qbit_username: form.qbit_username.value,
-    qbit_password: form.qbit_password.value,
-    qbit_api_key: form.qbit_api_key.value,
-    qbit_default_category: form.qbit_default_category.value.trim(),
-    qbit_default_tags: form.qbit_default_tags.value.trim(),
-    qbit_verify_cert: form.qbit_verify_cert.checked,
-    mt_host: form.mt_host.value.trim(),
-    mt_api_key: form.mt_api_key.value,
-    mt_rss_url_brush: form.mt_rss_url_brush.value.trim(),
-    mt_rss_url_movie: form.mt_rss_url_movie.value.trim(),
-    use_ipv6_download: form.use_ipv6_download.checked,
-    brush_enabled: form.brush_enabled.checked,
-    brush_interval_seconds: form.brush_interval_seconds.value,
-    brush_category: form.brush_category.value.trim(),
-    brush_tags: form.brush_tags.value.trim(),
-    brush_save_path: form.brush_save_path.value.trim(),
-    brush_torrent_dir: form.brush_torrent_dir.value.trim(),
-    brush_min_torrent_size_gb: form.brush_min_torrent_size_gb.value,
-    brush_max_torrent_size_gb: form.brush_max_torrent_size_gb.value,
-    brush_seed_free_time_hours: form.brush_seed_free_time_hours.value,
-    brush_seed_publish_before_hours: form.brush_seed_publish_before_hours.value,
-    brush_incomplete_timeout_hours: form.brush_incomplete_timeout_hours.value,
-    brush_incomplete_timeout_same_as_free_time: form.brush_incomplete_timeout_same_as_free_time.checked,
-    brush_delete_unfinished_not_free: form.brush_delete_unfinished_not_free.checked,
-    brush_downloaders_to_seeders_ratio: form.brush_downloaders_to_seeders_ratio.value,
-    brush_disk_space_limit_gb: form.brush_disk_space_limit_gb.value,
-    brush_max_space_gb: form.brush_max_space_gb.value,
-    brush_max_unfinished_downloads: form.brush_max_unfinished_downloads.value,
-    brush_api_request_delay_min: form.brush_api_request_delay_min.value,
-    brush_api_request_delay_max: form.brush_api_request_delay_max.value,
-    brush_retention_downloaders_to_seeders_ratio: form.brush_retention_downloaders_to_seeders_ratio.value,
-    brush_retention_upload_mb_per_hour: form.brush_retention_upload_mb_per_hour.value,
-    brush_retention_min_seeding_hours: form.brush_retention_min_seeding_hours.value,
-    brush_retention_stall_dl_minutes: form.brush_retention_stall_dl_minutes.value,
-    brush_retention_stall_dl_cooldown_hours: form.brush_retention_stall_dl_cooldown_hours.value,
-    brush_score_min: form.brush_score_min.value,
-    brush_score_min_minutes: form.brush_score_min_minutes.value,
-    brush_max_score_deletes_per_cycle: form.brush_max_score_deletes_per_cycle.value,
-    brush_log_retention_days: form.brush_log_retention_days.value,
-    clear_secrets: clearSecrets,
-  };
+const CONNECTION_SETTING_FIELDS = [
+  "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
+  "qbit_default_category", "qbit_default_tags", "qbit_verify_cert",
+  "mt_host", "mt_api_key", "mt_rss_url_brush", "mt_rss_url_movie",
+  "use_ipv6_download",
+];
+
+const BRUSH_SETTING_FIELDS = [
+  "brush_enabled", "brush_interval_seconds", "brush_category", "brush_tags",
+  "brush_save_path", "brush_torrent_dir", "brush_min_torrent_size_gb",
+  "brush_max_torrent_size_gb", "brush_seed_free_time_hours",
+  "brush_seed_publish_before_hours", "brush_incomplete_timeout_hours",
+  "brush_incomplete_timeout_same_as_free_time", "brush_delete_unfinished_not_free",
+  "brush_downloaders_to_seeders_ratio", "brush_disk_space_limit_gb",
+  "brush_max_space_gb", "brush_max_unfinished_downloads",
+  "brush_api_request_delay_min", "brush_api_request_delay_max",
+  "brush_retention_downloaders_to_seeders_ratio", "brush_retention_upload_mb_per_hour",
+  "brush_retention_min_seeding_hours", "brush_retention_stall_dl_minutes",
+  "brush_retention_stall_dl_cooldown_hours", "brush_score_min",
+  "brush_score_min_minutes", "brush_max_score_deletes_per_cycle",
+  "brush_log_retention_days",
+];
+
+function readSettingsForm(formId) {
+  const form = $(`#${formId}`);
+  const fields = formId === "connection-settings-form"
+    ? CONNECTION_SETTING_FIELDS
+    : BRUSH_SETTING_FIELDS;
+  const values = {};
+  for (const name of fields) {
+    const field = form.elements.namedItem(name);
+    if (field.type === "checkbox") values[name] = field.checked;
+    else values[name] = field.type === "password" ? field.value : field.value.trim();
+  }
+  if (formId === "connection-settings-form") {
+    const clearSecrets = [];
+    if (form.elements.namedItem("clear_qbit_username").checked) clearSecrets.push("qbit_username");
+    if (form.elements.namedItem("clear_qbit_password").checked) clearSecrets.push("qbit_password");
+    if (form.elements.namedItem("clear_qbit_api_key").checked) clearSecrets.push("qbit_api_key");
+    if (form.elements.namedItem("clear_mt_api_key").checked) clearSecrets.push("mt_api_key");
+    values.clear_secrets = clearSecrets;
+  }
+  return values;
 }
 
 function fillSettings(data) {
-  const form = $("#settings-form");
-  for (const name of [
-    "qbit_url", "qbit_default_category", "qbit_default_tags", "mt_host", "mt_rss_url_brush", "mt_rss_url_movie",
-    "brush_interval_seconds", "brush_category", "brush_tags", "brush_save_path", "brush_torrent_dir",
-    "brush_min_torrent_size_gb", "brush_max_torrent_size_gb", "brush_seed_free_time_hours",
-    "brush_seed_publish_before_hours", "brush_incomplete_timeout_hours", "brush_downloaders_to_seeders_ratio", "brush_disk_space_limit_gb",
-    "brush_max_unfinished_downloads", "brush_api_request_delay_min", "brush_api_request_delay_max",
-    "brush_retention_downloaders_to_seeders_ratio", "brush_retention_upload_mb_per_hour",
-    "brush_retention_min_seeding_hours", "brush_retention_stall_dl_minutes", "brush_retention_stall_dl_cooldown_hours",
-    "brush_score_min", "brush_score_min_minutes", "brush_max_score_deletes_per_cycle",
-    "brush_log_retention_days",
-  ]) {
-    if (data[name] !== undefined) form[name].value = data[name] ?? "";
+  const connectionForm = $("#connection-settings-form");
+  const brushForm = $("#brush-settings-form");
+  for (const [form, fields] of [[connectionForm, CONNECTION_SETTING_FIELDS], [brushForm, BRUSH_SETTING_FIELDS]]) {
+    for (const name of fields) {
+      const field = form.elements.namedItem(name);
+      if (data[name] === undefined) continue;
+      if (field.type === "checkbox") field.checked = data[name] === true;
+      else field.value = data[name] ?? "";
+    }
   }
-  form.qbit_verify_cert.checked = data.qbit_verify_cert !== false;
-  form.use_ipv6_download.checked = data.use_ipv6_download === true;
-  form.brush_enabled.checked = data.brush_enabled === true;
-  form.brush_incomplete_timeout_same_as_free_time.checked = data.brush_incomplete_timeout_same_as_free_time !== false;
-  form.brush_delete_unfinished_not_free.checked = data.brush_delete_unfinished_not_free !== false;
+  connectionForm.elements.namedItem("qbit_verify_cert").checked = data.qbit_verify_cert !== false;
+  connectionForm.elements.namedItem("use_ipv6_download").checked = data.use_ipv6_download === true;
+  brushForm.elements.namedItem("brush_enabled").checked = data.brush_enabled === true;
+  brushForm.elements.namedItem("brush_incomplete_timeout_same_as_free_time").checked = data.brush_incomplete_timeout_same_as_free_time !== false;
+  brushForm.elements.namedItem("brush_delete_unfinished_not_free").checked = data.brush_delete_unfinished_not_free !== false;
   syncIncompleteTimeoutField();
   const status = data.secret_status || {};
-  form.qbit_username.placeholder = status.qbit_username ? "已保存，留空保持不变" : "尚未设置";
-  form.qbit_password.placeholder = status.qbit_password ? "已保存，留空保持不变" : "尚未设置";
-  form.qbit_api_key.placeholder = status.qbit_api_key ? "已保存，留空保持不变" : "尚未设置";
-  form.mt_api_key.placeholder = status.mt_api_key ? "已保存，留空保持不变" : "尚未设置";
+  connectionForm.elements.namedItem("qbit_username").placeholder = status.qbit_username ? "已保存，留空保持不变" : "尚未设置";
+  connectionForm.elements.namedItem("qbit_password").placeholder = status.qbit_password ? "已保存，留空保持不变" : "尚未设置";
+  connectionForm.elements.namedItem("qbit_api_key").placeholder = status.qbit_api_key ? "已保存，留空保持不变" : "尚未设置";
+  connectionForm.elements.namedItem("mt_api_key").placeholder = status.mt_api_key ? "已保存，留空保持不变" : "尚未设置";
 }
 
 function syncIncompleteTimeoutField() {
-  const form = $("#settings-form");
+  const form = $("#brush-settings-form");
   if (!form) return;
-  const sameAsFreeTime = form.brush_incomplete_timeout_same_as_free_time.checked;
-  form.brush_incomplete_timeout_hours.disabled = sameAsFreeTime;
-  form.brush_incomplete_timeout_hours.required = !sameAsFreeTime;
+  const sameAsFreeTime = form.elements.namedItem("brush_incomplete_timeout_same_as_free_time").checked;
+  form.elements.namedItem("brush_incomplete_timeout_hours").disabled = sameAsFreeTime;
+  form.elements.namedItem("brush_incomplete_timeout_hours").required = !sameAsFreeTime;
 }
 
 async function saveSettings(event) {
   event.preventDefault();
-  const statuses = document.querySelectorAll(".settings-status");
-  statuses.forEach((status) => {
-    status.textContent = "正在保存…";
-    status.className = "settings-status test-result";
-  });
+  const form = event.currentTarget;
+  const status = form.querySelector(".settings-status");
+  status.textContent = "正在保存…";
+  status.className = "settings-status test-result";
   try {
     state.settings = await requestJson("/api/settings", {
       method: "POST",
-      body: JSON.stringify(readSettingsForm()),
+      body: JSON.stringify(readSettingsForm(form.id)),
     });
     fillSettings(state.settings);
-    $("#settings-form").qbit_password.value = "";
-    $("#settings-form").qbit_api_key.value = "";
-    $("#settings-form").mt_api_key.value = "";
-    statuses.forEach((status) => {
-      status.textContent = "设置已保存";
-      status.className = "settings-status test-result success";
-    });
-    showToast("设置已保存");
+    if (form.id === "connection-settings-form") {
+      form.elements.namedItem("qbit_password").value = "";
+      form.elements.namedItem("qbit_api_key").value = "";
+      form.elements.namedItem("mt_api_key").value = "";
+    }
+    status.textContent = "设置已保存";
+    status.className = "settings-status test-result success";
+    showToast(form.id === "connection-settings-form" ? "连接设置已保存" : "刷流设置已保存");
     await loadCategories();
     await loadBrushStatus();
   } catch (error) {
-    statuses.forEach((status) => {
-      status.textContent = errorText(error);
-      status.className = "settings-status test-result error";
-    });
+    status.textContent = errorText(error);
+    status.className = "settings-status test-result error";
   }
 }
 
@@ -665,7 +651,7 @@ async function testService(service) {
   try {
     const data = await requestJson(`/api/test/${service}`, {
       method: "POST",
-      body: JSON.stringify(readSettingsForm()),
+      body: JSON.stringify(readSettingsForm("connection-settings-form")),
     });
     const detail = service === "qbit" ? `版本：${data.version}` : service === "rss" ? `条目：${data.items}` : `结果数：${data.total}`;
     setTestResult(resultId, `${data.message}（${detail}）`, true);
@@ -729,7 +715,7 @@ async function stopBrush() {
 }
 
 async function migrateBrushCategory() {
-  const category = $("#settings-form").brush_category.value.trim();
+  const category = $("#brush-settings-form").elements.namedItem("brush_category").value.trim();
   if (!category) {
     setTestResult("brush-settings-status", "请先填写刷流分类", false);
     return;
@@ -796,8 +782,9 @@ function bindEvents() {
     state.searchPage = 1;
     if (state.searchKeyword) loadSearch(1);
   });
-  $("#settings-form").addEventListener("submit", saveSettings);
-  $("#settings-form").brush_incomplete_timeout_same_as_free_time.addEventListener("change", syncIncompleteTimeoutField);
+  $("#connection-settings-form").addEventListener("submit", saveSettings);
+  $("#brush-settings-form").addEventListener("submit", saveSettings);
+  $("#brush-settings-form").elements.namedItem("brush_incomplete_timeout_same_as_free_time").addEventListener("change", syncIncompleteTimeoutField);
   document.querySelectorAll("[data-test]").forEach((button) => {
     button.addEventListener("click", () => testService(button.dataset.test));
   });

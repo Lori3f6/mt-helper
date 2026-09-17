@@ -2,6 +2,12 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DATA_PATH="$PROJECT_ROOT/data"
+: "${WEB_SETTINGS_PATH:=$DATA_PATH/web_settings.json}"
+: "${WEB_BRUSH_DATABASE_PATH:=$DATA_PATH/brush_state.sqlite3}"
+export WEB_SETTINGS_PATH WEB_BRUSH_DATABASE_PATH
+mkdir -p "$DATA_PATH"
+
 if [[ -x "$PROJECT_ROOT/.venv/bin/python" ]]; then
   PYTHON="$PROJECT_ROOT/.venv/bin/python"
 else

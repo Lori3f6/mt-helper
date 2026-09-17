@@ -9,22 +9,28 @@ from __future__ import annotations
 
 import json
 import os
-import ssl
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
-import xml.etree.ElementTree as ET
-from http.cookiejar import CookieJar
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+
+from .drivers import (
+    ClientFactory,
+    DEFAULT_MTEAM_WEB_ORIGIN,
+    MTEAM_CATEGORY_DATA,
+    MTeamClient,
+    QBitClient,
+    SiteFactory,
+    UrlSession,
+)
+from .errors import ApiError, WebAppError
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SETTINGS_PATH = PROJECT_ROOT / "tmp" / "web_settings.json"
-DEFAULT_BRUSH_DATABASE_PATH = PROJECT_ROOT / "tmp" / "brush_state.sqlite3"
+DEFAULT_DATA_PATH = PROJECT_ROOT / "data"
+DEFAULT_SETTINGS_PATH = DEFAULT_DATA_PATH / "web_settings.json"
+DEFAULT_BRUSH_DATABASE_PATH = DEFAULT_DATA_PATH / "brush_state.sqlite3"
 
 SECRET_KEYS = frozenset({
     "qbit_username",
@@ -122,7 +128,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     ),
     "brush_downloaders_to_seeders_ratio": float(os.environ.get("DOWNLOADERS_TO_SEEDERS_RATIO", "1.0")),
     "brush_disk_space_limit_gb": float(os.environ.get("DISK_SPACE_LIMIT_GB", "0")),
-    "brush_max_space_gb": float(os.environ.get("WEB_BRUSH_MAX_SPACE_GB", "0")),
+    "brush_max_space_gb": float(os.environ.get("WEB_BRUSH_MAX_SPACE_GB", "100")),
     "brush_max_unfinished_downloads": int(os.environ.get("MAX_UNFINISHED_DOWNLOADS", "500")),
     "brush_api_request_delay_min": float(os.environ.get("API_REQUEST_DELAY_MIN", "3")),
     "brush_api_request_delay_max": float(os.environ.get("API_REQUEST_DELAY_MAX", "5")),
@@ -150,41 +156,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         os.environ.get("WEB_BRUSH_LOG_RETENTION_DAYS", "30")
     ),
 }
-
-DEFAULT_MTEAM_WEB_ORIGIN = os.environ.get("MT_WEB_ORIGIN", "https://kp.m-team.cc").rstrip("/")
-
-
-MTEAM_CATEGORY_DATA = {
-    "100": "电影", "423": "PC游戏", "427": "电子書", "401": "电影/SD", "434": "Music(无损)",
-    "403": "影剧/综艺/SD", "404": "纪录", "405": "动画", "407": "运动", "419": "电影/HD",
-    "422": "软件", "402": "影剧/综艺/HD", "448": "TV遊戲", "105": "影剧/综艺", "442": "有聲書",
-    "438": "影剧/综艺/BD", "444": "紀錄", "451": "教育影片", "406": "演唱", "420": "电影/DVDiSo",
-    "435": "影剧/综艺/DVDiSo", "110": "Music", "409": "Misc(其他)", "421": "电影/Blu-Ray",
-    "439": "电影/Remux", "447": "遊戲", "449": "動漫", "450": "其他", "115": "AV(有码)",
-    "120": "AV(无码)", "445": "IV", "446": "H-ACG", "410": "AV(有码)/HD Censored",
-    "429": "AV(无码)/HD Uncensored", "424": "AV(有码)/SD Censored", "430": "AV(无码)/SD Uncensored",
-    "426": "AV(无码)/DVDiSo Uncensored", "437": "AV(有码)/DVDiSo Censored",
-    "431": "AV(有码)/Blu-Ray Censored", "432": "AV(无码)/Blu-Ray Uncensored",
-    "436": "AV(网站)/0Day", "425": "IV(写真影集)", "433": "IV(写真图集)", "411": "H-游戏",
-    "412": "H-动漫", "413": "H-漫画", "440": "AV(Gay)/HD",
-}
-
-
-class WebAppError(Exception):
-    """An expected error that can be returned to the browser."""
-
-    def __init__(self, message: str, status: int = 400) -> None:
-        super().__init__(message)
-        self.message = message
-        self.status = status
-
-
-class ApiError(WebAppError):
-    """An upstream HTTP/API failure."""
-
-    def __init__(self, message: str, status: int = 502) -> None:
-        super().__init__(message, status)
-
 
 class SettingsStore:
     """Persist web settings locally while never returning secret values."""
@@ -291,432 +262,6 @@ class SettingsStore:
                     temporary_path.unlink()
 
 
-class UrlSession:
-    """Small urllib client shared by qBittorrent and M-Team adapters."""
-
-    def __init__(self, verify_cert: bool = True, cookies: bool = False) -> None:
-        handlers: list[Any] = []
-        if cookies:
-            handlers.append(urllib.request.HTTPCookieProcessor(CookieJar()))
-        if not verify_cert:
-            handlers.append(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
-        self.opener = urllib.request.build_opener(*handlers)
-
-    def request(
-        self,
-        method: str,
-        url: str,
-        *,
-        form: dict[str, Any] | None = None,
-        json_body: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-        timeout: int = 25,
-    ) -> tuple[int, str]:
-        request_headers = {"User-Agent": "mteam-helper-web/1.0"}
-        if headers:
-            request_headers.update(headers)
-        data: bytes | None = None
-        if form is not None:
-            data = urllib.parse.urlencode(form).encode("utf-8")
-            request_headers["Content-Type"] = "application/x-www-form-urlencoded"
-        elif json_body is not None:
-            data = json.dumps(json_body, ensure_ascii=False).encode("utf-8")
-            request_headers["Content-Type"] = "application/json"
-
-        request = urllib.request.Request(url, data=data, headers=request_headers, method=method)
-        try:
-            with self.opener.open(request, timeout=timeout) as response:
-                return response.status, response.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace").strip()
-            suffix = f": {detail[:300]}" if detail else ""
-            raise ApiError(f"上游请求失败：HTTP {exc.code} {exc.reason}{suffix}", 502) from exc
-        except urllib.error.URLError as exc:
-            raise ApiError(f"无法连接上游服务：{exc.reason}", 502) from exc
-        except TimeoutError as exc:
-            raise ApiError("上游服务请求超时", 504) from exc
-
-    def request_bytes(
-        self,
-        method: str,
-        url: str,
-        *,
-        body: bytes | None = None,
-        headers: dict[str, str] | None = None,
-        timeout: int = 45,
-    ) -> tuple[int, bytes]:
-        request_headers = {"User-Agent": "mteam-helper-web/1.0"}
-        if headers:
-            request_headers.update(headers)
-        request = urllib.request.Request(url, data=body, headers=request_headers, method=method)
-        try:
-            with self.opener.open(request, timeout=timeout) as response:
-                return response.status, response.read()
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace").strip()
-            suffix = f": {detail[:300]}" if detail else ""
-            raise ApiError(f"上游请求失败：HTTP {exc.code} {exc.reason}{suffix}", 502) from exc
-        except urllib.error.URLError as exc:
-            raise ApiError(f"无法连接上游服务：{exc.reason}", 502) from exc
-        except TimeoutError as exc:
-            raise ApiError("上游服务请求超时", 504) from exc
-
-
-class QBitClient:
-    """qBittorrent Web API adapter used by the web interface."""
-
-    def __init__(self, settings: dict[str, Any]) -> None:
-        base_url = str(settings.get("qbit_url", "")).strip().rstrip("/")
-        if not base_url:
-            raise WebAppError("请先设置 qBittorrent WebUI 地址")
-        if not urllib.parse.urlparse(base_url).scheme:
-            base_url = f"http://{base_url}"
-        self.base_url = base_url
-        self.username = str(settings.get("qbit_username", ""))
-        self.password = str(settings.get("qbit_password", ""))
-        self.api_key = str(settings.get("qbit_api_key", ""))
-        self.session = UrlSession(bool(settings.get("qbit_verify_cert", True)), cookies=True)
-
-    def _url(self, endpoint: str, query: dict[str, Any] | None = None) -> str:
-        result = f"{self.base_url}/api/v2/{endpoint.lstrip('/')}"
-        if query:
-            result += "?" + urllib.parse.urlencode(query)
-        return result
-
-    def _headers(self) -> dict[str, str]:
-        headers = {"Referer": f"{self.base_url}/"}
-        if self.api_key:
-            headers["X-API-Key"] = self.api_key
-        return headers
-
-    def _request(
-        self,
-        method: str,
-        endpoint: str,
-        *,
-        query: dict[str, Any] | None = None,
-        form: dict[str, Any] | None = None,
-    ) -> str:
-        _status, body = self.session.request(
-            method,
-            self._url(endpoint, query),
-            form=form,
-            headers=self._headers(),
-        )
-        return body
-
-    def login(self) -> str:
-        try:
-            version = self._request("GET", "app/version").strip()
-            return version or "已连接"
-        except ApiError as exc:
-            if exc.status != 502 or "HTTP 401" not in exc.message and "HTTP 403" not in exc.message:
-                raise
-
-        result = self._request(
-            "POST",
-            "auth/login",
-            form={"username": self.username, "password": self.password},
-        ).strip()
-        if result.lower() != "ok.":
-            raise ApiError("qBittorrent 登录失败，请检查用户名和密码", 502)
-        return self._request("GET", "app/version").strip() or "已连接"
-
-    def tasks(self) -> list[dict[str, Any]]:
-        data = self._json(self._request("GET", "torrents/info"))
-        if not isinstance(data, list):
-            raise ApiError("qBittorrent 返回的任务列表格式无效")
-        return [item for item in data if isinstance(item, dict)]
-
-    def categories(self) -> dict[str, Any]:
-        data = self._json(self._request("GET", "torrents/categories"))
-        if not isinstance(data, dict):
-            raise ApiError("qBittorrent 返回的分类格式无效")
-        return data
-
-    def add_torrent(self, url: str, category: str, tags: str, rename: str) -> str:
-        return self._request(
-            "POST",
-            "torrents/add",
-            form={
-                "urls": url,
-                "category": category,
-                "tags": tags,
-                "rename": rename,
-                "paused": "false",
-                "sequentialDownload": "true",
-                "firstLastPiecePrio": "true",
-            },
-        ).strip()
-
-    def free_space(self) -> int:
-        data = self._json(self._request("GET", "sync/maindata"))
-        server_state = data.get("server_state") if isinstance(data, dict) else None
-        value = server_state.get("free_space_on_disk") if isinstance(server_state, dict) else None
-        try:
-            return int(value)
-        except (TypeError, ValueError) as exc:
-            raise ApiError("qBittorrent 未返回有效的剩余空间") from exc
-
-    def add_torrent_file(self, path: Path, category: str, tags: str, rename: str, save_path: str = "") -> str:
-        try:
-            torrent_bytes = path.read_bytes()
-        except OSError as exc:
-            raise WebAppError(f"无法读取种子文件：{path}") from exc
-        boundary = f"----mteam-helper-{uuid4().hex}".encode("ascii")
-        chunks: list[bytes] = []
-
-        def add_field(name: str, value: str) -> None:
-            chunks.extend([
-                b"--" + boundary + b"\r\n",
-                f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8"),
-                value.encode("utf-8"),
-                b"\r\n",
-            ])
-
-        add_field("category", category)
-        add_field("tags", tags)
-        if save_path:
-            add_field("savepath", save_path)
-        add_field("rename", rename)
-        add_field("paused", "false")
-        add_field("sequentialDownload", "true")
-        add_field("firstLastPiecePrio", "true")
-        filename = path.name.replace('"', "_")
-        chunks.extend([
-            b"--" + boundary + b"\r\n",
-            f'Content-Disposition: form-data; name="torrents"; filename="{filename}"\r\n'.encode("utf-8"),
-            b"Content-Type: application/x-bittorrent\r\n\r\n",
-            torrent_bytes,
-            b"\r\n--" + boundary + b"--\r\n",
-        ])
-        _status, response = self.session.request_bytes(
-            "POST",
-            self._url("torrents/add"),
-            body=b"".join(chunks),
-            headers={
-                **self._headers(),
-                "Content-Type": f"multipart/form-data; boundary={boundary.decode('ascii')}",
-            },
-        )
-        return response.decode("utf-8", errors="replace").strip()
-
-    def set_category(self, torrent_hash: str, category: str) -> None:
-        self._request(
-            "POST",
-            "torrents/setCategory",
-            form={"hashes": torrent_hash, "category": category},
-        )
-
-    def delete(self, torrent_hash: str, delete_files: bool) -> None:
-        self._request(
-            "POST",
-            "torrents/delete",
-            form={"hashes": torrent_hash, "deleteFiles": "true" if delete_files else "false"},
-        )
-
-    @staticmethod
-    def _json(body: str) -> Any:
-        try:
-            return json.loads(body)
-        except json.JSONDecodeError as exc:
-            raise ApiError("qBittorrent 返回了无法解析的 JSON") from exc
-
-
-class MTeamClient:
-    """M-Team API and RSS adapter."""
-
-    def __init__(self, settings: dict[str, Any]) -> None:
-        host = str(settings.get("mt_host", "")).strip().rstrip("/")
-        if not host:
-            raise WebAppError("请先设置 M-Team API 地址")
-        self.host = host
-        self.api_key = str(settings.get("mt_api_key", ""))
-        self.use_ipv6 = bool(settings.get("use_ipv6_download", False))
-        self.web_origin = DEFAULT_MTEAM_WEB_ORIGIN
-        if not self.api_key:
-            raise WebAppError("请先设置 M-Team API key")
-        self.session = UrlSession()
-
-    def _request(
-        self,
-        endpoint: str,
-        payload: dict[str, Any],
-        *,
-        form: bool = False,
-    ) -> dict[str, Any]:
-        _status, body = self.session.request(
-            "POST",
-            f"{self.host}/{endpoint.lstrip('/')}",
-            form=payload if form else None,
-            json_body=None if form else payload,
-            headers={
-                "x-api-key": self.api_key,
-                "Origin": self.web_origin,
-                "Referer": f"{self.web_origin}/",
-            },
-        )
-        try:
-            data = json.loads(body)
-        except json.JSONDecodeError as exc:
-            raise ApiError("M-Team 返回了无法解析的 JSON") from exc
-        if not isinstance(data, dict):
-            raise ApiError("M-Team 返回格式无效")
-        if str(data.get("message", "")).upper() != "SUCCESS":
-            raise ApiError(f"M-Team API {endpoint} 返回错误：{data.get('message', '未知错误')}", 502)
-        return data
-
-    def test_api(self) -> dict[str, Any]:
-        data = self._request(
-            "api/torrent/search",
-            {"mode": "normal", "keyword": "test", "categories": [], "pageNumber": 1, "pageSize": 1},
-        )
-        result_data = data.get("data") if isinstance(data.get("data"), dict) else {}
-        return {"message": "M-Team API 连接和 key 验证成功", "total": result_data.get("total", 0)}
-
-    def detail(self, torrent_id: str) -> dict[str, Any]:
-        data = self._request("api/torrent/detail", {"id": torrent_id}, form=True)
-        details = data.get("data")
-        if not isinstance(details, dict):
-            raise ApiError("M-Team 种子详情格式无效")
-        return details
-
-    def download_url(self, torrent_id: str) -> str:
-        data = self._request("api/torrent/genDlToken", {"id": torrent_id}, form=True)
-        token_url = data.get("data")
-        if not isinstance(token_url, str) or not token_url:
-            raise ApiError("M-Team 未返回下载链接")
-        parsed = urllib.parse.urlsplit(token_url)
-        query = urllib.parse.parse_qs(parsed.query)
-        query["useHttps"] = ["true"]
-        query["type"] = ["ipv6" if self.use_ipv6 else "ipv4"]
-        return urllib.parse.urlunsplit((
-            parsed.scheme or urllib.parse.urlsplit(self.host).scheme,
-            parsed.netloc or urllib.parse.urlsplit(self.host).netloc,
-            parsed.path,
-            urllib.parse.urlencode(query, doseq=True),
-            parsed.fragment,
-        ))
-
-    def search(self, keyword: str, page: int = 1, page_size: int = 10) -> dict[str, Any]:
-        data = self._request(
-            "api/torrent/search",
-            {"mode": "normal", "keyword": keyword, "categories": [], "pageNumber": page, "pageSize": page_size},
-        )
-        result_data = data.get("data")
-        if not isinstance(result_data, dict):
-            return {"items": [], "total": 0, "page": page, "total_pages": 0}
-        raw_items = result_data.get("data", [])
-        items: list[dict[str, Any]] = []
-        if isinstance(raw_items, list):
-            for item in raw_items:
-                if not isinstance(item, dict):
-                    continue
-                status = item.get("status") if isinstance(item.get("status"), dict) else {}
-                category_id = str(item.get("category", ""))
-                items.append({
-                    "id": str(item.get("id", "")),
-                    "name": item.get("name") or item.get("smallDescr") or "未知标题",
-                    "small_descr": item.get("smallDescr") or "",
-                    "size": item.get("size", 0),
-                    "category": MTEAM_CATEGORY_DATA.get(category_id, f"分类ID:{category_id}"),
-                    "category_id": category_id,
-                    "discount": status.get("discount") or item.get("discount") or "",
-                    "seeders": status.get("seeders", item.get("seeders", 0)),
-                    "leechers": status.get("leechers", item.get("leechers", 0)),
-                })
-        return {
-            "items": items,
-            "total": result_data.get("total", len(items)),
-            "page": result_data.get("pageNumber", page),
-            "page_size": result_data.get("pageSize", page_size),
-            "total_pages": result_data.get("totalPages", 0),
-        }
-
-    def active_examinations(self) -> list[dict[str, Any]]:
-        data = self._request("api/examine/getMyActiveList", {})
-        raw_items = data.get("data")
-        if raw_items is None:
-            return []
-        if not isinstance(raw_items, list):
-            raise ApiError("M-Team 考核任务返回格式无效")
-        return [self._examination_view(item) for item in raw_items if isinstance(item, dict)]
-
-    def account_info(self) -> dict[str, Any]:
-        profile = self._request("api/member/profile", {}).get("data")
-        if not isinstance(profile, dict):
-            raise ApiError("M-Team 账号资料返回格式无效")
-        member_count = profile.get("memberCount")
-        if not isinstance(member_count, dict):
-            raise ApiError("M-Team 账号统计返回格式无效")
-
-        peer_status = self._request("api/tracker/myPeerStatus", {}).get("data")
-        if not isinstance(peer_status, dict):
-            raise ApiError("M-Team 当前活动返回格式无效")
-
-        uploaded = self._number_value(member_count, "uploaded")
-        downloaded = self._number_value(member_count, "downloaded")
-        share_rate = member_count.get("shareRate")
-        if downloaded == 0 and uploaded is not None and uploaded > 0:
-            share_rate = "inf"
-        elif share_rate is not None:
-            share_rate = str(share_rate)
-
-        return {
-            "username": str(profile.get("username") or ""),
-            "bonus": self._number_value(member_count, "bonus"),
-            "share_rate": share_rate,
-            "uploaded": uploaded,
-            "downloaded": downloaded,
-            "uploading": self._number_value(peer_status, "seeder", "seeders", "uploading"),
-            "downloading": self._number_value(peer_status, "leecher", "leechers", "downloading"),
-        }
-
-    @staticmethod
-    def _examination_view(item: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "id": str(item.get("id", "")),
-            "title": str(item.get("title") or "新手考核"),
-            "description": str(item.get("descr") or item.get("description") or ""),
-            "status": str(item.get("status") or ""),
-            "created_at": str(item.get("createdDate") or item.get("created_at") or ""),
-            "start_at": str(item.get("startDate") or item.get("start_at") or ""),
-            "end_at": str(item.get("endDate") or item.get("end_at") or ""),
-            "upload_target": MTeamClient._number_value(item, "uploadTarget", "upload_target"),
-            "download_target": MTeamClient._number_value(item, "downloadTarget", "download_target"),
-            "bonus_target": MTeamClient._number_value(item, "bonusTarget", "bonus_target"),
-            "uploaded": MTeamClient._number_value(item, "uploaed", "uploaded", "upload"),
-            "downloaded": MTeamClient._number_value(item, "downloaed", "downloaded", "download"),
-            "bonuses": MTeamClient._number_value(item, "bonuses", "bonus"),
-        }
-
-    @staticmethod
-    def _number_value(item: dict[str, Any], *keys: str) -> int | float | None:
-        for key in keys:
-            value = item.get(key)
-            if value is None or value == "":
-                continue
-            try:
-                number = float(value)
-            except (TypeError, ValueError):
-                continue
-            return int(number) if number.is_integer() else number
-        return None
-
-    @staticmethod
-    def test_rss(url: str) -> dict[str, Any]:
-        if not url.strip():
-            raise WebAppError("请先填写 RSS 地址")
-        session = UrlSession()
-        _status, body = session.request("GET", url.strip(), timeout=30)
-        try:
-            root = ET.fromstring(body)
-        except ET.ParseError as exc:
-            raise ApiError("RSS 返回内容不是有效 XML") from exc
-        count = len(root.findall(".//item"))
-        return {"message": "RSS 读取成功", "items": count}
-
-
 def to_int(value: Any) -> int:
     try:
         return int(value)
@@ -747,6 +292,8 @@ def format_discount(value: Any) -> str:
         "FREE_2X": "2X 免费",
         "PERCENT_25": "25% OFF",
         "PERCENT_50": "50% OFF",
+        "_2X_PERCENT_50": "2X 50% OFF",
+        "FREE_2X_PERCENT_50": "2X 50% OFF",
         "PERCENT_75": "75% OFF",
     }.get(discount, discount or "普通")
 
@@ -791,6 +338,12 @@ class WebBackend:
         self.brush.wake()
         return result
 
+    def _bt_client(self, values: dict[str, Any] | None = None):
+        return ClientFactory.create(values or self.settings.load(), "qbittorrent")
+
+    def _site_driver(self, values: dict[str, Any] | None = None):
+        return SiteFactory.create(values or self.settings.load(), "mteams")
+
     def brush_status(self) -> dict[str, Any]:
         return self.brush.status()
 
@@ -827,10 +380,11 @@ class WebBackend:
     def test_service(self, service: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         values = self.settings.resolve_request(payload)
         if service == "qbit":
-            client = QBitClient(values)
-            return {"message": "qBittorrent 连接成功", "version": client.login()}
+            client = self._bt_client(values)
+            status = client.test_connection()
+            return {"message": "qBittorrent 连接成功", "version": status.version}
         if service == "mteam":
-            return MTeamClient(values).test_api()
+            return self._site_driver(values).test_connection()
         if service == "rss":
             url = str(values.get("mt_rss_url_movie") or values.get("mt_rss_url_brush") or "")
             return MTeamClient.test_rss(url)
@@ -839,9 +393,9 @@ class WebBackend:
     def list_tasks(self, page: int = 1, page_size: int = 20) -> dict[str, Any]:
         page = max(1, int(page))
         page_size = min(100, max(1, int(page_size)))
-        client = QBitClient(self.settings.load())
-        client.login()
-        tasks = sorted(client.tasks(), key=lambda item: item.get("added_on", 0), reverse=True)
+        client = self._bt_client()
+        client.test_connection()
+        tasks = sorted(client.list_tasks(), key=lambda item: item.get("added_on", 0), reverse=True)
         brush_hashes = self.brush.tracked_hashes(tasks)
         records = self.brush.record_map()
 
@@ -867,9 +421,9 @@ class WebBackend:
         }
 
     def list_categories(self) -> list[dict[str, Any]]:
-        client = QBitClient(self.settings.load())
-        client.login()
-        categories = client.categories()
+        client = self._bt_client()
+        client.test_connection()
+        categories = client.list_categories()
         return [
             {"name": name, "save_path": value.get("savePath", "") if isinstance(value, dict) else ""}
             for name, value in sorted(categories.items())
@@ -879,17 +433,17 @@ class WebBackend:
         keyword = keyword.strip()
         if not keyword:
             raise WebAppError("搜索关键词不能为空")
-        result = MTeamClient(self.settings.load()).search(keyword, max(1, int(page)))
+        result = self._site_driver().search(keyword, max(1, int(page)))
         for item in result["items"]:
             item["size_display"] = format_bytes(item.get("size"))
             item["discount_display"] = format_discount(item.get("discount"))
         return result
 
     def active_examinations(self) -> dict[str, Any]:
-        return {"items": MTeamClient(self.settings.load()).active_examinations()}
+        return {"items": self._site_driver().get_active_examinations()}
 
     def account_info(self) -> dict[str, Any]:
-        return MTeamClient(self.settings.load()).account_info()
+        return self._site_driver().get_account_status()
 
     def add_torrent(self, torrent_id: str, category: str | None = None) -> dict[str, Any]:
         torrent_id = torrent_id.strip()
@@ -898,16 +452,16 @@ class WebBackend:
         values = self.settings.load()
         selected_category = (category if category is not None else values["qbit_default_category"]).strip()
         tags = str(values.get("qbit_default_tags", "")).strip()
-        mt = MTeamClient(values)
-        details = mt.detail(torrent_id)
+        mt = self._site_driver(values)
+        details = mt.get_torrent(torrent_id)
         name = make_torrent_name(torrent_id, details, selected_category)
-        qbit = QBitClient(values)
-        qbit.login()
-        for existing in qbit.tasks():
+        qbit = self._bt_client(values)
+        qbit.test_connection()
+        for existing in qbit.list_tasks():
             if str(existing.get("name", "")).startswith(f"[{torrent_id}]"):
                 return {"already_exists": True, "name": existing.get("name", name), "hash": existing.get("hash", "")}
-        url = mt.download_url(torrent_id)
-        response = qbit.add_torrent(url, selected_category, tags, name)
+        url = mt.get_download_url(torrent_id)
+        response = qbit.add_torrent_url(url, selected_category, tags, name)
         if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
             raise ApiError(f"qBittorrent 添加任务返回异常：{response}")
         return {
@@ -922,8 +476,8 @@ class WebBackend:
     def set_category(self, torrent_hash: str, category: str) -> dict[str, Any]:
         if not torrent_hash.strip():
             raise WebAppError("任务 hash 不能为空")
-        client = QBitClient(self.settings.load())
-        client.login()
+        client = self._bt_client()
+        client.test_connection()
         client.set_category(torrent_hash.strip(), category.strip())
         self.brush.update_category(torrent_hash.strip(), category.strip())
         return {"message": "分类更新成功", "hash": torrent_hash, "category": category.strip()}
@@ -931,9 +485,9 @@ class WebBackend:
     def delete_task(self, torrent_hash: str, delete_files: bool) -> dict[str, Any]:
         if not torrent_hash.strip():
             raise WebAppError("任务 hash 不能为空")
-        client = QBitClient(self.settings.load())
-        client.login()
-        client.delete(torrent_hash.strip(), bool(delete_files))
+        client = self._bt_client()
+        client.test_connection()
+        client.delete_torrent(torrent_hash.strip(), bool(delete_files))
         self.brush.remove_hash(torrent_hash.strip())
         return {"message": "任务删除请求已发送", "hash": torrent_hash, "delete_files": bool(delete_files)}
 

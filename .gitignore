@@ -13,6 +13,9 @@ node_modules/
 /ql_sample.py
 /sendNotify.js
 /reference
+/data/
+!/data/.gitkeep
+/dist/
 __pycache__/
 *.pyc
 *.pyo

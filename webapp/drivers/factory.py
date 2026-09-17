@@ -1,0 +1,53 @@
+"""Factories for selecting external service drivers."""
+
+from __future__ import annotations
+
+from typing import Any, Type
+
+from ..errors import WebAppError
+from .base import BTClient, SiteDriver
+from .mteams import MTeamsDriver
+from .qbittorrent import QBittorrentDriver
+
+
+class ClientFactory:
+    """Registry for BT clients. qBittorrent is the current default."""
+
+    _drivers: dict[str, Type[BTClient]] = {"qbittorrent": QBittorrentDriver, "qbit": QBittorrentDriver}
+
+    @classmethod
+    def register(cls, name: str, driver: Type[BTClient]) -> None:
+        key = str(name).strip().lower()
+        if not key:
+            raise ValueError("driver name cannot be empty")
+        cls._drivers[key] = driver
+
+    @classmethod
+    def create(cls, settings: dict[str, Any], name: str = "qbittorrent") -> BTClient:
+        driver = cls._drivers.get(str(name).strip().lower())
+        if driver is None:
+            raise WebAppError(f"不支持的 BT 客户端：{name}")
+        return driver(settings)
+
+
+class SiteFactory:
+    """Registry for tracker site drivers. M-Team is the current default."""
+
+    _drivers: dict[str, Type[SiteDriver]] = {
+        "mteams": MTeamsDriver,
+        "mteam": MTeamsDriver,
+    }
+
+    @classmethod
+    def register(cls, name: str, driver: Type[SiteDriver]) -> None:
+        key = str(name).strip().lower()
+        if not key:
+            raise ValueError("driver name cannot be empty")
+        cls._drivers[key] = driver
+
+    @classmethod
+    def create(cls, settings: dict[str, Any], name: str = "mteams") -> SiteDriver:
+        driver = cls._drivers.get(str(name).strip().lower())
+        if driver is None:
+            raise WebAppError(f"不支持的站点驱动：{name}")
+        return driver(settings)

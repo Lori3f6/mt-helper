@@ -18,15 +18,13 @@ from typing import Any
 
 from .backend import (
     DEFAULT_BRUSH_DATABASE_PATH,
-    ApiError,
-    MTeamClient,
-    QBitClient,
     SettingsStore,
-    WebAppError,
     format_bytes,
     format_discount,
     make_torrent_name,
 )
+from .drivers import MTeamClient, QBitClient
+from .errors import ApiError, WebAppError
 from .brush_score import (
     efficiency_reference,
     efficiency_score,
@@ -1149,7 +1147,7 @@ class BrushService:
         except Exception as exc:
             self._record_background_error(exc)
         finally:
-            self._retention_lock.release()
+            self._run_lock.release()
 
     def _run_background_retention(self, values: dict[str, Any]) -> None:
         if not self._retention_configured(values):
@@ -1644,25 +1642,36 @@ class BrushService:
         }
         cooldown_hours = self._stall_dl_cooldown_hours(values)
         self.state.purge_expired_cooldowns(cooldown_hours=cooldown_hours)
-        unfinished = sum(1 for task in tasks if float(task.get("progress", 0) or 0) < 1)
+        unfinished = sum(
+            1
+            for task in tasks
+            if str(task.get("hash", "")).lower() in brush_hashes
+            and float(task.get("progress", 0) or 0) < 1
+        )
         unfinished_limit = int(values.get("brush_max_unfinished_downloads", 500))
         if unfinished > unfinished_limit:
             return {"added": 0, "message": f"未完成任务数 {unfinished} 超过限制 {unfinished_limit}"}
 
         current_free = qbit.free_space()
-        # 已经加入但还没下完的刷流任务迟早会把 amount_left 这些字节写进磁盘，
-        # 所以要先从当前剩余空间里扣掉，得到的才是「全部下完后还剩多少」。
-        # 只比较当前剩余的话，每轮都能通过，会一批批加到把保留空间吃穿。
+        # qBittorrent 的剩余空间是整块磁盘的值。把非刷流任务已经占用的逻辑字节加回去，
+        # 这样用户自己的 qBittorrent 任务不会消耗刷流的空间预算；刷流任务还没下载的
+        # amount_left 则要扣除，得到的是刷流任务完成后的可用空间。
+        brush_hashes_lower = {value.lower() for value in brush_hashes}
+        non_brush_used = sum(
+            self._task_used_bytes(task)
+            for task in tasks
+            if str(task.get("hash", "")).lower() not in brush_hashes_lower
+        )
         pending_bytes = sum(
             int(task.get("amount_left") or 0)
             for task in tasks
-            if str(task.get("hash", "")).lower() in brush_hashes
+            if str(task.get("hash", "")).lower() in brush_hashes_lower
         )
-        available = current_free - pending_bytes
+        available = current_free + non_brush_used - pending_bytes
         brush_size = sum(
-            int(task.get("size") or 0)
+            self._task_size_bytes(task)
             for task in tasks
-            if str(task.get("hash", "")).lower() in brush_hashes
+            if str(task.get("hash", "")).lower() in brush_hashes_lower
         )
         evicted, freed = 0, 0
         if self._over_space_budget(brush_size, available, values):
@@ -1685,9 +1694,16 @@ class BrushService:
 
         mt = MTeamClient(values)
         rss_url = str(values["mt_rss_url_brush"]).strip()
-        _status, rss_body = mt.session.request(
-            "GET", rss_url, headers={"x-api-key": mt.api_key}, timeout=45
-        )
+        rss_response = mt.get_rss(rss_url)
+        # Existing tests and third-party integrations may provide a minimal
+        # mock with only session.request. Keep that compatibility while real
+        # execution always goes through the site driver.
+        if isinstance(rss_response, tuple) and len(rss_response) == 2:
+            _status, rss_body = rss_response
+        else:
+            _status, rss_body = mt.session.request(
+                "GET", rss_url, headers={"x-api-key": mt.api_key}, timeout=45
+            )
         items = parse_rss_items(rss_body)
         self._check_stopped()
         if not items:
@@ -1828,9 +1844,9 @@ class BrushService:
         - `brush_max_space_gb`（刷流任务空间最大占用）：所有刷流任务的种子总大小之和
           不能超过它。按总大小而不是已落盘的字节算，是为了不让「先批量加进来、慢慢下载」
           绕过上限。
-        - `brush_disk_space_limit_gb`（最低剩余空间）：`available`（磁盘剩余扣掉未完成
-          刷流任务还需占用的字节）不能低于它。这一条保护整块盘，包括被非刷流内容占掉的
-          部分。
+        - `brush_disk_space_limit_gb`（刷流可用空间下限）：`available`（qBittorrent 剩余
+          空间，加回非刷流任务已经占用的逻辑字节，再扣掉未完成刷流任务还需占用的字节）
+          不能低于它。用户自己添加的 qBittorrent 任务不计入刷流预算。
 
         `extra` 是准备新增任务的体积，用来判断加进去之后是否越线。任一为 0 表示不启用
         该条，两条都为 0 时不做任何限制。
@@ -1842,6 +1858,22 @@ class BrushService:
         if min_free > 0 and available - extra < min_free:
             return True
         return False
+
+    @staticmethod
+    def _task_size_bytes(task: dict[str, Any]) -> int:
+        try:
+            return max(0, int(task.get("size") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    @classmethod
+    def _task_used_bytes(cls, task: dict[str, Any]) -> int:
+        size = cls._task_size_bytes(task)
+        try:
+            amount_left = max(0, int(task.get("amount_left") or 0))
+        except (TypeError, ValueError):
+            amount_left = 0
+        return max(0, size - amount_left)
 
     def _evict_for_space(
         self,
@@ -1946,16 +1978,21 @@ class BrushService:
         safe_name = re.sub(r'[\\/:*?"<>|]', "_", name).strip(". ")[:180] or "torrent"
         target = target_dir / f"{safe_name}.torrent"
         temporary = target.with_suffix(".torrent.part")
-        _status, content = mt.session.request_bytes(
-            "GET",
-            url,
-            headers={
-                "Accept": "application/x-bittorrent,application/octet-stream;q=0.9,*/*;q=0.8",
-                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-                "Referer": "https://kp.m-team.cc/",
-            },
-            timeout=60,
-        )
+        download = getattr(mt, "download_torrent", None)
+        downloaded = download(url, timeout=60) if callable(download) else None
+        if isinstance(downloaded, bytes):
+            content = downloaded
+        else:
+            _status, content = mt.session.request_bytes(
+                "GET",
+                url,
+                headers={
+                    "Accept": "application/x-bittorrent,application/octet-stream;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                    "Referer": "https://kp.m-team.cc/",
+                },
+                timeout=60,
+            )
         if not content:
             raise ApiError("M-Team 返回了空的种子文件")
         try:

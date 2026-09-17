@@ -76,7 +76,8 @@ M-Team 精灵包含多个模块，各司其职，共同为您打造高效的 PT 
 ├── telegram/                  # Telegram Bot 及推送脚本
 │   ├── daily_news_dayu.py   # 每日新闻推送
 │   └── mt_helper.py         # M-Team Telegram 助手核心脚本
-└── tmp/                       # 临时文件目录 (可选, 用于存放运行时产生的临时文件)
+├── data/                      # 网页服务默认保存配置和 SQLite 数据库
+└── tmp/                       # 旧脚本和测试使用的运行时目录
 
 
 ## 🛠️ 环境准备
@@ -208,7 +209,7 @@ M-Team 精灵包含多个模块，各司其职，共同为您打造高效的 PT 
 ```
 
 脚本只清理 `__pycache__`、`.pytest_cache`、`.pyc` 和 `.pyo`，不会处理
-`tmp/` 下的运行时文件。
+`tmp/` 或 `data/` 下的运行时文件。
 
 ### 5. 本地网页管理服务
 
@@ -243,9 +244,9 @@ M-Team 精灵包含多个模块，各司其职，共同为您打造高效的 PT 
 
 评分和保种条件里的「下载人数/做种人数比例」都取 qBittorrent 的 `num_complete`/`num_incomplete`（swarm 总数），不取 `num_seeds`/`num_leechs`。后者是本地客户端当前连上的对端数，做种时经常是 0，会把「暂时掉线」误判成「没有市场」。
 
-所有记录保存在 `tmp/brush_state.sqlite3`，qBittorrent 中手动删除任务后会同步清除活动任务记录。
+网页服务的记录保存在 `data/brush_state.sqlite3`，qBittorrent 中手动删除任务后会同步清除活动任务记录。
 
-服务默认只监听本机，不包含 Telegram Bot，也不会显示或回传已保存的密码/API key。设置保存于 `tmp/web_settings.json`，文件权限为仅当前用户可读写。可通过 `WEB_HOST`、`WEB_PORT` 和 `WEB_SETTINGS_PATH` 调整监听地址、端口和设置文件路径。
+服务默认只监听本机，不包含 Telegram Bot，也不会显示或回传已保存的密码/API key。设置保存于 `data/web_settings.json`，文件权限为仅当前用户可读写。可通过 `WEB_HOST`、`WEB_PORT`、`WEB_SETTINGS_PATH` 和 `WEB_BRUSH_DATABASE_PATH` 调整监听地址、端口和数据文件路径。已有 `tmp/` 文件不会被启动脚本删除或搬移。
 
 网页接口发生错误时会返回追踪编号、错误类型和经过脱敏的堆栈，页面会直接显示这些信息，便于复制给开发者定位。
 

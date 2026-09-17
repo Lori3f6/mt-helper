@@ -1,0 +1,251 @@
+"""qBittorrent Web API driver."""
+
+from __future__ import annotations
+
+import json
+import urllib.parse
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from ..errors import ApiError, WebAppError
+from .base import BTClient, ClientStatus, TorrentTask
+from .http import UrlSession
+
+
+class QBittorrentDriver(BTClient):
+    """qBittorrent API v2 implementation.
+
+    The old method names remain as compatibility aliases because the brush
+    service and external scripts already use them.
+    """
+
+    def __init__(self, settings: dict[str, Any]) -> None:
+        base_url = str(settings.get("qbit_url", "")).strip().rstrip("/")
+        if not base_url:
+            raise WebAppError("请先设置 qBittorrent WebUI 地址")
+        if not urllib.parse.urlparse(base_url).scheme:
+            base_url = f"http://{base_url}"
+        self.base_url = base_url
+        self.username = str(settings.get("qbit_username", ""))
+        self.password = str(settings.get("qbit_password", ""))
+        self.api_key = str(settings.get("qbit_api_key", ""))
+        self.session = UrlSession(bool(settings.get("qbit_verify_cert", True)), cookies=True)
+
+    def _url(self, endpoint: str, query: dict[str, Any] | None = None) -> str:
+        result = f"{self.base_url}/api/v2/{endpoint.lstrip('/')}"
+        if query:
+            result += "?" + urllib.parse.urlencode(query)
+        return result
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Referer": f"{self.base_url}/"}
+        if self.api_key:
+            headers["X-API-Key"] = self.api_key
+        return headers
+
+    def _request(
+        self,
+        method: str,
+        endpoint: str,
+        *,
+        query: dict[str, Any] | None = None,
+        form: dict[str, Any] | None = None,
+    ) -> str:
+        _status, body = self.session.request(
+            method,
+            self._url(endpoint, query),
+            form=form,
+            headers=self._headers(),
+        )
+        return body
+
+    def login(self) -> str:
+        try:
+            version = self._request("GET", "app/version").strip()
+            return version or "已连接"
+        except ApiError as exc:
+            if exc.status != 502 or "HTTP 401" not in exc.message and "HTTP 403" not in exc.message:
+                raise
+
+        result = self._request(
+            "POST",
+            "auth/login",
+            form={"username": self.username, "password": self.password},
+        ).strip()
+        if result.lower() != "ok.":
+            raise ApiError("qBittorrent 登录失败，请检查用户名和密码", 502)
+        return self._request("GET", "app/version").strip() or "已连接"
+
+    def test_connection(self) -> ClientStatus:
+        return ClientStatus(version=self.login())
+
+    def tasks(self) -> list[dict[str, Any]]:
+        data = self._json(self._request("GET", "torrents/info"))
+        if not isinstance(data, list):
+            raise ApiError("qBittorrent 返回的任务列表格式无效")
+        return [item for item in data if isinstance(item, dict)]
+
+    def list_tasks(self) -> list[dict[str, Any]]:
+        return self.tasks()
+
+    def categories(self) -> dict[str, Any]:
+        data = self._json(self._request("GET", "torrents/categories"))
+        if not isinstance(data, dict):
+            raise ApiError("qBittorrent 返回的分类格式无效")
+        return data
+
+    def list_categories(self) -> dict[str, Any]:
+        return self.categories()
+
+    def add_torrent(self, url: str, category: str, tags: str, rename: str) -> str:
+        return self._request(
+            "POST",
+            "torrents/add",
+            form={
+                "urls": url,
+                "category": category,
+                "tags": tags,
+                "rename": rename,
+                "paused": "false",
+                "sequentialDownload": "true",
+                "firstLastPiecePrio": "true",
+            },
+        ).strip()
+
+    def add_torrent_url(self, url: str, category: str, tags: str, rename: str) -> str:
+        return self.add_torrent(url, category, tags, rename)
+
+    def free_space(self) -> int:
+        data = self._json(self._request("GET", "sync/maindata"))
+        server_state = data.get("server_state") if isinstance(data, dict) else None
+        value = server_state.get("free_space_on_disk") if isinstance(server_state, dict) else None
+        try:
+            return int(value)
+        except (TypeError, ValueError) as exc:
+            raise ApiError("qBittorrent 未返回有效的剩余空间") from exc
+
+    def get_free_disk_space(self) -> int:
+        return self.free_space()
+
+    def get_status(self) -> ClientStatus:
+        return ClientStatus(free_space_bytes=self.free_space())
+
+    def add_torrent_file(
+        self,
+        path: Path,
+        category: str,
+        tags: str,
+        rename: str,
+        save_path: str = "",
+    ) -> str:
+        try:
+            torrent_bytes = path.read_bytes()
+        except OSError as exc:
+            raise WebAppError(f"无法读取种子文件：{path}") from exc
+        boundary = f"----mteam-helper-{uuid4().hex}".encode("ascii")
+        chunks: list[bytes] = []
+
+        def add_field(name: str, value: str) -> None:
+            chunks.extend([
+                b"--" + boundary + b"\r\n",
+                f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8"),
+                value.encode("utf-8"),
+                b"\r\n",
+            ])
+
+        add_field("category", category)
+        add_field("tags", tags)
+        if save_path:
+            add_field("savepath", save_path)
+        add_field("rename", rename)
+        add_field("paused", "false")
+        add_field("sequentialDownload", "true")
+        add_field("firstLastPiecePrio", "true")
+        filename = path.name.replace('"', "_")
+        chunks.extend([
+            b"--" + boundary + b"\r\n",
+            f'Content-Disposition: form-data; name="torrents"; filename="{filename}"\r\n'.encode("utf-8"),
+            b"Content-Type: application/x-bittorrent\r\n\r\n",
+            torrent_bytes,
+            b"\r\n--" + boundary + b"--\r\n",
+        ])
+        _status, response = self.session.request_bytes(
+            "POST",
+            self._url("torrents/add"),
+            body=b"".join(chunks),
+            headers={
+                **self._headers(),
+                "Content-Type": f"multipart/form-data; boundary={boundary.decode('ascii')}",
+            },
+        )
+        return response.decode("utf-8", errors="replace").strip()
+
+    def set_category(self, torrent_hash: str, category: str) -> None:
+        self._request(
+            "POST",
+            "torrents/setCategory",
+            form={"hashes": torrent_hash, "category": category},
+        )
+
+    def delete(self, torrent_hash: str, delete_files: bool) -> None:
+        self._request(
+            "POST",
+            "torrents/delete",
+            form={"hashes": torrent_hash, "deleteFiles": "true" if delete_files else "false"},
+        )
+
+    def delete_torrent(self, torrent_hash: str, delete_files: bool) -> None:
+        self.delete(torrent_hash, delete_files)
+
+    def pause_torrents(self, torrent_hashes: list[str]) -> None:
+        if torrent_hashes:
+            self._request("POST", "torrents/pause", form={"hashes": "|".join(torrent_hashes)})
+
+    def resume_torrents(self, torrent_hashes: list[str]) -> None:
+        if torrent_hashes:
+            self._request("POST", "torrents/resume", form={"hashes": "|".join(torrent_hashes)})
+
+    @staticmethod
+    def normalize_task(task: dict[str, Any]) -> TorrentTask:
+        """Map qBittorrent's task object without using it as project state."""
+
+        def integer(*keys: str) -> int:
+            for key in keys:
+                try:
+                    return int(task.get(key) or 0)
+                except (TypeError, ValueError):
+                    continue
+            return 0
+
+        try:
+            progress = float(task.get("progress", 0) or 0)
+        except (TypeError, ValueError):
+            progress = 0.0
+        return TorrentTask(
+            info_hash=str(task.get("hash", "")),
+            name=str(task.get("name", "")),
+            category=str(task.get("category", "")),
+            tags=str(task.get("tags", "")),
+            state=str(task.get("state", "")),
+            progress=progress,
+            size_bytes=integer("size"),
+            downloaded_bytes=integer("downloaded", "completed"),
+            uploaded_bytes=integer("uploaded"),
+            download_speed=integer("dlspeed"),
+            upload_speed=integer("upspeed"),
+            added_at_unix=float(task.get("added_on", 0) or 0),
+            completion_at_unix=float(task.get("completion_on", 0) or 0),
+            raw=task,
+        )
+
+    @staticmethod
+    def _json(body: str) -> Any:
+        try:
+            return json.loads(body)
+        except json.JSONDecodeError as exc:
+            raise ApiError("qBittorrent 返回了无法解析的 JSON") from exc
+
+
+# Keep a short spelling available to code that does not need the vendor name.
+QBitClient = QBittorrentDriver

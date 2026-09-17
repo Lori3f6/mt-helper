@@ -1,0 +1,315 @@
+"""M-Team API and RSS site driver."""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.parse
+import xml.etree.ElementTree as ET
+from typing import Any
+
+from ..errors import ApiError, WebAppError
+from .base import SiteDriver, TorrentCandidate
+from .http import UrlSession
+
+
+DEFAULT_MTEAM_WEB_ORIGIN = os.environ.get("MT_WEB_ORIGIN", "https://kp.m-team.cc").rstrip("/")
+
+MTEAM_CATEGORY_DATA = {
+    "100": "电影", "423": "PC游戏", "427": "电子書", "401": "电影/SD", "434": "Music(无损)",
+    "403": "影剧/综艺/SD", "404": "纪录", "405": "动画", "407": "运动", "419": "电影/HD",
+    "422": "软件", "402": "影剧/综艺/HD", "448": "TV遊戲", "105": "影剧/综艺", "442": "有聲書",
+    "438": "影剧/综艺/BD", "444": "紀錄", "451": "教育影片", "406": "演唱", "420": "电影/DVDiSo",
+    "435": "影剧/综艺/DVDiSo", "110": "Music", "409": "Misc(其他)", "421": "电影/Blu-Ray",
+    "439": "电影/Remux", "447": "遊戲", "449": "動漫", "450": "其他", "115": "AV(有码)",
+    "120": "AV(无码)", "445": "IV", "446": "H-ACG", "410": "AV(有码)/HD Censored",
+    "429": "AV(无码)/HD Uncensored", "424": "AV(有码)/SD Censored", "430": "AV(无码)/SD Uncensored",
+    "426": "AV(无码)/DVDiSo Uncensored", "437": "AV(有码)/DVDiSo Censored",
+    "431": "AV(有码)/Blu-Ray Censored", "432": "AV(无码)/Blu-Ray Uncensored",
+    "436": "AV(网站)/0Day", "425": "IV(写真影集)", "433": "IV(写真图集)", "411": "H-游戏",
+    "412": "H-动漫", "413": "H-漫画", "440": "AV(Gay)/HD",
+}
+
+# M-Team's discount names are kept as site data.  The brush policy decides
+# which discounts are eligible; this table only normalizes their economics.
+DISCOUNT_MULTIPLIERS: dict[str, tuple[float, float]] = {
+    "FREE": (0.0, 1.0),
+    "_2X_FREE": (0.0, 2.0),
+    "FREE_2X": (0.0, 2.0),
+    "PERCENT_25": (0.25, 1.0),
+    "PERCENT_50": (0.50, 1.0),
+    "_2X_PERCENT_50": (0.50, 2.0),
+    "FREE_2X_PERCENT_50": (0.50, 2.0),
+    "PERCENT_75": (0.75, 1.0),
+}
+
+
+class MTeamsDriver(SiteDriver):
+    """Typed boundary around the M-Team API used by this project."""
+
+    def __init__(self, settings: dict[str, Any]) -> None:
+        host = str(settings.get("mt_host", "")).strip().rstrip("/")
+        if not host:
+            raise WebAppError("请先设置 M-Team API 地址")
+        self.host = host
+        self.api_key = str(settings.get("mt_api_key", ""))
+        self.use_ipv6 = bool(settings.get("use_ipv6_download", False))
+        self.web_origin = DEFAULT_MTEAM_WEB_ORIGIN
+        if not self.api_key:
+            raise WebAppError("请先设置 M-Team API key")
+        self.session = UrlSession()
+
+    def _request(
+        self,
+        endpoint: str,
+        payload: dict[str, Any],
+        *,
+        form: bool = False,
+    ) -> dict[str, Any]:
+        _status, body = self.session.request(
+            "POST",
+            f"{self.host}/{endpoint.lstrip('/')}",
+            form=payload if form else None,
+            json_body=None if form else payload,
+            headers={
+                "x-api-key": self.api_key,
+                "Origin": self.web_origin,
+                "Referer": f"{self.web_origin}/",
+            },
+        )
+        try:
+            data = json.loads(body)
+        except json.JSONDecodeError as exc:
+            raise ApiError("M-Team 返回了无法解析的 JSON") from exc
+        if not isinstance(data, dict):
+            raise ApiError("M-Team 返回格式无效")
+        if str(data.get("message", "")).upper() != "SUCCESS":
+            raise ApiError(f"M-Team API {endpoint} 返回错误：{data.get('message', '未知错误')}", 502)
+        return data
+
+    def test_api(self) -> dict[str, Any]:
+        data = self._request(
+            "api/torrent/search",
+            {"mode": "normal", "keyword": "test", "categories": [], "pageNumber": 1, "pageSize": 1},
+        )
+        result_data = data.get("data") if isinstance(data.get("data"), dict) else {}
+        return {"message": "M-Team API 连接和 key 验证成功", "total": result_data.get("total", 0)}
+
+    def test_connection(self) -> dict[str, Any]:
+        return self.test_api()
+
+    def detail(self, torrent_id: str) -> dict[str, Any]:
+        data = self._request("api/torrent/detail", {"id": torrent_id}, form=True)
+        details = data.get("data")
+        if not isinstance(details, dict):
+            raise ApiError("M-Team 种子详情格式无效")
+        return details
+
+    def get_torrent(self, torrent_id: str) -> dict[str, Any]:
+        return self.detail(torrent_id)
+
+    def download_url(self, torrent_id: str) -> str:
+        data = self._request("api/torrent/genDlToken", {"id": torrent_id}, form=True)
+        token_url = data.get("data")
+        if not isinstance(token_url, str) or not token_url:
+            raise ApiError("M-Team 未返回下载链接")
+        parsed = urllib.parse.urlsplit(token_url)
+        query = urllib.parse.parse_qs(parsed.query)
+        query["useHttps"] = ["true"]
+        query["type"] = ["ipv6" if self.use_ipv6 else "ipv4"]
+        host_parts = urllib.parse.urlsplit(self.host)
+        return urllib.parse.urlunsplit((
+            parsed.scheme or host_parts.scheme,
+            parsed.netloc or host_parts.netloc,
+            parsed.path,
+            urllib.parse.urlencode(query, doseq=True),
+            parsed.fragment,
+        ))
+
+    def get_download_url(self, torrent_id: str) -> str:
+        return self.download_url(torrent_id)
+
+    def get_rss(self, url: str) -> tuple[int, str]:
+        return self.session.request(
+            "GET",
+            url.strip(),
+            headers={
+                "x-api-key": self.api_key,
+                "Origin": self.web_origin,
+                "Referer": f"{self.web_origin}/",
+            },
+            timeout=45,
+        )
+
+    def download_torrent(self, url: str, timeout: int = 60) -> bytes:
+        _status, content = self.session.request_bytes(
+            "GET",
+            url,
+            headers={
+                "Accept": "application/x-bittorrent,application/octet-stream;q=0.9,*/*;q=0.8",
+                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                "Origin": self.web_origin,
+                "Referer": f"{self.web_origin}/",
+                "x-api-key": self.api_key,
+            },
+            timeout=timeout,
+        )
+        return content
+
+    def search(self, keyword: str, page: int = 1, page_size: int = 10) -> dict[str, Any]:
+        data = self._request(
+            "api/torrent/search",
+            {"mode": "normal", "keyword": keyword, "categories": [], "pageNumber": page, "pageSize": page_size},
+        )
+        result_data = data.get("data")
+        if not isinstance(result_data, dict):
+            return {"items": [], "total": 0, "page": page, "total_pages": 0}
+        raw_items = result_data.get("data", [])
+        items: list[dict[str, Any]] = []
+        if isinstance(raw_items, list):
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                status = item.get("status") if isinstance(item.get("status"), dict) else {}
+                category_id = str(item.get("category", ""))
+                items.append({
+                    "id": str(item.get("id", "")),
+                    "name": item.get("name") or item.get("smallDescr") or "未知标题",
+                    "small_descr": item.get("smallDescr") or "",
+                    "size": item.get("size", 0),
+                    "category": MTEAM_CATEGORY_DATA.get(category_id, f"分类ID:{category_id}"),
+                    "category_id": category_id,
+                    "discount": status.get("discount") or item.get("discount") or "",
+                    "seeders": status.get("seeders", item.get("seeders", 0)),
+                    "leechers": status.get("leechers", item.get("leechers", 0)),
+                })
+        return {
+            "items": items,
+            "total": result_data.get("total", len(items)),
+            "page": result_data.get("pageNumber", page),
+            "page_size": result_data.get("pageSize", page_size),
+            "total_pages": result_data.get("totalPages", 0),
+        }
+
+    def active_examinations(self) -> list[dict[str, Any]]:
+        data = self._request("api/examine/getMyActiveList", {})
+        raw_items = data.get("data")
+        if raw_items is None:
+            return []
+        if not isinstance(raw_items, list):
+            raise ApiError("M-Team 考核任务返回格式无效")
+        return [self._examination_view(item) for item in raw_items if isinstance(item, dict)]
+
+    def get_active_examinations(self) -> list[dict[str, Any]]:
+        return self.active_examinations()
+
+    def account_info(self) -> dict[str, Any]:
+        profile = self._request("api/member/profile", {}).get("data")
+        if not isinstance(profile, dict):
+            raise ApiError("M-Team 账号资料返回格式无效")
+        member_count = profile.get("memberCount")
+        if not isinstance(member_count, dict):
+            raise ApiError("M-Team 账号统计返回格式无效")
+
+        peer_status = self._request("api/tracker/myPeerStatus", {}).get("data")
+        if not isinstance(peer_status, dict):
+            raise ApiError("M-Team 当前活动返回格式无效")
+
+        uploaded = self._number_value(member_count, "uploaded")
+        downloaded = self._number_value(member_count, "downloaded")
+        share_rate = member_count.get("shareRate")
+        if downloaded == 0 and uploaded is not None and uploaded > 0:
+            share_rate = "inf"
+        elif share_rate is not None:
+            share_rate = str(share_rate)
+
+        return {
+            "username": str(profile.get("username") or ""),
+            "bonus": self._number_value(member_count, "bonus"),
+            "share_rate": share_rate,
+            "uploaded": uploaded,
+            "downloaded": downloaded,
+            "uploading": self._number_value(peer_status, "seeder", "seeders", "uploading"),
+            "downloading": self._number_value(peer_status, "leecher", "leechers", "downloading"),
+        }
+
+    def get_account_status(self) -> dict[str, Any]:
+        return self.account_info()
+
+    def torrent_candidate(self, torrent_id: str, details: dict[str, Any]) -> TorrentCandidate:
+        status = details.get("status") if isinstance(details.get("status"), dict) else {}
+        discount = str(status.get("discount") or details.get("discount") or "").upper()
+        download_multiplier, upload_multiplier = self.discount_multipliers(discount)
+        return TorrentCandidate(
+            torrent_id=str(torrent_id),
+            name=str(details.get("smallDescr") or details.get("name") or ""),
+            size_bytes=self._int_value(details, "size"),
+            discount=discount,
+            download_multiplier=download_multiplier,
+            upload_multiplier=upload_multiplier,
+            seeders=self._int_value(status, "seeders", "seeder"),
+            leechers=self._int_value(status, "leechers", "leecher"),
+            published_at=str(details.get("createdDate") or details.get("publishDate") or ""),
+            discount_end_at=str(status.get("discountEndTime") or ""),
+            raw=details,
+        )
+
+    def normalize_torrent(self, torrent_id: str, details: dict[str, Any]) -> TorrentCandidate:
+        return self.torrent_candidate(torrent_id, details)
+
+    @staticmethod
+    def discount_multipliers(discount: Any) -> tuple[float, float]:
+        return DISCOUNT_MULTIPLIERS.get(str(discount or "").upper(), (1.0, 1.0))
+
+    @staticmethod
+    def _examination_view(item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": str(item.get("id", "")),
+            "title": str(item.get("title") or "新手考核"),
+            "description": str(item.get("descr") or item.get("description") or ""),
+            "status": str(item.get("status") or ""),
+            "created_at": str(item.get("createdDate") or item.get("created_at") or ""),
+            "start_at": str(item.get("startDate") or item.get("start_at") or ""),
+            "end_at": str(item.get("endDate") or item.get("end_at") or ""),
+            "upload_target": MTeamsDriver._number_value(item, "uploadTarget", "upload_target"),
+            "download_target": MTeamsDriver._number_value(item, "downloadTarget", "download_target"),
+            "bonus_target": MTeamsDriver._number_value(item, "bonusTarget", "bonus_target"),
+            "uploaded": MTeamsDriver._number_value(item, "uploaed", "uploaded", "upload"),
+            "downloaded": MTeamsDriver._number_value(item, "downloaed", "downloaded", "download"),
+            "bonuses": MTeamsDriver._number_value(item, "bonuses", "bonus"),
+        }
+
+    @staticmethod
+    def _number_value(item: dict[str, Any], *keys: str) -> int | float | None:
+        for key in keys:
+            value = item.get(key)
+            if value is None or value == "":
+                continue
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            return int(number) if number.is_integer() else number
+        return None
+
+    @staticmethod
+    def _int_value(item: dict[str, Any], *keys: str) -> int:
+        value = MTeamsDriver._number_value(item, *keys)
+        return int(value or 0)
+
+    @staticmethod
+    def test_rss(url: str) -> dict[str, Any]:
+        if not url.strip():
+            raise WebAppError("请先填写 RSS 地址")
+        session = UrlSession()
+        _status, body = session.request("GET", url.strip(), timeout=30)
+        try:
+            root = ET.fromstring(body)
+        except ET.ParseError as exc:
+            raise ApiError("RSS 返回内容不是有效 XML") from exc
+        count = len(root.findall(".//item"))
+        return {"message": "RSS 读取成功", "items": count}
+
+
+# Compatibility name used by the existing web layer and tests.
+MTeamClient = MTeamsDriver
