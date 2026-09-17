@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Type
 
 from ..errors import WebAppError
-from .base import BTClient, SiteDriver
+from .base import BTClient, MagicDriver, SiteDriver
 from .mteams import MTeamsDriver
 from .qbittorrent import QBittorrentDriver
 
@@ -50,4 +50,27 @@ class SiteFactory:
         driver = cls._drivers.get(str(name).strip().lower())
         if driver is None:
             raise WebAppError(f"不支持的站点驱动：{name}")
+        return driver(settings)
+
+
+class MagicDriverFactory:
+    """Registry for site-specific magic farming drivers."""
+
+    _drivers: dict[str, Type[MagicDriver]] = {
+        "mteams": MTeamsDriver,
+        "mteam": MTeamsDriver,
+    }
+
+    @classmethod
+    def register(cls, name: str, driver: Type[MagicDriver]) -> None:
+        key = str(name).strip().lower()
+        if not key:
+            raise ValueError("driver name cannot be empty")
+        cls._drivers[key] = driver
+
+    @classmethod
+    def create(cls, settings: dict[str, Any], name: str = "mteams") -> MagicDriver:
+        driver = cls._drivers.get(str(name).strip().lower())
+        if driver is None:
+            raise WebAppError(f"不支持的刷魔站点驱动：{name}")
         return driver(settings)

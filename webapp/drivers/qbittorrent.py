@@ -98,23 +98,40 @@ class QBittorrentDriver(BTClient):
     def list_categories(self) -> dict[str, Any]:
         return self.categories()
 
-    def add_torrent(self, url: str, category: str, tags: str, rename: str) -> str:
+    def add_torrent(
+        self,
+        url: str,
+        category: str,
+        tags: str,
+        rename: str,
+        save_path: str = "",
+    ) -> str:
+        form = {
+            "urls": url,
+            "category": category,
+            "tags": tags,
+            "rename": rename,
+            "paused": "false",
+            "sequentialDownload": "true",
+            "firstLastPiecePrio": "true",
+        }
+        if save_path.strip():
+            form["savepath"] = save_path.strip()
         return self._request(
             "POST",
             "torrents/add",
-            form={
-                "urls": url,
-                "category": category,
-                "tags": tags,
-                "rename": rename,
-                "paused": "false",
-                "sequentialDownload": "true",
-                "firstLastPiecePrio": "true",
-            },
+            form=form,
         ).strip()
 
-    def add_torrent_url(self, url: str, category: str, tags: str, rename: str) -> str:
-        return self.add_torrent(url, category, tags, rename)
+    def add_torrent_url(
+        self,
+        url: str,
+        category: str,
+        tags: str,
+        rename: str,
+        save_path: str = "",
+    ) -> str:
+        return self.add_torrent(url, category, tags, rename, save_path)
 
     def free_space(self) -> int:
         data = self._json(self._request("GET", "sync/maindata"))

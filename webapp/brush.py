@@ -1047,7 +1047,7 @@ class BrushService:
     def _retention_loop(self) -> None:
         """保种检查独立成一个线程。
 
-        刷流周期要按 `brush_api_request_delay_*` 的间隔逐个拉 M-Team 详情，间隔设到
+        刷流周期要按通用 API 间隔逐个拉 M-Team 详情，间隔设到
         十几秒时一轮能跑十几分钟。两者原来跑在同一个线程里，这期间保种检查完全不执行，
         指标出现空洞，stallDL 和「持续低分」这类依赖连续采样的判定也跟着失效。
         """
@@ -1079,8 +1079,8 @@ class BrushService:
             return
         values = self.settings.load()
         mt = MTeamClient(values)
-        delay_min = float(values.get("brush_api_request_delay_min", 3))
-        delay_max = float(values.get("brush_api_request_delay_max", 5))
+        delay_min = float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0)
+        delay_max = float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or delay_min)
         for row in rows:
             mteam_id = str(row.get("mteam_id", "")).strip()
             if not mteam_id:
@@ -1235,7 +1235,10 @@ class BrushService:
         tracked_hashes = set(tracked_rows)
         history_window = max(
             3600 + 180,
-            int(values.get("brush_retention_stall_dl_minutes", 0) or 0) * 60 + 180,
+            int(values.get(
+                "common_stall_dl_timeout_minutes",
+                values.get("brush_retention_stall_dl_minutes", 0),
+            ) or 0) * 60 + 180,
             int(values.get("brush_score_min_minutes", 30) or 0) * 60 + 180,
         )
         now = time.time()
@@ -1331,7 +1334,10 @@ class BrushService:
             timeout_hours > 0,
             float(values.get("brush_retention_downloaders_to_seeders_ratio", 0) or 0) > 0,
             float(values.get("brush_retention_upload_mb_per_hour", 0) or 0) > 0,
-            int(values.get("brush_retention_stall_dl_minutes", 0) or 0) > 0,
+            int(values.get(
+                "common_stall_dl_timeout_minutes",
+                values.get("brush_retention_stall_dl_minutes", 0),
+            ) or 0) > 0,
             float(values.get("brush_score_min", 0) or 0) > 0,
         ))
 
@@ -1370,17 +1376,33 @@ class BrushService:
 
     @staticmethod
     def _incomplete_timeout_hours(values: dict[str, Any]) -> int:
-        if bool(values.get("brush_incomplete_timeout_same_as_free_time", True)):
-            return max(0, int(values.get("brush_seed_free_time_hours", 0) or 0))
-        return max(0, int(values.get("brush_incomplete_timeout_hours", 0) or 0))
+        same_as_free = bool(values.get(
+            "common_incomplete_timeout_same_as_free_time",
+            values.get("brush_incomplete_timeout_same_as_free_time", True),
+        ))
+        if same_as_free:
+            return max(0, int(values.get(
+                "common_free_remaining_hours",
+                values.get("brush_seed_free_time_hours", 0),
+            ) or 0))
+        return max(0, int(values.get(
+            "common_incomplete_timeout_hours",
+            values.get("brush_incomplete_timeout_hours", 0),
+        ) or 0))
 
     @staticmethod
     def _stall_dl_cooldown_hours(values: dict[str, Any]) -> int:
-        return max(0, int(values.get("brush_retention_stall_dl_cooldown_hours", 0) or 0))
+        return max(0, int(values.get(
+            "common_stall_dl_cooldown_hours",
+            values.get("brush_retention_stall_dl_cooldown_hours", 0),
+        ) or 0))
 
     @staticmethod
     def _log_retention_days(values: dict[str, Any]) -> int:
-        return max(0, int(values.get("brush_log_retention_days", 30) or 0))
+        return max(0, int(values.get(
+            "common_log_retention_days",
+            values.get("brush_log_retention_days", 30),
+        ) or 0))
 
     @classmethod
     def _retention_reason(
@@ -1392,7 +1414,10 @@ class BrushService:
         now: float,
     ) -> str:
         progress = float(task.get("progress", 0) or 0)
-        if progress < 1 and bool(values.get("brush_delete_unfinished_not_free", True)):
+        if progress < 1 and bool(values.get(
+            "common_delete_unfinished_not_free",
+            values.get("brush_delete_unfinished_not_free", True),
+        )):
             reason = cls._not_free_reason(record, now)
             if reason:
                 return reason
@@ -1402,7 +1427,10 @@ class BrushService:
             if age_seconds >= timeout_hours * 3600:
                 return f"未完成时间 {age_seconds / 3600:.1f} 小时达到上限 {timeout_hours} 小时"
 
-        stall_minutes = int(values.get("brush_retention_stall_dl_minutes", 0) or 0)
+        stall_minutes = int(values.get(
+            "common_stall_dl_timeout_minutes",
+            values.get("brush_retention_stall_dl_minutes", 0),
+        ) or 0)
         stalled_seconds = cls._stalled_seconds(history)
         if stall_minutes > 0 and stalled_seconds >= stall_minutes * 60:
             return f"stallDL 已持续 {stalled_seconds / 60:.1f} 分钟，达到上限 {stall_minutes} 分钟"
@@ -1624,8 +1652,8 @@ class BrushService:
         max_size = float(values.get("brush_max_torrent_size_gb", 150))
         if min_size > max_size:
             raise WebAppError("刷流最小种子大小不能大于最大种子大小")
-        delay_min = float(values.get("brush_api_request_delay_min", 3))
-        delay_max = float(values.get("brush_api_request_delay_max", 5))
+        delay_min = float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0)
+        delay_max = float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or delay_min)
         if delay_min > delay_max:
             raise WebAppError("API 最小请求间隔不能大于最大请求间隔")
 
@@ -1651,6 +1679,9 @@ class BrushService:
         unfinished_limit = int(values.get("brush_max_unfinished_downloads", 500))
         if unfinished > unfinished_limit:
             return {"added": 0, "message": f"未完成任务数 {unfinished} 超过限制 {unfinished_limit}"}
+        total_limit = max(1, int(values.get("common_max_total_tasks", 500) or 500))
+        if len(tasks) >= total_limit:
+            return {"added": 0, "message": f"qBittorrent 任务数已达到 {total_limit}"}
 
         current_free = qbit.free_space()
         # qBittorrent 的剩余空间是整块磁盘的值。把非刷流任务已经占用的逻辑字节加回去，
@@ -1713,12 +1744,12 @@ class BrushService:
         min_size_bytes = int(min_size * 1024 ** 3)
         max_size_bytes = int(max_size * 1024 ** 3)
         publish_before = int(values.get("brush_seed_publish_before_hours", 24)) * 3600
-        free_time_hours = int(values.get("brush_seed_free_time_hours", 8))
+        free_time_hours = int(values.get("common_free_remaining_hours", values.get("brush_seed_free_time_hours", 8)) or 0)
         ratio_limit = float(values.get("brush_downloaders_to_seeders_ratio", 1.0))
         category = str(values.get("brush_category", "刷流")).strip() or "刷流"
         tags = str(values.get("brush_tags", "刷流")).strip()
-        save_path = str(values.get("brush_save_path", "/downloads")).strip()
-        torrent_dir = Path(str(values.get("brush_torrent_dir", ""))).expanduser()
+        save_path = str(values.get("common_save_path", values.get("brush_save_path", "/downloads"))).strip()
+        torrent_dir = Path(str(values.get("common_torrent_dir", values.get("brush_torrent_dir", "")))).expanduser()
         torrent_dir.mkdir(parents=True, exist_ok=True)
         candidates: list[dict[str, Any]] = []
         for item_index, item in enumerate(items):
@@ -1852,7 +1883,7 @@ class BrushService:
         该条，两条都为 0 时不做任何限制。
         """
         max_space = int(float(values.get("brush_max_space_gb", 0) or 0) * 1024 ** 3)
-        min_free = int(float(values.get("brush_disk_space_limit_gb", 0) or 0) * 1024 ** 3)
+        min_free = int(float(values.get("common_min_free_space_gb", values.get("brush_disk_space_limit_gb", 0)) or 0) * 1024 ** 3)
         if max_space > 0 and brush_size + extra > max_space:
             return True
         if min_free > 0 and available - extra < min_free:

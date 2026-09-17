@@ -43,6 +43,18 @@
     category: { numeric: false, value: (item) => text(item.category) },
   };
 
+  const CANDIDATE_SORT_COLUMNS = {
+    name: { numeric: false, value: (item) => text(item.name) },
+    age_weeks: { numeric: true, value: (item) => amount(item.age_weeks) },
+    seeders: { numeric: true, value: (item) => amount(item.seeders) },
+    leechers: { numeric: true, value: (item) => amount(item.leechers) },
+    candidate_a_estimate: { numeric: true, value: (item) => amount(item.candidate_a_estimate) },
+    density: { numeric: true, value: (item) => amount(item.density) },
+    size_bytes: { numeric: true, value: (item) => amount(item.size_bytes) },
+    discount_end_at: { numeric: false, value: (item) => text(item.discount_end_at) },
+    status: { numeric: false, value: (item) => candidateStatus(item) },
+  };
+
   function text(value) {
     return value === null || value === undefined ? "" : String(value);
   }
@@ -86,5 +98,31 @@
     return list.sort((left, right) => direction * compare(column.value(left), column.value(right), column.numeric));
   }
 
-  return { TASK_STATE_LABELS, stateLabel, sortColumnValue, nextSortState, sortTasks };
+  function candidateStatus(item) {
+    if (item.failure_reason) return `失败：${text(item.failure_reason)}`;
+    if (item.cooldown_active) return `冷却至 ${text(item.cooldown_until)}`;
+    return "已计算";
+  }
+
+  function sortCandidates(items, sortState) {
+    const list = Array.isArray(items) ? items.slice() : [];
+    const state = sortState || EMPTY_SORT;
+    const column = Object.prototype.hasOwnProperty.call(CANDIDATE_SORT_COLUMNS, state.key)
+      ? CANDIDATE_SORT_COLUMNS[state.key]
+      : null;
+    if (!column || !state.order) return list;
+    const direction = state.order === "desc" ? -1 : 1;
+    return list.sort((left, right) => direction * compare(
+      column.value(left), column.value(right), column.numeric,
+    ));
+  }
+
+  return {
+    TASK_STATE_LABELS,
+    stateLabel,
+    sortColumnValue,
+    nextSortState,
+    sortTasks,
+    sortCandidates,
+  };
 });

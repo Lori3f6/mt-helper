@@ -10,6 +10,7 @@ const vm = require("node:vm");
 
 const STATIC_ROOT = path.join(__dirname, "..", "..", "webapp", "static");
 const SORT_KEYS = ["name", "score", "state", "progress", "size", "upspeed", "dlspeed", "uploaded", "downloaded", "category"];
+const CANDIDATE_SORT_KEYS = ["name", "age_weeks", "seeders", "leechers", "candidate_a_estimate", "density", "size_bytes", "discount_end_at", "status"];
 
 class FakeElement {
   constructor(tagName, dataset = {}) {
@@ -46,9 +47,9 @@ class FakeElement {
   }
 }
 
-function makeTable(table) {
+function makeTable(table, keys = SORT_KEYS) {
   const thead = new FakeElement("thead", { sortTable: table });
-  const headers = SORT_KEYS.map((key) => new FakeElement("th", { sortKey: key }));
+  const headers = keys.map((key) => new FakeElement("th", { sortKey: key }));
   const actions = new FakeElement("th");
   return { thead, headers, actions };
 }
@@ -56,16 +57,28 @@ function makeTable(table) {
 function createApp() {
   const brush = makeTable("brush");
   const other = makeTable("other");
+  const candidates = makeTable("magic-candidates", CANDIDATE_SORT_KEYS);
   const brushBody = new FakeElement("tbody");
+  const magicCandidatesBody = new FakeElement("tbody");
   const otherBody = new FakeElement("tbody");
   const brushCount = new FakeElement("span");
   const otherCount = new FakeElement("span");
+  const magicCandidateCount = new FakeElement("span");
+  const magicCandidatePage = new FakeElement("span");
+  const magicCandidatePrev = new FakeElement("button");
+  const magicCandidateNext = new FakeElement("button");
 
   const registry = new Map([
-    ["thead[data-sort-table]", [brush.thead, other.thead]],
+    ["thead[data-sort-table]", [brush.thead, other.thead, candidates.thead]],
     ['thead[data-sort-table="brush"] th[data-sort-key]', brush.headers],
     ['thead[data-sort-table="other"] th[data-sort-key]', other.headers],
+    ['thead[data-sort-table="magic-candidates"] th[data-sort-key]', candidates.headers],
     ["#brush-tasks-body", brushBody],
+    ["#magic-candidates-body", magicCandidatesBody],
+    ["#magic-candidate-count", magicCandidateCount],
+    ["#magic-candidate-page", magicCandidatePage],
+    ["#magic-candidate-prev", magicCandidatePrev],
+    ["#magic-candidate-next", magicCandidateNext],
     ["#other-tasks-body", otherBody],
     ["#brush-task-count", brushCount],
     ["#other-task-count", otherCount],
@@ -82,12 +95,23 @@ function createApp() {
   vm.runInContext(fs.readFileSync(path.join(STATIC_ROOT, "task-sort.js"), "utf8"), context);
   vm.runInContext(
     fs.readFileSync(path.join(STATIC_ROOT, "app.js"), "utf8") +
-      "\n;globalThis.__app = { state, renderTasks, bindSortHandlers, formatBytes, formatSpeed };",
+      "\n;globalThis.__app = { state, renderTasks, bindSortHandlers, formatBytes, formatSpeed, discountBadge, renderMagicCandidates, formatSeedingWeeks };",
     context,
   );
 
   const app = context.__app;
-  return { app, brush, other, brushBody, otherBody };
+  return {
+    app,
+    brush,
+    other,
+    candidates,
+    brushBody,
+    magicCandidatesBody,
+    otherBody,
+    magicCandidatePage,
+    magicCandidatePrev,
+    magicCandidateNext,
+  };
 }
 
 function task(overrides) {
@@ -251,6 +275,64 @@ test("优惠状态在任务名旁渲染为徽章", () => {
     brushBody.innerHTML.includes('<div class="task-name">丁</div>'),
     "没有优惠数据的任务不应渲染徽章",
   );
+});
+
+test("已完成任务不显示已结束的免费标签", () => {
+  const { app } = createApp();
+  assert.equal(
+    app.discountBadge({ discount_display: "免费", discount_expired: true, progress: 100 }),
+    "",
+  );
+});
+
+test("刷魔候选使用统一免费标签并显示基础信息", () => {
+  const { app, magicCandidatesBody } = createApp();
+  app.renderMagicCandidates([{
+    name: "甲",
+    mteam_id: "101",
+    discount_display: "2X 免费",
+    discount_expired: false,
+    age_weeks: 49 / (7 * 24),
+    created_at: "2026-01-01T00:00:00+00:00",
+    seeders: 12,
+    leechers: 8,
+    candidate_a_estimate: 1.2,
+    density: 2.3,
+    size_bytes: 1024,
+    discount_end_at: "2026-09-18 00:00:00",
+  }]);
+  assert.ok(magicCandidatesBody.innerHTML.includes("discount-active"));
+  assert.ok(magicCandidatesBody.innerHTML.includes("2X 免费"));
+  assert.ok(magicCandidatesBody.innerHTML.includes("0.29 周"));
+  assert.ok(magicCandidatesBody.innerHTML.includes(">12<"));
+  assert.ok(magicCandidatesBody.innerHTML.includes(">8<"));
+  assert.ok(magicCandidatesBody.innerHTML.includes("已计算"));
+});
+
+test("刷魔候选在前端分页并保持排序状态", () => {
+  const { app, candidates, magicCandidatesBody, magicCandidatePage, magicCandidateNext } = createApp();
+  app.bindSortHandlers();
+  const items = Array.from({ length: 11 }, (_, index) => ({
+    name: `任务${index}`,
+    mteam_id: String(index),
+    age_weeks: index,
+    seeders: index,
+    leechers: index,
+    candidate_a_estimate: index,
+    density: index,
+    size_bytes: index + 1,
+    discount_display: "免费",
+    discount_expired: false,
+    discount_end_at: "2026-09-18 00:00:00",
+  }));
+  app.renderMagicCandidates(items);
+  assert.equal(magicCandidatePage.textContent, "第 1 / 2 页");
+  assert.equal(magicCandidateNext.disabled, false);
+  assert.equal((magicCandidatesBody.innerHTML.match(/任务/g) || []).length, 10);
+
+  const sizeHeader = candidates.headers.find((item) => item.dataset.sortKey === "size_bytes");
+  candidates.thead.dispatch("click", { target: sizeHeader });
+  assert.ok(magicCandidatesBody.innerHTML.indexOf("任务10") < magicCandidatesBody.innerHTML.indexOf("任务9"));
 });
 
 test("收益分渲染在任务名右侧，缺失时显示占位符", () => {

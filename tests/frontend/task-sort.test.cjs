@@ -7,6 +7,7 @@ const {
   sortColumnValue,
   nextSortState,
   sortTasks,
+  sortCandidates,
 } = require("../../webapp/static/task-sort.js");
 
 const SORTABLE_KEYS = [
@@ -163,6 +164,19 @@ test("未知列名不排序且不报错", () => {
 test("非数组输入返回空数组", () => {
   assert.deepEqual(sortTasks(null, { key: "size", order: "asc" }), []);
   assert.deepEqual(sortTasks(undefined, null), []);
+});
+
+test("候选按数值列排序且不修改传入数组", () => {
+  const items = [
+    { name: "甲", candidate_a_estimate: 10, size_bytes: 300 },
+    { name: "乙", candidate_a_estimate: 30, size_bytes: 100 },
+    { name: "丙", candidate_a_estimate: 20, size_bytes: 200 },
+  ];
+  assert.deepEqual(
+    sortCandidates(items, { key: "candidate_a_estimate", order: "desc" }).map((item) => item.name),
+    ["乙", "丙", "甲"],
+  );
+  assert.deepEqual(items.map((item) => item.name), ["甲", "乙", "丙"]);
 });
 
 test("状态码映射覆盖 qBittorrent 全部状态", () => {

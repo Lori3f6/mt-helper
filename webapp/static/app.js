@@ -13,13 +13,25 @@ const state = {
   settings: {},
   tasksLoaded: false,
   tasksLoading: false,
-  taskItems: { brush: [], other: [] },
-  taskSort: { brush: { key: null, order: null }, other: { key: null, order: null } },
+  taskItems: { brush: [], magic: [], other: [] },
+  taskSort: {
+    brush: { key: null, order: null },
+    magic: { key: null, order: null },
+    other: { key: null, order: null },
+    "magic-candidates": { key: null, order: null },
+  },
+  magicCandidateItems: [],
+  magicCandidatePage: 1,
+  magicCandidatePages: 0,
+  magicCandidatePageSize: 10,
   brushStatusLoading: false,
+  magicStatusLoading: false,
+  magicManualPreview: null,
 };
 
 const TASK_GROUPS = [
   { table: "brush", bodySelector: "#brush-tasks-body" },
+  { table: "magic", bodySelector: "#magic-tasks-body" },
   { table: "other", bodySelector: "#other-tasks-body" },
 ];
 
@@ -141,11 +153,57 @@ function formatSpeed(value) {
   return text === "—" ? text : `${text}/s`;
 }
 
-function discountBadge(task) {
-  if (!task.discount_display) return "";
-  const label = task.discount_expired ? `${task.discount_display}已结束` : task.discount_display;
-  const className = task.discount_expired ? "discount-expired" : "discount-active";
+function discountTag(discountDisplay, expired = false, completed = false) {
+  if (!discountDisplay || (expired && completed)) return "";
+  const label = expired ? `${discountDisplay}已结束` : discountDisplay;
+  const className = expired ? "discount-expired" : "discount-active";
   return `<span class="discount-badge ${className}" title="M-Team 优惠状态">${escapeHtml(label)}</span>`;
+}
+
+function discountBadge(task) {
+  const completed = Number(task.progress || 0) >= 100;
+  return discountTag(task.discount_display, Boolean(task.discount_expired), completed);
+}
+
+function replacementMeta(task) {
+  if (!task.replacement_status) return "";
+  const statuses = {
+    pending_validation: "等待验证",
+    completed: "已完成",
+    validation_failed: "验证失败",
+    old_task_missing: "旧任务已删除",
+    new_task_missing: "新任务已删除",
+    old_task_changed: "旧任务状态已改变",
+  };
+  const role = task.replacement_role === "old" ? "旧任务" : "新任务";
+  const status = statuses[task.replacement_status] || task.replacement_status;
+  const peer = task.replacement_peer_mteam_id
+    ? `，关联 ID：${escapeHtml(task.replacement_peer_mteam_id)}`
+    : "";
+  const reason = task.replacement_failure_reason
+    ? `：${escapeHtml(task.replacement_failure_reason)}`
+    : "";
+  const facts = [];
+  const oldA = Number(task.replacement_verified_old_local_a ?? task.replacement_old_local_a);
+  const newA = Number(task.replacement_verified_new_local_a ?? task.replacement_new_local_a);
+  if (Number.isFinite(oldA) && Number.isFinite(newA)) {
+    facts.push(`旧 A ${scoreText(oldA)}，新 A ${scoreText(newA)}`);
+  }
+  const deltaB = Number(task.replacement_delta_b_formula);
+  if (Number.isFinite(deltaB)) facts.push(`公式收益增加 ${scoreText(deltaB)}`);
+  const densityGain = Number(task.replacement_density_gain_ratio);
+  if (Number.isFinite(densityGain)) facts.push(`空间效率提升 ${(densityGain * 100).toFixed(1)}%`);
+  const sizeDelta = Number(task.replacement_size_delta_bytes);
+  if (Number.isFinite(sizeDelta)) {
+    const sizeText = sizeDelta >= 0 ? `增加 ${formatBytes(sizeDelta)}` : `减少 ${formatBytes(-sizeDelta)}`;
+    facts.push(`占用${sizeText}`);
+  }
+  const validationCount = Number(task.replacement_validation_success_count);
+  if (Number.isFinite(validationCount) && validationCount > 0) facts.push(`成功验证 ${validationCount} 次`);
+  const details = facts.length
+    ? `<div class="task-meta replacement-meta">${facts.map(escapeHtml).join("；")}</div>`
+    : "";
+  return `<div class="task-meta replacement-meta">替换${role}，${escapeHtml(status)}${peer}${reason}</div>${details}`;
 }
 
 function scoreText(value) {
@@ -155,12 +213,15 @@ function scoreText(value) {
   return Number.isInteger(amount) ? String(amount) : amount.toFixed(1);
 }
 
-function taskRow(task) {
+function taskRow(task, table = "brush") {
     const hash = escapeHtml(task.hash);
     const progress = Math.max(0, Math.min(100, Number(task.progress || 0)));
+    const isMagic = table === "magic" || task.is_magic === true;
+    const score = isMagic ? task.local_a ?? task.magic_a_estimate : task.score;
+    const scoreTitle = isMagic ? "按本地公式估算的单任务 A 贡献" : "与保种清理判定同一套算法，可据此设置最低收益分";
     return `<tr>
-      <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}</div><div class="task-meta">${hash}</div></td>
-      <td class="task-score" title="与保种清理判定同一套算法，可据此设置最低收益分">${escapeHtml(scoreText(task.score))}</td>
+      <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}</div><div class="task-meta">${hash}</div>${replacementMeta(task)}</td>
+      <td class="task-score" title="${escapeHtml(scoreTitle)}">${escapeHtml(scoreText(score))}</td>
       <td>${escapeHtml(TaskSort.stateLabel(task.state))}</td>
       <td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>
       <td>${escapeHtml(task.size_display)}</td>
@@ -176,23 +237,28 @@ function taskRow(task) {
     </tr>`;
 }
 
-function renderTaskGroup(bodySelector, items, sortState) {
+function renderTaskGroup(bodySelector, items, sortState, table = "brush") {
   const body = $(bodySelector);
+  if (!body) return;
   const ordered = TaskSort.sortTasks(items || [], sortState);
   if (!ordered.length) {
     body.innerHTML = '<tr><td colspan="11" class="empty">暂无任务。</td></tr>';
     return;
   }
-  body.innerHTML = ordered.map(taskRow).join("");
+  body.innerHTML = ordered.map((task) => taskRow(task, table)).join("");
 }
 
 function renderTasks(data) {
   state.taskItems.brush = data.brush_items || [];
+  state.taskItems.magic = data.magic_items || [];
   state.taskItems.other = data.other_items || [];
   $("#brush-task-count").textContent = `共 ${data.brush_total ?? state.taskItems.brush.length} 个`;
+  const magicCount = $("#magic-task-count-table");
+  if (magicCount) magicCount.textContent = `共 ${data.magic_total ?? state.taskItems.magic.length} 个`;
   $("#other-task-count").textContent = `（${data.other_total ?? state.taskItems.other.length} 个）`;
-  renderTaskGroup("#brush-tasks-body", state.taskItems.brush, state.taskSort.brush);
-  renderTaskGroup("#other-tasks-body", state.taskItems.other, state.taskSort.other);
+  renderTaskGroup("#brush-tasks-body", state.taskItems.brush, state.taskSort.brush, "brush");
+  renderTaskGroup("#magic-tasks-body", state.taskItems.magic, state.taskSort.magic, "magic");
+  renderTaskGroup("#other-tasks-body", state.taskItems.other, state.taskSort.other, "other");
 }
 
 function refreshTaskGroup(table) {
@@ -220,7 +286,8 @@ function bindSortHandlers() {
       const table = thead.dataset.sortTable;
       state.taskSort[table] = TaskSort.nextSortState(state.taskSort[table], th.dataset.sortKey);
       updateSortIndicators(table);
-      refreshTaskGroup(table);
+      if (table === "magic-candidates") renderMagicCandidatePage();
+      else refreshTaskGroup(table);
     });
   });
 }
@@ -477,10 +544,162 @@ async function loadBrushStatus() {
   }
 }
 
+function magicNumber(value, digits = 3) {
+  if (value === null || value === undefined || value === "") return "—";
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return "—";
+  return amount.toFixed(digits);
+}
+
+function magicStateLabel(value) {
+  return {
+    FILLING: "补足中",
+    HOLD: "已达到目标",
+    WAIT_SITE: "等待网站更新",
+    EXCESS_PENDING: "等待确认超量",
+    OBSERVE: "仅观察",
+  }[value] || value || "未知";
+}
+
+function magicCandidateStatus(candidate) {
+  if (candidate.failure_reason) return `失败：${candidate.failure_reason}`;
+  if (candidate.cooldown_active) return `冷却至 ${candidate.cooldown_until || "—"}`;
+  return "已计算";
+}
+
+function formatMagicCount(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return "—";
+  return String(Math.max(0, Math.trunc(amount)));
+}
+
+function formatSeedingWeeks(weeks) {
+  const amount = Number(weeks);
+  if (!Number.isFinite(amount) || amount < 0) return "—";
+  return `${amount.toFixed(2)} 周`;
+}
+
+function renderMagicCandidates(candidates) {
+  state.magicCandidateItems = Array.isArray(candidates) ? candidates.slice() : [];
+  renderMagicCandidatePage();
+}
+
+function renderMagicCandidatePage() {
+  const body = $("#magic-candidates-body");
+  const count = $("#magic-candidate-count");
+  if (!body) return;
+  const ordered = TaskSort.sortCandidates(
+    state.magicCandidateItems,
+    state.taskSort["magic-candidates"],
+  );
+  const pageSize = state.magicCandidatePageSize;
+  state.magicCandidatePages = ordered.length ? Math.ceil(ordered.length / pageSize) : 0;
+  state.magicCandidatePage = state.magicCandidatePages
+    ? Math.min(Math.max(1, state.magicCandidatePage), state.magicCandidatePages)
+    : 1;
+  const start = (state.magicCandidatePage - 1) * pageSize;
+  const items = ordered.slice(start, start + pageSize);
+  if (count) count.textContent = `可用候选 ${ordered.length} 个`;
+  const pageLabel = $("#magic-candidate-page");
+  if (pageLabel) {
+    pageLabel.textContent = `第 ${state.magicCandidatePages ? state.magicCandidatePage : 0} / ${state.magicCandidatePages} 页`;
+  }
+  const previous = $("#magic-candidate-prev");
+  const next = $("#magic-candidate-next");
+  if (previous) previous.disabled = state.magicCandidatePage <= 1;
+  if (next) next.disabled = !state.magicCandidatePages || state.magicCandidatePage >= state.magicCandidatePages;
+  if (!items.length) {
+    body.innerHTML = '<tr><td colspan="9" class="empty">暂无候选。</td></tr>';
+    return;
+  }
+  body.innerHTML = items.map((candidate) => `<tr>
+    <td><div class="task-name">${escapeHtml(candidate.name || candidate.mteam_id)}${discountTag(candidate.discount_display || candidate.discount, Boolean(candidate.discount_expired))}</div><div class="task-meta">ID：${escapeHtml(candidate.mteam_id)}</div></td>
+    <td class="magic-candidate-age">${escapeHtml(formatSeedingWeeks(candidate.age_weeks))}<div class="task-meta">发布：${escapeHtml(candidate.created_at || "—")}</div></td>
+    <td class="magic-candidate-count">${escapeHtml(formatMagicCount(candidate.seeders))}</td>
+    <td class="magic-candidate-count">${escapeHtml(formatMagicCount(candidate.leechers))}</td>
+    <td>${escapeHtml(magicNumber(candidate.candidate_a_estimate))}</td>
+    <td>${escapeHtml(magicNumber(candidate.density))}</td>
+    <td>${escapeHtml(formatBytes(candidate.size_bytes))}</td>
+    <td>${escapeHtml(candidate.discount_end_at || "—")}</td>
+    <td>${escapeHtml(magicCandidateStatus(candidate))}</td>
+  </tr>`).join("");
+}
+
+async function loadMagicStatus() {
+  if (state.magicStatusLoading) return;
+  state.magicStatusLoading = true;
+  try {
+    const data = await requestJson("/api/magic/status");
+    const status = data.running ? "正在运行" : data.enabled ? "已启用" : "已关闭";
+    const stateText = magicStateLabel(data.controller_state);
+    const detail = data.last_message ? `；${data.last_message}` : "";
+    $("#magic-status-text").textContent = `${status}，${stateText}${detail}`;
+    const snapshot = data.snapshot || {};
+    $("#magic-remote-final").textContent = magicNumber(snapshot.site_final_bs);
+    $("#magic-local-final").textContent = magicNumber(snapshot.local_final_bs);
+    $("#magic-final-delta").textContent = magicNumber(snapshot.final_delta);
+    $("#magic-formula-b").textContent = magicNumber(snapshot.formula_b);
+    $("#magic-count-b").textContent = magicNumber(snapshot.count_b);
+    $("#magic-site-a").textContent = magicNumber(snapshot.site_a);
+    $("#magic-local-a").textContent = magicNumber(snapshot.local_a);
+    $("#magic-target-a").textContent = magicNumber(snapshot.target_a_estimate);
+    $("#magic-a-gap").textContent = magicNumber(snapshot.a_gap_estimate);
+    $("#magic-site-count").textContent = snapshot.site_count === null || snapshot.site_count === undefined ? "—" : String(snapshot.site_count);
+    $("#magic-task-count").textContent = String(data.tracked_count || 0);
+    $("#magic-snapshot-meta").textContent = snapshot.fetched_at
+      ? `最近网站快照：${snapshot.fetched_at}；每 ${data.site_interval_seconds || 300} 秒读取一次；本地有效任务 ${snapshot.local_valid_count || 0} 个`
+      : "尚未读取网站快照。";
+    const replacement = data.replacement || {};
+    const replacementSummary = $("#magic-replacement-summary");
+    if (replacementSummary) replacementSummary.hidden = false;
+    $("#magic-replacement-reserve").textContent = replacement.enabled
+      ? (replacement.budget?.reserve_display || "—")
+      : "未启用";
+    $("#magic-replacement-capacity").textContent = replacement.enabled
+      ? (replacement.budget?.replacement_capacity_display || "—")
+      : "未启用";
+    $("#magic-replacement-pending").textContent = String((replacement.pending || []).length);
+    renderMagicCandidates(data.candidates);
+    const notice = $("#magic-status-notice");
+    if (data.last_error) {
+      notice.textContent = errorText({
+        message: data.last_error,
+        errorAt: data.last_error_at,
+        traceId: data.last_trace_id,
+        errorType: data.last_error_type,
+        traceback: data.last_traceback,
+      });
+      notice.hidden = false;
+      notice.classList.add("error");
+    } else {
+      notice.textContent = "";
+      notice.hidden = true;
+      notice.classList.remove("error");
+    }
+    const startButton = $("#start-magic");
+    const stopButton = $("#stop-magic");
+    const refreshButton = $("#refresh-magic");
+    if (startButton) startButton.disabled = data.enabled || data.running;
+    if (stopButton) stopButton.disabled = !data.enabled && !data.running;
+    if (refreshButton) refreshButton.disabled = data.running;
+  } catch (error) {
+    const notice = $("#magic-status-notice");
+    if (notice) {
+      notice.textContent = errorText(error);
+      notice.hidden = false;
+      notice.classList.add("error");
+    }
+  } finally {
+    state.magicStatusLoading = false;
+  }
+}
+
 async function loadTasks({ refreshMTeam = false } = {}) {
   if (state.tasksLoading) return;
   state.tasksLoading = true;
   const logLoad = loadBrushLogs();
+  const magicLoad = loadMagicStatus();
   if (!state.tasksLoaded) showNotice("tasks-notice", "正在加载任务…");
   const mteamLoad = refreshMTeam ? loadMTeamInfo() : Promise.resolve();
   try {
@@ -492,12 +711,14 @@ async function loadTasks({ refreshMTeam = false } = {}) {
   } catch (error) {
     showNotice("tasks-notice", errorText(error), true);
     $("#brush-tasks-body").innerHTML = '<tr><td colspan="11" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
+    $("#magic-tasks-body").innerHTML = '<tr><td colspan="11" class="empty">无法加载刷魔任务。</td></tr>';
     $("#other-tasks-body").innerHTML = '<tr><td colspan="11" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
   } finally {
     state.tasksLoading = false;
   }
   await mteamLoad;
   await logLoad;
+  await magicLoad;
 }
 
 function renderSearch(data) {
@@ -549,29 +770,56 @@ const CONNECTION_SETTING_FIELDS = [
 
 const BRUSH_SETTING_FIELDS = [
   "brush_enabled", "brush_interval_seconds", "brush_category", "brush_tags",
-  "brush_save_path", "brush_torrent_dir", "brush_min_torrent_size_gb",
-  "brush_max_torrent_size_gb", "brush_seed_free_time_hours",
-  "brush_seed_publish_before_hours", "brush_incomplete_timeout_hours",
-  "brush_incomplete_timeout_same_as_free_time", "brush_delete_unfinished_not_free",
-  "brush_downloaders_to_seeders_ratio", "brush_disk_space_limit_gb",
+  "brush_min_torrent_size_gb", "brush_max_torrent_size_gb",
+  "brush_seed_publish_before_hours",
+  "brush_downloaders_to_seeders_ratio",
   "brush_max_space_gb", "brush_max_unfinished_downloads",
-  "brush_api_request_delay_min", "brush_api_request_delay_max",
   "brush_retention_downloaders_to_seeders_ratio", "brush_retention_upload_mb_per_hour",
-  "brush_retention_min_seeding_hours", "brush_retention_stall_dl_minutes",
-  "brush_retention_stall_dl_cooldown_hours", "brush_score_min",
-  "brush_score_min_minutes", "brush_max_score_deletes_per_cycle",
-  "brush_log_retention_days",
+  "brush_retention_min_seeding_hours", "brush_score_min", "brush_score_min_minutes",
+  "brush_max_score_deletes_per_cycle",
 ];
+
+const COMMON_SETTING_FIELDS = [
+  "common_max_total_tasks", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
+  "common_qbit_healthy_empty_confirmations", "common_api_delay_min_seconds", "common_api_delay_max_seconds",
+  "common_free_remaining_hours", "common_incomplete_timeout_hours",
+  "common_incomplete_timeout_same_as_free_time", "common_delete_unfinished_not_free",
+  "common_stall_dl_timeout_minutes", "common_stall_dl_cooldown_hours", "common_log_retention_days",
+];
+
+const MAGIC_SETTING_FIELDS = [
+  "magic_enabled", "magic_target_bonus", "magic_category", "magic_tags",
+  "magic_snapshot_interval_seconds", "magic_candidate_refresh_seconds", "magic_history_candidate_interval_seconds",
+  "magic_min_torrent_size_gb", "magic_max_torrent_size_gb", "magic_allow_2x_free",
+  "magic_max_add_per_cycle", "magic_max_delete_per_cycle", "magic_max_details_per_cycle",
+  "magic_candidate_failure_cooldown_seconds", "magic_max_space_gb",
+  "magic_replacement_enabled", "magic_replacement_reserve_gb", "magic_replacement_min_delta_b",
+  "magic_replacement_min_density_gain", "magic_replacement_max_size_delta_gb",
+  "magic_replacement_max_size_growth_ratio", "magic_replacement_cooldown_hours",
+  "magic_replacement_verify_snapshots", "magic_replacement_verify_timeout_seconds",
+  "magic_max_site_snapshot_age_seconds", "magic_transient_failure_retry_seconds",
+  "magic_stop_margin_bonus", "magic_resume_gap_bonus", "magic_excess_pause_margin_bonus",
+];
+
+const PERCENT_SETTING_FIELDS = new Set([
+  "magic_replacement_min_density_gain",
+  "magic_replacement_max_size_growth_ratio",
+]);
 
 function readSettingsForm(formId) {
   const form = $(`#${formId}`);
   const fields = formId === "connection-settings-form"
     ? CONNECTION_SETTING_FIELDS
-    : BRUSH_SETTING_FIELDS;
+    : formId === "common-settings-form"
+      ? COMMON_SETTING_FIELDS
+      : formId === "brush-settings-form"
+        ? BRUSH_SETTING_FIELDS
+        : MAGIC_SETTING_FIELDS;
   const values = {};
   for (const name of fields) {
     const field = form.elements.namedItem(name);
     if (field.type === "checkbox") values[name] = field.checked;
+    else if (PERCENT_SETTING_FIELDS.has(name)) values[name] = Number(field.value) / 100;
     else values[name] = field.type === "password" ? field.value : field.value.trim();
   }
   if (formId === "connection-settings-form") {
@@ -587,20 +835,38 @@ function readSettingsForm(formId) {
 
 function fillSettings(data) {
   const connectionForm = $("#connection-settings-form");
+  const commonForm = $("#common-settings-form");
   const brushForm = $("#brush-settings-form");
-  for (const [form, fields] of [[connectionForm, CONNECTION_SETTING_FIELDS], [brushForm, BRUSH_SETTING_FIELDS]]) {
+  const magicForm = $("#magic-settings-form");
+  for (const [form, fields] of [
+    [connectionForm, CONNECTION_SETTING_FIELDS],
+    [commonForm, COMMON_SETTING_FIELDS],
+    [brushForm, BRUSH_SETTING_FIELDS],
+    [magicForm, MAGIC_SETTING_FIELDS],
+  ]) {
+    if (!form) continue;
     for (const name of fields) {
       const field = form.elements.namedItem(name);
+      if (!field) continue;
       if (data[name] === undefined) continue;
       if (field.type === "checkbox") field.checked = data[name] === true;
+      else if (PERCENT_SETTING_FIELDS.has(name)) field.value = Number(data[name] ?? 0) * 100;
       else field.value = data[name] ?? "";
     }
   }
   connectionForm.elements.namedItem("qbit_verify_cert").checked = data.qbit_verify_cert !== false;
   connectionForm.elements.namedItem("use_ipv6_download").checked = data.use_ipv6_download === true;
   brushForm.elements.namedItem("brush_enabled").checked = data.brush_enabled === true;
-  brushForm.elements.namedItem("brush_incomplete_timeout_same_as_free_time").checked = data.brush_incomplete_timeout_same_as_free_time !== false;
-  brushForm.elements.namedItem("brush_delete_unfinished_not_free").checked = data.brush_delete_unfinished_not_free !== false;
+  if (commonForm) {
+    commonForm.elements.namedItem("common_incomplete_timeout_same_as_free_time").checked = data.common_incomplete_timeout_same_as_free_time !== false;
+    commonForm.elements.namedItem("common_delete_unfinished_not_free").checked = data.common_delete_unfinished_not_free !== false;
+  }
+  if (magicForm) {
+    magicForm.elements.namedItem("magic_enabled").checked = data.magic_enabled === true;
+    const target = magicForm.elements.namedItem("magic_target_bonus");
+    const output = $("#magic-target-output");
+    if (target && output) output.textContent = target.value;
+  }
   syncIncompleteTimeoutField();
   const status = data.secret_status || {};
   connectionForm.elements.namedItem("qbit_username").placeholder = status.qbit_username ? "已保存，留空保持不变" : "尚未设置";
@@ -610,11 +876,11 @@ function fillSettings(data) {
 }
 
 function syncIncompleteTimeoutField() {
-  const form = $("#brush-settings-form");
+  const form = $("#common-settings-form");
   if (!form) return;
-  const sameAsFreeTime = form.elements.namedItem("brush_incomplete_timeout_same_as_free_time").checked;
-  form.elements.namedItem("brush_incomplete_timeout_hours").disabled = sameAsFreeTime;
-  form.elements.namedItem("brush_incomplete_timeout_hours").required = !sameAsFreeTime;
+  const sameAsFreeTime = form.elements.namedItem("common_incomplete_timeout_same_as_free_time").checked;
+  form.elements.namedItem("common_incomplete_timeout_hours").disabled = sameAsFreeTime;
+  form.elements.namedItem("common_incomplete_timeout_hours").required = !sameAsFreeTime;
 }
 
 async function saveSettings(event) {
@@ -636,9 +902,16 @@ async function saveSettings(event) {
     }
     status.textContent = "设置已保存";
     status.className = "settings-status test-result success";
-    showToast(form.id === "connection-settings-form" ? "连接设置已保存" : "刷流设置已保存");
+    const toastMessage = {
+      "connection-settings-form": "连接设置已保存",
+      "common-settings-form": "通用设置已保存",
+      "brush-settings-form": "刷流设置已保存",
+      "magic-settings-form": "刷魔设置已保存",
+    }[form.id] || "设置已保存";
+    showToast(toastMessage);
     await loadCategories();
     await loadBrushStatus();
+    await loadMagicStatus();
   } catch (error) {
     status.textContent = errorText(error);
     status.className = "settings-status test-result error";
@@ -714,6 +987,141 @@ async function stopBrush() {
   }
 }
 
+async function startMagic() {
+  try {
+    const data = await requestJson("/api/magic/start", { method: "POST", body: "{}" });
+    showToast(data.message || "刷魔已开始");
+    await loadMagicStatus();
+  } catch (error) {
+    showToast(errorText(error));
+  }
+}
+
+async function stopMagic() {
+  try {
+    const data = await requestJson("/api/magic/stop", { method: "POST", body: "{}" });
+    showToast(data.message || "刷魔已停止");
+    await loadMagicStatus();
+  } catch (error) {
+    showToast(errorText(error));
+  }
+}
+
+async function refreshMagic() {
+  const button = $("#refresh-magic");
+  if (button) button.disabled = true;
+  try {
+    const data = await requestJson("/api/magic/refresh", { method: "POST", body: "{}" });
+    showToast(data.message || "刷魔数据已刷新");
+    await loadMagicStatus();
+  } catch (error) {
+    showToast(errorText(error));
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function manualPreviewText(preview) {
+  const current = preview.current || {};
+  const after = preview.after || {};
+  const lines = [
+    "任务：" + (preview.name || preview.id || "—"),
+    "大小：" + (preview.size_display || "—"),
+    "预计 A：" + magicNumber(preview.candidate_a_estimate),
+    "当前刷魔占用：" + (current.magic_used_display || "—"),
+    "添加后刷魔占用：" + (after.magic_used_display || "—"),
+    "当前刷魔空间上限：" + (current.magic_max_space_display || "—"),
+    "当前 qBittorrent 剩余空间：" + (current.qbit_free_space_display || "—"),
+    "添加后 qBittorrent 剩余空间：" + (after.qbit_free_space_display || "—"),
+  ];
+  if (preview.conflicts?.length) {
+    lines.push("", "需要处理的限制：");
+    for (const conflict of preview.conflicts) lines.push("· " + conflict.message);
+  }
+  const cleanup = preview.cleanup || {};
+  if (cleanup.items?.length) {
+    lines.push("", "删除预计任务并添加将删除：");
+    for (const item of cleanup.items) {
+      lines.push("· " + (item.name || item.mteam_id || item.hash) + "，" + (item.size_display || "—"));
+    }
+  }
+  if (preview.new_max_space_gb !== null && preview.new_max_space_gb !== undefined) {
+    lines.push("", "提高上限并添加后，刷魔空间上限为 " + preview.new_max_space_gb + " GiB。");
+  }
+  if (preview.status === "blocked") lines.push("", "当前设置下没有可执行的添加方案。");
+  return lines.join("\n");
+}
+
+function openManualPreview(preview) {
+  state.magicManualPreview = preview;
+  const dialog = $("#magic-manual-dialog");
+  $("#magic-manual-preview").textContent = manualPreviewText(preview);
+  const options = preview.options || [];
+  $("#magic-manual-confirm").hidden = preview.status !== "ready";
+  $("#magic-manual-cleanup").hidden = !options.includes("cleanup");
+  $("#magic-manual-expand").hidden = !options.includes("expand");
+  if (preview.status === "ready") $("#magic-manual-cleanup").hidden = true;
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.hidden = false;
+}
+
+function closeManualPreview() {
+  const dialog = $("#magic-manual-dialog");
+  state.magicManualPreview = null;
+  if (dialog.open && typeof dialog.close === "function") dialog.close();
+  else dialog.hidden = true;
+}
+
+async function submitManualMagic(preview, mode) {
+  const button = $("#add-manual-magic");
+  const dialogButtons = [$("#magic-manual-cancel"), $("#magic-manual-confirm"), $("#magic-manual-cleanup"), $("#magic-manual-expand")];
+  button.disabled = true;
+  dialogButtons.forEach((item) => { if (item) item.disabled = true; });
+  try {
+    const data = await requestJson("/api/magic/add", {
+      method: "POST",
+      body: JSON.stringify({
+        id: preview.id,
+        confirmation_token: preview.preview_token || "",
+        mode,
+      }),
+    });
+    $("#magic-manual-id").value = "";
+    closeManualPreview();
+    showToast(data.message || "刷魔任务已添加");
+    await loadTasks();
+    await loadMagicStatus();
+  } catch (error) {
+    showToast(errorText(error));
+  } finally {
+    button.disabled = false;
+    dialogButtons.forEach((item) => { if (item) item.disabled = false; });
+  }
+}
+
+async function addManualMagic() {
+  const input = $("#magic-manual-id");
+  const button = $("#add-manual-magic");
+  const torrentId = input.value.trim();
+  if (!/^\d+$/.test(torrentId)) {
+    showToast("M-Team 种子 ID 必须是数字");
+    input.focus();
+    return;
+  }
+  button.disabled = true;
+  try {
+    const preview = await requestJson("/api/magic/add/preview", {
+      method: "POST",
+      body: JSON.stringify({ id: torrentId }),
+    });
+    openManualPreview(preview);
+  } catch (error) {
+    showToast(errorText(error));
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function migrateBrushCategory() {
   const category = $("#brush-settings-form").elements.namedItem("brush_category").value.trim();
   if (!category) {
@@ -765,6 +1173,31 @@ function bindEvents() {
   $("#brush-log-next").addEventListener("click", () => loadBrushLogs({ page: state.brushLogPage + 1 }));
   $("#start-brush").addEventListener("click", startBrush);
   $("#stop-brush").addEventListener("click", stopBrush);
+  $("#start-magic").addEventListener("click", startMagic);
+  $("#stop-magic").addEventListener("click", stopMagic);
+  $("#refresh-magic").addEventListener("click", refreshMagic);
+  $("#add-manual-magic").addEventListener("click", addManualMagic);
+  $("#magic-manual-cancel").addEventListener("click", closeManualPreview);
+  $("#magic-manual-confirm").addEventListener("click", () => {
+    if (state.magicManualPreview) submitManualMagic(state.magicManualPreview, "keep");
+  });
+  $("#magic-manual-cleanup").addEventListener("click", () => {
+    if (state.magicManualPreview) submitManualMagic(state.magicManualPreview, "cleanup");
+  });
+  $("#magic-manual-expand").addEventListener("click", () => {
+    if (state.magicManualPreview) submitManualMagic(state.magicManualPreview, "expand");
+  });
+  $("#magic-manual-id").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") addManualMagic();
+  });
+  $("#magic-candidate-prev").addEventListener("click", () => {
+    state.magicCandidatePage = Math.max(1, state.magicCandidatePage - 1);
+    renderMagicCandidatePage();
+  });
+  $("#magic-candidate-next").addEventListener("click", () => {
+    state.magicCandidatePage = Math.min(state.magicCandidatePages, state.magicCandidatePage + 1);
+    renderMagicCandidatePage();
+  });
   $("#migrate-brush-category").addEventListener("click", migrateBrushCategory);
   $("#refresh-categories").addEventListener("click", async () => {
     try {
@@ -783,12 +1216,17 @@ function bindEvents() {
     if (state.searchKeyword) loadSearch(1);
   });
   $("#connection-settings-form").addEventListener("submit", saveSettings);
+  $("#common-settings-form").addEventListener("submit", saveSettings);
   $("#brush-settings-form").addEventListener("submit", saveSettings);
-  $("#brush-settings-form").elements.namedItem("brush_incomplete_timeout_same_as_free_time").addEventListener("change", syncIncompleteTimeoutField);
+  $("#magic-settings-form").addEventListener("submit", saveSettings);
+  $("#magic-settings-form").elements.namedItem("magic_target_bonus").addEventListener("input", (event) => {
+    $("#magic-target-output").textContent = event.target.value;
+  });
+  $("#common-settings-form").elements.namedItem("common_incomplete_timeout_same_as_free_time").addEventListener("change", syncIncompleteTimeoutField);
   document.querySelectorAll("[data-test]").forEach((button) => {
     button.addEventListener("click", () => testService(button.dataset.test));
   });
-  ["#brush-tasks-body", "#other-tasks-body"].forEach((selector) => $(selector).addEventListener("click", (event) => {
+  ["#brush-tasks-body", "#magic-tasks-body", "#other-tasks-body"].forEach((selector) => $(selector).addEventListener("click", (event) => {
     const categoryButton = event.target.closest(".save-category");
     const deleteButton = event.target.closest(".delete-task");
     if (categoryButton) saveTaskCategory(categoryButton);

@@ -12,6 +12,7 @@ import os
 import threading
 import time
 import urllib.parse
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,11 @@ BOOLEAN_SETTINGS = frozenset({
     "qbit_verify_cert",
     "use_ipv6_download",
     "brush_enabled",
+    "magic_enabled",
+    "magic_replacement_enabled",
+    "magic_allow_2x_free",
+    "common_incomplete_timeout_same_as_free_time",
+    "common_delete_unfinished_not_free",
     "brush_incomplete_timeout_same_as_free_time",
     "brush_delete_unfinished_not_free",
 })
@@ -59,6 +65,26 @@ INTEGER_SETTINGS = {
     "brush_score_min_minutes": (0, 10080),
     "brush_max_score_deletes_per_cycle": (0, 1000),
     "brush_log_retention_days": (0, 3650),
+    "magic_target_bonus": (0, 45),
+    "magic_snapshot_interval_seconds": (60, 86400),
+    "magic_candidate_refresh_seconds": (60, 86400),
+    "magic_history_candidate_interval_seconds": (60, 2592000),
+    "magic_max_add_per_cycle": (0, 100),
+    "magic_max_delete_per_cycle": (0, 100),
+    "magic_max_details_per_cycle": (0, 50),
+    "magic_replacement_cooldown_hours": (0, 8760),
+    "magic_replacement_verify_snapshots": (1, 3),
+    "magic_replacement_verify_timeout_seconds": (60, 86400),
+    "magic_max_site_snapshot_age_seconds": (60, 86400),
+    "magic_transient_failure_retry_seconds": (0, 86400),
+    "magic_candidate_failure_cooldown_seconds": (0, 2592000),
+    "common_max_total_tasks": (1, 1000000),
+    "common_qbit_healthy_empty_confirmations": (1, 10),
+    "common_free_remaining_hours": (0, 720),
+    "common_incomplete_timeout_hours": (0, 720),
+    "common_stall_dl_timeout_minutes": (0, 10080),
+    "common_stall_dl_cooldown_hours": (0, 720),
+    "common_log_retention_days": (0, 3650),
 }
 
 FLOAT_SETTINGS = {
@@ -72,6 +98,21 @@ FLOAT_SETTINGS = {
     "brush_retention_downloaders_to_seeders_ratio": (0, 100000),
     "brush_retention_upload_mb_per_hour": (0, 100000),
     "brush_score_min": (0, 1000000),
+    "magic_min_torrent_size_gb": (0, 100000),
+    "magic_max_torrent_size_gb": (0, 100000),
+    "magic_max_space_gb": (0, 1000000),
+    "magic_min_free_space_gb": (0, 1000000),
+    "magic_replacement_reserve_gb": (0, 1000000),
+    "magic_replacement_min_delta_b": (0, 50),
+    "magic_replacement_min_density_gain": (0, 10),
+    "magic_replacement_max_size_delta_gb": (0, 100000),
+    "magic_replacement_max_size_growth_ratio": (0, 5),
+    "magic_stop_margin_bonus": (0, 45),
+    "magic_resume_gap_bonus": (0, 45),
+    "magic_excess_pause_margin_bonus": (0, 45),
+    "common_api_delay_min_seconds": (0, 3600),
+    "common_api_delay_max_seconds": (0, 3600),
+    "common_min_free_space_gb": (0, 1000000),
 }
 
 
@@ -155,6 +196,71 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "brush_log_retention_days": int(
         os.environ.get("WEB_BRUSH_LOG_RETENTION_DAYS", "30")
     ),
+    "magic_enabled": os.environ.get("WEB_MAGIC_ENABLED", "false").lower() == "true",
+    "magic_target_bonus": int(os.environ.get("WEB_MAGIC_TARGET_BONUS", "42")),
+    "magic_category": os.environ.get("WEB_MAGIC_CATEGORY", "刷魔"),
+    "magic_tags": os.environ.get("WEB_MAGIC_TAGS", "刷魔"),
+    "magic_save_path": os.environ.get("WEB_MAGIC_SAVE_PATH", "/downloads"),
+    "magic_min_torrent_size_gb": float(os.environ.get("WEB_MAGIC_MIN_TORRENT_SIZE_GB", "0.01")),
+    "magic_max_torrent_size_gb": float(os.environ.get("WEB_MAGIC_MAX_TORRENT_SIZE_GB", "150")),
+    "magic_allow_2x_free": os.environ.get("WEB_MAGIC_ALLOW_2X_FREE", "true").lower() != "false",
+    "magic_max_add_per_cycle": int(os.environ.get("WEB_MAGIC_MAX_ADD_PER_CYCLE", "10")),
+    "magic_max_delete_per_cycle": int(os.environ.get("WEB_MAGIC_MAX_DELETE_PER_CYCLE", "5")),
+    "magic_max_details_per_cycle": int(os.environ.get("WEB_MAGIC_MAX_DETAILS_PER_CYCLE", "5")),
+    "magic_max_site_snapshot_age_seconds": int(os.environ.get("WEB_MAGIC_MAX_SITE_SNAPSHOT_AGE", "600")),
+    "magic_transient_failure_retry_seconds": int(os.environ.get("WEB_MAGIC_RETRY_SECONDS", "300")),
+    "magic_candidate_failure_cooldown_seconds": int(os.environ.get("WEB_MAGIC_CANDIDATE_COOLDOWN", "86400")),
+    "magic_stop_margin_bonus": float(os.environ.get("WEB_MAGIC_STOP_MARGIN", "0.5")),
+    "magic_resume_gap_bonus": float(os.environ.get("WEB_MAGIC_RESUME_GAP", "1.0")),
+    "magic_excess_pause_margin_bonus": float(os.environ.get("WEB_MAGIC_EXCESS_MARGIN", "1.0")),
+    "magic_snapshot_interval_seconds": int(os.environ.get("WEB_MAGIC_SNAPSHOT_INTERVAL", "300")),
+    "magic_candidate_refresh_seconds": int(os.environ.get("WEB_MAGIC_CANDIDATE_INTERVAL", "300")),
+    "magic_history_candidate_interval_seconds": int(os.environ.get("WEB_MAGIC_HISTORY_INTERVAL", "900")),
+    "magic_max_space_gb": float(os.environ.get("WEB_MAGIC_MAX_SPACE_GB", "100")),
+    "magic_min_free_space_gb": float(os.environ.get("WEB_MAGIC_MIN_FREE_SPACE_GB", "80")),
+    "magic_replacement_enabled": os.environ.get("WEB_MAGIC_REPLACEMENT_ENABLED", "false").lower() == "true",
+    "magic_replacement_reserve_gb": float(os.environ.get("WEB_MAGIC_REPLACEMENT_RESERVE_GB", "20")),
+    "magic_replacement_min_delta_b": float(os.environ.get("WEB_MAGIC_REPLACEMENT_MIN_DELTA_B", "0.05")),
+    "magic_replacement_min_density_gain": float(os.environ.get("WEB_MAGIC_REPLACEMENT_MIN_DENSITY_GAIN", "0.15")),
+    "magic_replacement_max_size_delta_gb": float(os.environ.get("WEB_MAGIC_REPLACEMENT_MAX_SIZE_DELTA_GB", "20")),
+    "magic_replacement_max_size_growth_ratio": float(os.environ.get("WEB_MAGIC_REPLACEMENT_MAX_SIZE_GROWTH_RATIO", "0.5")),
+    "magic_replacement_cooldown_hours": int(os.environ.get("WEB_MAGIC_REPLACEMENT_COOLDOWN_HOURS", "72")),
+    "magic_replacement_verify_snapshots": int(os.environ.get("WEB_MAGIC_REPLACEMENT_VERIFY_SNAPSHOTS", "1")),
+    "magic_replacement_verify_timeout_seconds": int(os.environ.get("WEB_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS", "600")),
+    "common_max_total_tasks": int(os.environ.get("WEB_COMMON_MAX_TOTAL_TASKS", "500")),
+    "common_qbit_healthy_empty_confirmations": int(os.environ.get("WEB_COMMON_EMPTY_CONFIRMATIONS", "3")),
+    "common_api_delay_min_seconds": float(os.environ.get("WEB_COMMON_API_DELAY_MIN", "3")),
+    "common_api_delay_max_seconds": float(os.environ.get("WEB_COMMON_API_DELAY_MAX", "5")),
+    "common_min_free_space_gb": float(os.environ.get("WEB_COMMON_MIN_FREE_SPACE_GB", "80")),
+    "common_save_path": os.environ.get("WEB_COMMON_SAVE_PATH", os.environ.get("QBIT_SAVE_PATH", "/downloads")),
+    "common_torrent_dir": os.environ.get("WEB_COMMON_TORRENT_DIR", default_brush_torrent_dir()),
+    "common_free_remaining_hours": int(os.environ.get("WEB_COMMON_FREE_REMAINING_HOURS", "8")),
+    "common_incomplete_timeout_hours": int(os.environ.get("WEB_COMMON_INCOMPLETE_TIMEOUT_HOURS", "8")),
+    "common_incomplete_timeout_same_as_free_time": os.environ.get(
+        "WEB_COMMON_INCOMPLETE_TIMEOUT_SAME_AS_FREE_TIME", "true"
+    ).lower() == "true",
+    "common_delete_unfinished_not_free": os.environ.get(
+        "WEB_COMMON_DELETE_UNFINISHED_NOT_FREE", "true"
+    ).lower() == "true",
+    "common_stall_dl_timeout_minutes": int(os.environ.get("WEB_COMMON_STALL_DL_TIMEOUT_MINUTES", "0")),
+    "common_stall_dl_cooldown_hours": int(os.environ.get("WEB_COMMON_STALL_DL_COOLDOWN_HOURS", "8")),
+    "common_log_retention_days": int(os.environ.get("WEB_COMMON_LOG_RETENTION_DAYS", "30")),
+}
+
+
+COMMON_LEGACY_KEYS: dict[str, tuple[str, ...]] = {
+    "common_save_path": ("brush_save_path", "magic_save_path"),
+    "common_torrent_dir": ("brush_torrent_dir",),
+    "common_min_free_space_gb": ("magic_min_free_space_gb", "brush_disk_space_limit_gb"),
+    "common_api_delay_min_seconds": ("brush_api_request_delay_min",),
+    "common_api_delay_max_seconds": ("brush_api_request_delay_max",),
+    "common_free_remaining_hours": ("brush_seed_free_time_hours",),
+    "common_incomplete_timeout_hours": ("brush_incomplete_timeout_hours",),
+    "common_incomplete_timeout_same_as_free_time": ("brush_incomplete_timeout_same_as_free_time",),
+    "common_delete_unfinished_not_free": ("brush_delete_unfinished_not_free",),
+    "common_stall_dl_timeout_minutes": ("brush_retention_stall_dl_minutes",),
+    "common_stall_dl_cooldown_hours": ("brush_retention_stall_dl_cooldown_hours",),
+    "common_log_retention_days": ("brush_log_retention_days",),
 }
 
 class SettingsStore:
@@ -168,16 +274,31 @@ class SettingsStore:
     def load(self) -> dict[str, Any]:
         with self._lock:
             values = dict(DEFAULT_SETTINGS)
+            loaded: dict[str, Any] = {}
             if self.path.exists():
                 try:
-                    loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                    parsed = json.loads(self.path.read_text(encoding="utf-8"))
+                    loaded = parsed if isinstance(parsed, dict) else {}
                     if isinstance(loaded, dict):
                         values.update({key: value for key, value in loaded.items() if key in DEFAULT_SETTINGS})
                 except (OSError, json.JSONDecodeError):
                     # Keep the service usable with defaults; the next save will
                     # replace an invalid settings file.
                     pass
+            self._apply_legacy_common_values(values, loaded)
             return values
+
+    @staticmethod
+    def _apply_legacy_common_values(values: dict[str, Any], loaded: dict[str, Any]) -> None:
+        """Expose common settings when an older file only has feature keys."""
+
+        for common_key, legacy_keys in COMMON_LEGACY_KEYS.items():
+            if common_key in loaded:
+                continue
+            for legacy_key in legacy_keys:
+                if legacy_key in loaded:
+                    values[common_key] = loaded[legacy_key]
+                    break
 
     def public(self) -> dict[str, Any]:
         values = self.load()
@@ -241,6 +362,27 @@ class SettingsStore:
         for key in clear_secrets:
             if key in SECRET_KEYS:
                 values[key] = ""
+
+        for common_key, legacy_keys in COMMON_LEGACY_KEYS.items():
+            if common_key in payload:
+                for legacy_key in legacy_keys:
+                    values[legacy_key] = values[common_key]
+            elif any(key in payload for key in legacy_keys):
+                source_key = next(key for key in legacy_keys if key in payload)
+                values[common_key] = values[source_key]
+
+        if float(values.get("common_api_delay_min_seconds", 0) or 0) > float(
+            values.get("common_api_delay_max_seconds", 0) or 0
+        ):
+            raise WebAppError("通用 API 最小请求间隔不能大于最大请求间隔")
+        if float(values.get("brush_min_torrent_size_gb", 0) or 0) > float(
+            values.get("brush_max_torrent_size_gb", 0) or 0
+        ):
+            raise WebAppError("刷流最小种子大小不能大于最大种子大小")
+        if float(values.get("magic_min_torrent_size_gb", 0) or 0) > float(
+            values.get("magic_max_torrent_size_gb", 0) or 0
+        ):
+            raise WebAppError("刷魔最小种子大小不能大于最大种子大小")
 
         self._save(values)
         return self.public()
@@ -317,14 +459,18 @@ class WebBackend:
     def __init__(self, settings: SettingsStore | None = None) -> None:
         self.settings = settings or SettingsStore()
         from .brush import BrushService
+        from .magic import MagicService
 
         self.brush = BrushService(self.settings)
+        self.magic = MagicService(self.settings)
 
     def start(self) -> None:
         self.brush.start()
+        self.magic.start()
 
     def stop(self) -> None:
         self.brush.stop()
+        self.magic.stop()
 
     def public_settings(self) -> dict[str, Any]:
         return self.settings.public()
@@ -336,6 +482,11 @@ class WebBackend:
         else:
             self.brush.set_enabled(False)
         self.brush.wake()
+        if result.get("magic_enabled"):
+            self.magic.set_enabled(True)
+        else:
+            self.magic.set_enabled(False)
+        self.magic.wake()
         return result
 
     def _bt_client(self, values: dict[str, Any] | None = None):
@@ -374,6 +525,32 @@ class WebBackend:
     def trigger_brush(self) -> dict[str, Any]:
         return self.brush.trigger()
 
+    def magic_status(self) -> dict[str, Any]:
+        return self.magic.status()
+
+    def start_magic(self) -> dict[str, Any]:
+        return self.magic.set_enabled(True)
+
+    def stop_magic(self) -> dict[str, Any]:
+        return self.magic.set_enabled(False)
+
+    def trigger_magic(self) -> dict[str, Any]:
+        return self.magic.trigger()
+
+    def refresh_magic(self) -> dict[str, Any]:
+        return self.magic.refresh()
+
+    def preview_manual_magic(self, torrent_id: str) -> dict[str, Any]:
+        return self.magic.preview_manual(torrent_id)
+
+    def add_manual_magic(
+        self,
+        torrent_id: str,
+        confirmation_token: str = "",
+        mode: str = "keep",
+    ) -> dict[str, Any]:
+        return self.magic.add_manual(torrent_id, confirmation_token, mode)
+
     def migrate_brush_category(self, category: str) -> dict[str, Any]:
         return self.brush.migrate_category(category)
 
@@ -390,34 +567,73 @@ class WebBackend:
             return MTeamClient.test_rss(url)
         raise WebAppError("未知测试类型")
 
-    def list_tasks(self, page: int = 1, page_size: int = 20) -> dict[str, Any]:
+    def list_tasks(self, page: int = 1, page_size: int = 20, group: str | None = None) -> dict[str, Any]:
         page = max(1, int(page))
         page_size = min(100, max(1, int(page_size)))
         client = self._bt_client()
         client.test_connection()
         tasks = sorted(client.list_tasks(), key=lambda item: item.get("added_on", 0), reverse=True)
         brush_hashes = self.brush.tracked_hashes(tasks)
-        records = self.brush.record_map()
+        magic_sync = self.magic.state.reconcile(tasks, healthy=True)
+        for removed in magic_sync["removed"]:
+            if removed.get("qbit_hash"):
+                self.magic.note_removed_hash(str(removed["qbit_hash"]))
+        magic_hashes = magic_sync["active_hashes"]
+        brush_records = self.brush.record_map()
+        magic_records = self.magic.state.record_map()
+        replacement_records = self.magic.state.replacement_rows(limit=500)
+        replacements_by_hash: dict[str, dict[str, Any]] = {}
+        for replacement in replacement_records:
+            for key in ("old_hash", "new_hash"):
+                torrent_hash = str(replacement.get(key, "") or "").strip().lower()
+                if torrent_hash:
+                    replacements_by_hash.setdefault(torrent_hash, replacement)
 
-        def view(item: dict[str, Any], is_brush: bool) -> dict[str, Any]:
-            return self._task_view(item, is_brush, records.get(str(item.get("hash", "")).lower()))
+        def view(item: dict[str, Any], origin: str) -> dict[str, Any]:
+            torrent_hash = str(item.get("hash", "")).lower()
+            record = magic_records.get(torrent_hash) if origin == "magic" else brush_records.get(torrent_hash)
+            replacement = replacements_by_hash.get(torrent_hash) if origin == "magic" else None
+            return self._task_view(
+                item,
+                origin == "brush",
+                record,
+                origin == "magic",
+                replacement,
+            )
 
         brush_tasks = [item for item in tasks if str(item.get("hash", "")).lower() in brush_hashes]
-        other_tasks = [item for item in tasks if str(item.get("hash", "")).lower() not in brush_hashes]
-        total = len(tasks)
+        magic_tasks = [item for item in tasks if str(item.get("hash", "")).lower() in magic_hashes]
+        managed_hashes = brush_hashes | magic_hashes
+        other_tasks = [item for item in tasks if str(item.get("hash", "")).lower() not in managed_hashes]
+        group_name = str(group or "").strip().lower()
+        grouped_tasks = {
+            "brush": brush_tasks,
+            "magic": magic_tasks,
+            "other": other_tasks,
+        }
+        selected_tasks = grouped_tasks.get(group_name, tasks)
+        total = len(selected_tasks)
         start = (page - 1) * page_size
-        items = [view(item, str(item.get("hash", "")).lower() in brush_hashes)
-                 for item in tasks[start:start + page_size]]
+        items = [view(
+            item,
+            "magic" if str(item.get("hash", "")).lower() in magic_hashes
+            else "brush" if str(item.get("hash", "")).lower() in brush_hashes
+            else "other",
+        )
+                 for item in selected_tasks[start:start + page_size]]
         return {
             "items": items,
-            "brush_items": [view(item, True) for item in brush_tasks],
-            "other_items": [view(item, False) for item in other_tasks],
+            "brush_items": [view(item, "brush") for item in brush_tasks],
+            "magic_items": [view(item, "magic") for item in magic_tasks],
+            "other_items": [view(item, "other") for item in other_tasks],
             "brush_total": len(brush_tasks),
+            "magic_total": len(magic_tasks),
             "other_total": len(other_tasks),
             "page": page,
             "page_size": page_size,
             "total": total,
             "total_pages": (total + page_size - 1) // page_size if total else 0,
+            "group": group_name or "all",
         }
 
     def list_categories(self) -> list[dict[str, Any]]:
@@ -480,6 +696,7 @@ class WebBackend:
         client.test_connection()
         client.set_category(torrent_hash.strip(), category.strip())
         self.brush.update_category(torrent_hash.strip(), category.strip())
+        self.magic.state.update_category(torrent_hash.strip(), category.strip())
         return {"message": "分类更新成功", "hash": torrent_hash, "category": category.strip()}
 
     def delete_task(self, torrent_hash: str, delete_files: bool) -> dict[str, Any]:
@@ -489,6 +706,8 @@ class WebBackend:
         client.test_connection()
         client.delete_torrent(torrent_hash.strip(), bool(delete_files))
         self.brush.remove_hash(torrent_hash.strip())
+        self.magic.state.remove_hash(torrent_hash.strip())
+        self.magic.note_removed_hash(torrent_hash.strip())
         return {"message": "任务删除请求已发送", "hash": torrent_hash, "delete_files": bool(delete_files)}
 
     @staticmethod
@@ -496,23 +715,28 @@ class WebBackend:
         task: dict[str, Any],
         is_brush: bool = False,
         record: dict[str, Any] | None = None,
+        is_magic: bool = False,
+        replacement: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        # 优惠只有刷流服务记录过，非刷流任务没有对应的 record。
         stored = record or {}
         discount = str(stored.get("discount", "") or "").upper()
-        end_unix = stored.get("discount_end_unix")
+        end_unix = WebBackend._discount_end_unix(stored)
         discount_expired = bool(
-            discount and end_unix is not None and float(end_unix) > 0 and time.time() > float(end_unix)
+            discount and end_unix is not None and end_unix > 0 and time.time() > end_unix
         )
-        return {
+        result = {
             "hash": task.get("hash", ""),
             "is_brush": is_brush,
+            "is_magic": is_magic,
+            "origin": "magic" if is_magic else "brush" if is_brush else "other",
             "discount": discount,
             "discount_display": format_discount(discount) if discount else "",
             "discount_expired": discount_expired,
             # 存量分由实测上传效率算出，只有刷流服务追踪的任务才有；其它任务显示为空。
             # 候选用的 swarm 预测分和它不是同一个刻度，混进同一列会误导。
             "score": stored.get("score"),
+            "local_a": stored.get("local_a") if is_magic else None,
+            "magic_a_estimate": stored.get("candidate_a") if is_magic else None,
             "name": task.get("name", ""),
             "category": task.get("category", ""),
             "tags": task.get("tags", ""),
@@ -527,3 +751,49 @@ class WebBackend:
             "added_on": task.get("added_on", 0),
             "content_path": task.get("content_path", ""),
         }
+        if is_magic and replacement:
+            current_hash = str(task.get("hash", "") or "").strip().lower()
+            old_hash = str(replacement.get("old_hash", "") or "").strip().lower()
+            result.update({
+                "replacement_id": replacement.get("replacement_id"),
+                "replacement_status": replacement.get("status", ""),
+                "replacement_role": "old" if current_hash == old_hash else "new",
+                "replacement_peer_mteam_id": (
+                    replacement.get("new_mteam_id")
+                    if current_hash == old_hash
+                    else replacement.get("old_mteam_id")
+                ),
+                "replacement_failure_reason": replacement.get("failure_reason", ""),
+                "replacement_old_local_a": replacement.get("old_local_a"),
+                "replacement_new_local_a": replacement.get("new_local_a"),
+                "replacement_verified_old_local_a": replacement.get("verified_old_local_a"),
+                "replacement_verified_new_local_a": replacement.get("verified_new_local_a"),
+                "replacement_delta_b_formula": replacement.get("delta_b_formula"),
+                "replacement_density_gain_ratio": replacement.get("density_gain_ratio"),
+                "replacement_size_delta_bytes": (
+                    int(replacement.get("new_size_bytes", 0) or 0)
+                    - int(replacement.get("old_size_bytes", 0) or 0)
+                ),
+                "replacement_validation_success_count": replacement.get("validation_success_count", 0),
+            })
+        return result
+
+    @staticmethod
+    def _discount_end_unix(stored: dict[str, Any]) -> float | None:
+        value = stored.get("discount_end_unix")
+        try:
+            if value is not None and str(value).strip():
+                return float(value)
+        except (TypeError, ValueError):
+            pass
+
+        text = str(stored.get("free_end_at", "") or "").strip()
+        if not text:
+            return None
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.timestamp()

@@ -22,10 +22,11 @@ def redact_diagnostics(value: str) -> str:
 
 
 def exception_diagnostics(exc: Exception) -> dict[str, Any]:
+    traceback_text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
     return {
         "trace_id": uuid4().hex[:12],
         "error_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "error_type": type(exc).__name__,
         "message": redact_diagnostics(str(exc)),
-        "traceback": redact_diagnostics(traceback.format_exc())[-16000:],
+        "traceback": redact_diagnostics(traceback_text)[-16000:],
     }

@@ -931,6 +931,14 @@ class WebBackendTests(unittest.TestCase):
         self.assertEqual(plain["discount_display"], "")
         self.assertFalse(plain["discount_expired"])
 
+    def test_task_view_reports_magic_discount_state_from_iso_time(self) -> None:
+        expired = WebBackend._task_view(
+            {"hash": "H", "name": "n"},
+            record={"discount": "FREE", "free_end_at": "2020-01-01T00:00:00+00:00"},
+            is_magic=True,
+        )
+        self.assertTrue(expired["discount_expired"])
+
     def test_task_view_shows_the_stored_efficiency_score(self) -> None:
         task = {"hash": "H", "name": "n", "size": 20 * 1024 ** 3}
         # 保种周期写下的实测效率分就是列表展示的值
@@ -938,6 +946,38 @@ class WebBackendTests(unittest.TestCase):
         # 还没算过、或不是刷流任务时留空：候选用的 swarm 预测分是另一个刻度
         self.assertIsNone(WebBackend._task_view(task, True, {})["score"])
         self.assertIsNone(WebBackend._task_view(task)["score"])
+
+    def test_task_view_includes_replacement_relation_for_magic_task(self) -> None:
+        view = WebBackend._task_view(
+            {"hash": "NEW", "name": "new"},
+            record={"local_a": 2.0},
+            is_magic=True,
+            replacement={
+                "replacement_id": 4,
+                "old_hash": "OLD",
+                "new_hash": "NEW",
+                "old_mteam_id": "101",
+                "new_mteam_id": "202",
+                "status": "pending_validation",
+                "failure_reason": "",
+                "old_local_a": 0.5,
+                "new_local_a": 1.5,
+                "verified_old_local_a": None,
+                "verified_new_local_a": None,
+                "delta_b_formula": 0.2,
+                "density_gain_ratio": 0.3,
+                "old_size_bytes": 10,
+                "new_size_bytes": 12,
+                "validation_success_count": 0,
+            },
+        )
+
+        self.assertEqual(view["replacement_role"], "new")
+        self.assertEqual(view["replacement_peer_mteam_id"], "101")
+        self.assertEqual(view["replacement_size_delta_bytes"], 2)
+        self.assertEqual(view["replacement_status"], "pending_validation")
+        self.assertEqual(view["replacement_old_local_a"], 0.5)
+        self.assertEqual(view["replacement_new_local_a"], 1.5)
 
     def test_space_budget_requires_both_limits(self) -> None:
         gib = 1024 ** 3
@@ -1387,6 +1427,7 @@ class WebBackendTests(unittest.TestCase):
         diagnostics = exception_diagnostics(ValueError("bad input"))
 
         self.assertRegex(diagnostics["error_at"], r"^\d{4}-\d{2}-\d{2}T")
+        self.assertIn("ValueError: bad input", diagnostics["traceback"])
 
 
 if __name__ == "__main__":

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import urllib.parse
 import xml.etree.ElementTree as ET
 from typing import Any
 
 from ..errors import ApiError, WebAppError
-from .base import SiteDriver, TorrentCandidate
+from .base import MagicDriver, SiteDriver, TorrentCandidate
 from .http import UrlSession
 
 
@@ -44,7 +45,7 @@ DISCOUNT_MULTIPLIERS: dict[str, tuple[float, float]] = {
 }
 
 
-class MTeamsDriver(SiteDriver):
+class MTeamsDriver(SiteDriver, MagicDriver):
     """Typed boundary around the M-Team API used by this project."""
 
     def __init__(self, settings: dict[str, Any]) -> None:
@@ -55,6 +56,7 @@ class MTeamsDriver(SiteDriver):
         self.api_key = str(settings.get("mt_api_key", ""))
         self.use_ipv6 = bool(settings.get("use_ipv6_download", False))
         self.web_origin = DEFAULT_MTEAM_WEB_ORIGIN
+        self._user_id: int | None = None
         if not self.api_key:
             raise WebAppError("请先设置 M-Team API key")
         self.session = UrlSession()
@@ -156,10 +158,33 @@ class MTeamsDriver(SiteDriver):
         )
         return content
 
-    def search(self, keyword: str, page: int = 1, page_size: int = 10) -> dict[str, Any]:
+    def search(
+        self,
+        keyword: str,
+        page: int = 1,
+        page_size: int = 10,
+        *,
+        discount: str = "",
+        mode: str = "normal",
+        sort_field: str = "",
+        sort_direction: str = "",
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "mode": mode,
+            "keyword": keyword,
+            "categories": [],
+            "pageNumber": page,
+            "pageSize": min(200, page_size),
+        }
+        if discount:
+            payload["discount"] = discount
+        if sort_field:
+            payload["sortField"] = sort_field
+        if sort_direction:
+            payload["sortDirection"] = sort_direction
         data = self._request(
             "api/torrent/search",
-            {"mode": "normal", "keyword": keyword, "categories": [], "pageNumber": page, "pageSize": page_size},
+            payload,
         )
         result_data = data.get("data")
         if not isinstance(result_data, dict):
@@ -182,13 +207,21 @@ class MTeamsDriver(SiteDriver):
                     "discount": status.get("discount") or item.get("discount") or "",
                     "seeders": status.get("seeders", item.get("seeders", 0)),
                     "leechers": status.get("leechers", item.get("leechers", 0)),
+                    "created_at": item.get("createdDate") or item.get("publishDate") or "",
+                    "discount_end_at": status.get("discountEndTime") or item.get("discountEndTime") or "",
+                    "raw": item,
                 })
+        total = int(result_data.get("total", len(items)) or 0)
+        result_page_size = int(result_data.get("pageSize", page_size) or page_size)
+        total_pages = int(result_data.get("totalPages", 0) or 0)
+        if total_pages <= 0 and total > 0 and result_page_size > 0:
+            total_pages = math.ceil(total / result_page_size)
         return {
             "items": items,
-            "total": result_data.get("total", len(items)),
+            "total": total,
             "page": result_data.get("pageNumber", page),
-            "page_size": result_data.get("pageSize", page_size),
-            "total_pages": result_data.get("totalPages", 0),
+            "page_size": result_page_size,
+            "total_pages": total_pages,
         }
 
     def active_examinations(self) -> list[dict[str, Any]]:
@@ -203,10 +236,63 @@ class MTeamsDriver(SiteDriver):
     def get_active_examinations(self) -> list[dict[str, Any]]:
         return self.active_examinations()
 
-    def account_info(self) -> dict[str, Any]:
+    def get_magic_bonus(self) -> dict[str, Any]:
+        """Return the raw magic calculation response from M-Team."""
+
+        return self._request("api/tracker/mybonus", {})
+
+    def search_magic_candidates(
+        self,
+        discount: str,
+        page: int = 1,
+        page_size: int = 200,
+    ) -> dict[str, Any]:
+        return self.search(
+            "",
+            page,
+            page_size,
+            discount=discount,
+            mode="all",
+            sort_field="CREATED_DATE",
+            sort_direction="DESC",
+        )
+
+    def get_user_torrents(self, page: int = 1, page_size: int = 200) -> dict[str, Any]:
+        """Return the raw user seeding list used to audit the local formula."""
+
+        user_id = self._current_user_id()
+        return self._request(
+            "api/member/getUserTorrentList",
+            {
+                "pageNumber": max(1, int(page)),
+                "pageSize": min(200, max(1, int(page_size))),
+                "userid": user_id,
+                "type": "SEEDING",
+            },
+        )
+
+    def _profile_data(self) -> dict[str, Any]:
         profile = self._request("api/member/profile", {}).get("data")
         if not isinstance(profile, dict):
             raise ApiError("M-Team 账号资料返回格式无效")
+        return profile
+
+    def _current_user_id(self) -> int:
+        if self._user_id is not None:
+            return self._user_id
+        profile = self._profile_data()
+        raw_user_id = profile.get("id") or profile.get("userId") or profile.get("userid")
+        try:
+            user_id = int(raw_user_id)
+        except (TypeError, ValueError) as exc:
+            raise ApiError("M-Team 账号资料缺少用户 ID") from exc
+        if user_id <= 0:
+            raise ApiError("M-Team 账号资料中的用户 ID 无效")
+        self._user_id = user_id
+        return user_id
+
+    def account_info(self) -> dict[str, Any]:
+        profile = self._profile_data()
         member_count = profile.get("memberCount")
         if not isinstance(member_count, dict):
             raise ApiError("M-Team 账号统计返回格式无效")

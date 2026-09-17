@@ -71,7 +71,14 @@ class BTClient:
     def get_free_disk_space(self) -> int:
         raise NotImplementedError
 
-    def add_torrent_url(self, url: str, category: str, tags: str, rename: str) -> str:
+    def add_torrent_url(
+        self,
+        url: str,
+        category: str,
+        tags: str,
+        rename: str,
+        save_path: str = "",
+    ) -> str:
         raise NotImplementedError
 
     def add_torrent_file(
@@ -107,7 +114,13 @@ class SiteDriver:
     def test_connection(self) -> dict[str, Any]:
         raise NotImplementedError
 
-    def search(self, keyword: str, page: int = 1, page_size: int = 10) -> dict[str, Any]:
+    def search(
+        self,
+        keyword: str,
+        page: int = 1,
+        page_size: int = 10,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
         raise NotImplementedError
 
     def get_torrent(self, torrent_id: str) -> dict[str, Any]:
@@ -126,4 +139,31 @@ class SiteDriver:
         raise NotImplementedError
 
     def normalize_torrent(self, torrent_id: str, details: dict[str, Any]) -> TorrentCandidate:
+        raise NotImplementedError
+
+
+class MagicDriver:
+    """Site-specific interface for magic value farming."""
+
+    def get_magic_bonus(self) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def get_user_torrents(self, page: int = 1, page_size: int = 200) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def search_magic_candidates(
+        self,
+        discount: str,
+        page: int = 1,
+        page_size: int = 200,
+    ) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def get_torrent(self, torrent_id: str) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def get_download_url(self, torrent_id: str) -> str:
+        raise NotImplementedError
+
+    def torrent_candidate(self, torrent_id: str, details: dict[str, Any]) -> TorrentCandidate:
         raise NotImplementedError

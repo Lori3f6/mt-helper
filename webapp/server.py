@@ -45,6 +45,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             if route == "/api/brush/status":
                 self._send_json(self.backend.brush_status())
                 return
+            if route == "/api/magic/status":
+                self._send_json(self.backend.magic_status())
+                return
             if route == "/api/brush/logs":
                 query = parse_qs(parsed.query)
                 page = self._int_query(query, "page", 1)
@@ -62,7 +65,8 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 query = parse_qs(parsed.query)
                 page = self._int_query(query, "page", 1)
                 page_size = self._int_query(query, "page_size", 20)
-                self._send_json(self.backend.list_tasks(page, page_size))
+                group = query.get("group", [""])[0]
+                self._send_json(self.backend.list_tasks(page, page_size, group))
                 return
             if route == "/api/search":
                 query = parse_qs(parsed.query)
@@ -98,6 +102,28 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/brush/migrate-category":
                 self._send_json(self.backend.migrate_brush_category(str(payload.get("category", ""))))
+                return
+            if parsed.path == "/api/magic/start":
+                self._send_json(self.backend.start_magic())
+                return
+            if parsed.path == "/api/magic/stop":
+                self._send_json(self.backend.stop_magic())
+                return
+            if parsed.path == "/api/magic/trigger":
+                self._send_json(self.backend.trigger_magic())
+                return
+            if parsed.path == "/api/magic/refresh":
+                self._send_json(self.backend.refresh_magic())
+                return
+            if parsed.path == "/api/magic/add/preview":
+                self._send_json(self.backend.preview_manual_magic(str(payload.get("id", ""))))
+                return
+            if parsed.path == "/api/magic/add":
+                self._send_json(self.backend.add_manual_magic(
+                    str(payload.get("id", "")),
+                    str(payload.get("confirmation_token", "")),
+                    str(payload.get("mode", "keep")),
+                ))
                 return
             if parsed.path.startswith("/api/test/"):
                 service = parsed.path.removeprefix("/api/test/")

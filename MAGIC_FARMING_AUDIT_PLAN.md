@@ -3,23 +3,26 @@
 
 ## 1. 文档用途
 
-本文记录刷魔功能的计算依据、接口证据、数字参数、候选选择策略、数据库设计、后台调度、页面结构和验收条件，供实现前后审计。
+本文记录当前 M-Team 刷魔功能的计算依据、接口证据、数字参数、候选选择策略、数据库设计、后台调度、页面结构和验收条件，供实现和审计。
 
-本文只描述设计和实现计划，不表示刷魔功能已经完成。
+当前代码已经实现 M-Team 刷魔的快照读取、公式估算、候选缓存、qBittorrent 添加、目标暂停和恢复、未完成任务清理、空间限制、SQLite 对账和网页看板。本文中的“计划”保留设计决策和验收数字；实现状态以代码和测试为准。
 
 本文中的站点规则、实时观测值和本项目设计参数分开记录。截图或接口直接给出的数值属于站点依据；停止余量、缓存时长、批次上限和冷却时长属于本项目的初始设计值，必须通过只读运行和测试调整。
 
-本次修订采纳 audit_1.md 中关于候选可达性、目标语义、状态机、API 请求和 qBittorrent 对账的有效意见，并保留其中未经证实的部分作为待验证假设。
+本次修订采纳 audit_1.md 中关于候选可达性、目标语义、状态机、API 请求和 qBittorrent 对账的有效意见。audit_1.md 中把“密度优先”作为原方案前提的判断与原方案排序顺序不一致，因此本实现保留最小种子大小设置，不额外强制 1 GB 门槛，并按绝对贡献优先选择候选。
 
 已确认的范围如下：
 
-- 刷魔任务和刷流任务共用 qBittorrent 总任务数上限、磁盘空间上限、保存路径、种子文件目录和 M-Team 请求间隔。
+- 当前站点是 M-Team，当前 BT 客户端是 qBittorrent。驱动接口为后续站点和 BT 客户端保留扩展点，但本次功能只注册这两个驱动。
+- 刷魔任务和刷流任务共用 qBittorrent 总任务数上限、qBittorrent 所在磁盘的物理剩余空间下限、保存路径、种子文件目录和 M-Team 请求间隔。
+- 刷魔和刷流的逻辑任务空间上限分别保存。刷魔使用 magic.max_space_gb，刷流使用 brush.max_space_gb；这两个值不合并。
 - qBittorrent 总任务数上限统计全部任务，包括用户手动添加的任务。
 - 自动暂停、迁移、删除只作用于 SQLite 中明确标记为本项目自动添加的任务。
 - 用户手动添加的 M-Team 任务不纳入本项目的自动管理范围，但网站返回的实际做种数据会参与魔力值判断。
 - 刷魔任务优先使用 M-Team 返回的免费种子。
 - 刷魔目标滑条范围为 0 到 45，步长为 1，默认值为 42。
 - 网站返回的魔力值结果是目标判断依据，本地公式只用于候选排序、目标预估和差异分析。
+- 刷魔不使用刷流的上传增量、上传人数/做种人数比例和最低保种时间删除条件。
 - 运行时设置文件 tmp/web_settings.json 属于测试运行数据，不在本计划或后续清理操作中删除。
 
 ## 2. 截图公式核对结论
@@ -136,18 +139,23 @@ M-Team 的 formulaParams.count 是网站参与魔力值计算的做种数。实�
 ```text
 qbt_total_tasks = qBittorrent 当前任务总数
 site_seed_count = M-Team formulaParams.count
+qbt_free_space_bytes = qBittorrent 当前物理剩余空间
+magic_used_bytes = SQLite 中仍在 qBittorrent 的刷魔任务种子总大小
 ```
 
 新增条件为：
 
 ```text
 qbt_total_tasks < common.max_total_tasks
-available_disk_gb >= common.min_free_space_gb
+qbt_free_space_bytes - candidate_size_bytes >= common.min_free_space_bytes
+magic_used_bytes + candidate_size_bytes <= magic.max_space_bytes
 fresh_site_snapshot = true
 magic_controller_state = FILLING
 ```
 
 site_final_bs 的阈值判断由第 13.2 节状态机统一处理，不能在这里再增加一个独立的 site_final_bs 条件。B_count 只用于公式目标估算，不能作为新增许可条件。
+
+magic.max_space_gb 为 0 时不启用刷魔逻辑空间上限。common.min_free_space_gb 是 qBittorrent 所在磁盘的物理安全下限，magic.max_space_gb 不包含用户手动任务的大小；物理空间检查仍然包含用户任务的实际占用。
 
 用户手动添加的任务不由本项目自动管理，但它们如果出现在网站做种数据中，网站返回的 A 和 finalBs 会反映其实际贡献。因此刷魔程序以网站最终值为控制依据，只补足当前网站值距离目标的差额，不把人工任务写入本项目自动任务集合。
 
@@ -427,12 +435,14 @@ density_i = candidate_a_i / max(Si, ε)
 
 ```text
 remaining_slots = max(0, common.max_total_tasks - qbt_total_tasks)
-remaining_space = max(0, available_disk_bytes - common.min_free_space_bytes)
+remaining_physical_space = max(0, qbt_free_space_bytes - common.min_free_space_bytes)
+remaining_magic_space = max(0, magic.max_space_bytes - magic_used_bytes)
 
 选择集合 C，使：
 sum(candidate_a_i for i in C) >= estimated_a_gap
 len(C) <= remaining_slots
-sum(size_bytes_i for i in C) <= remaining_space
+sum(size_bytes_i for i in C) <= remaining_physical_space
+sum(size_bytes_i for i in C) <= remaining_magic_space
 ```
 
 实现初期可以使用带约束的贪心算法，并在选择结束后检查可达性。长期实现应以“达到估算缺口时总占用空间最小”为主目标，以“任务数最少”为次目标，再以免费剩余时间和候选稳定性排序。若候选集合在任务数或磁盘约束下无法达到估算缺口，页面显示“当前资源不足以达到目标”，不能用大量微型种子填满任务上限。
@@ -448,13 +458,13 @@ sum(size_bytes_i for i in C) <= remaining_space
 
 候选排序和选择顺序：
 
-1. 先排除不能满足剩余任务数和磁盘预算的组合。
-2. 优先选择能够减少 A 缺口的绝对贡献 candidate_a_i。
-3. 在预计绝对贡献相近时，选择 density_i 较高的候选。
-4. 在收益相近时，优先选择免费剩余时间更长的候选。
-5. 最后以文件大小升序稳定排序。
+1. 排除不能满足剩余任务数、物理空间和刷魔逻辑空间预算的候选。
+2. 优先选择 candidate_a_i 较高的候选，避免小种子占满任务名额后仍无法达到目标。
+3. 预计绝对贡献相近时，再比较 density_i。
+4. 收益相近时，优先选择免费剩余时间更长的候选。
+5. 最后以文件大小和 M-Team ID 稳定排序。
 
-若两个候选的预计贡献密度差异小于 5%，优先选择较小文件。5% 是本项目的排序阈值，不是 M-Team 站点规则。
+当前代码使用带每轮新增上限的贪心选择，不承诺求出全局最小空间组合。候选不足时先添加已选候选，下一次 M-Team 快照再重新评估。5% 密度差异不作为硬性过滤条件。
 
 ### 7.3 是否应大量选择很老的小种子
 
@@ -492,12 +502,25 @@ ceil(10000 / 200) = 50 页
 
 不能只固定读取 CREATED_DATE DESC 的第 1 页，因为最新种子的 Ti 接近 0，时间因子很低。建议采用两级候选池：
 
-- 每个 180 秒周期读取每种折扣的第 1 页，用于发现刚进入免费状态的种子。
+- 每个 300 秒周期读取每种折扣的第 1 页，用于发现刚进入免费状态的种子。
 - 每个 900 秒周期为每种折扣轮换读取一个历史页。历史页从 1、10、25、50 等页码中按 totalPages 截断后轮换；实际页数不足时回到第 1 页。
 
 上述页码是初始采样点，不是站点规则。若接口返回 lastId 游标，应优先使用游标并保存游标位置。用户手动刷新候选时可以继续分页，但仍受请求间隔限制。
 
 实测站点返回的 SEEDERS 排序可能不完全稳定，因此服务端必须根据详情中的做种人数、下载人数、大小、发布时间和折扣状态重新排序，不能直接使用响应顺序。
+
+读取当前用户做种列表使用 M-Team 的 `UserTorrentSearch` 请求体：
+
+```json
+{
+  "pageNumber": 1,
+  "pageSize": 200,
+  "userid": 账号资料中的 id,
+  "type": "SEEDING"
+}
+```
+
+账号资料由 `api/member/profile` 返回，用户编号取 `data.id`。做种列表的每条记录位于 `data.data[].torrent`，种子 ID、大小和发布时间分别取 `torrent.id`、`torrent.size`、`torrent.createdDate`，做种人数和下载人数取 `torrent.status.seeders` 与 `torrent.status.leechers`。
 
 每轮刷魔默认预算：
 
@@ -529,6 +552,9 @@ ceil(10000 / 200) = 50 页
 | common.free_remaining_hours | 8 | 小时，非负数 | 未完成任务的免费剩余时间保护线 |
 | common.incomplete_timeout_hours | 8 | 小时，或引用免费剩余时间 | 未完成任务最长时间 |
 | common.stall_dl_timeout_minutes | 0 | 分钟，0 表示关闭 | 下载无有效进展时的删除超时 |
+| common.stall_dl_cooldown_hours | 8 | 小时，0 表示关闭 | stallDL 删除后，同一 M-Team 种子再次收录前的冷却时间 |
+| common.delete_unfinished_not_free | true | 开关 | 未完成任务失去免费优惠后删除 |
+| common.log_retention_days | 30 | 天，0 表示不自动清除 | 刷流日志、刷魔快照、动作和指标的保留时间 |
 | common.qbit_healthy_empty_confirmations | 3 | 次 | 健康空任务列表清理已有记录前的确认次数 |
 
 “与免费剩余时间相同”应保存为引用关系，不复制数值。修改 common.free_remaining_hours 后，引用该设置的未完成任务超时会使用新值。
@@ -572,7 +598,8 @@ common.max_total_tasks 是新增的全部任务上限，不等同于现有的 br
 | magic.min_torrent_size_gb | 0.01 | GB | 刷魔候选最小大小，约为 10 MB 级别；不等同于持续做种奖励门槛 |
 | magic.max_torrent_size_gb | 150 | GB | 刷魔候选最大大小 |
 | magic.allow_2x_free | true | 开关 | 是否允许 _2X_FREE |
-| magic.max_add_per_cycle | 10 | 个 | 每轮最多新增刷魔任务 |
+| magic.max_add_per_cycle | 10 | 个 | 每轮最多新增刷魔任务，0 表示本轮不新增 |
+| magic.max_delete_per_cycle | 5 | 个 | 每轮最多删除或暂停刷魔任务，0 表示不限 |
 | magic.max_details_per_cycle | 5 | 个 | 每轮最多读取候选详情 |
 | magic.max_site_snapshot_age_seconds | 600 | 秒 | 超过该时间不允许新增 |
 | magic.transient_failure_retry_seconds | 300 | 秒 | 临时网络或上游错误的最短重试时间 |
@@ -580,8 +607,12 @@ common.max_total_tasks 是新增的全部任务上限，不等同于现有的 br
 | magic.stop_margin_bonus | 0.5 | 魔力值/小时 | 达到目标加成后停止新增 |
 | magic.resume_gap_bonus | 1.0 | 魔力值/小时 | 低于目标该差值后重新补足 |
 | magic.excess_pause_margin_bonus | 1.0 | 魔力值/小时 | 超出目标该余量后进入暂停评估 |
+| magic.snapshot_interval_seconds | 300 | 秒 | 读取 M-Team 魔力快照的周期 |
+| magic.candidate_refresh_seconds | 300 | 秒 | 读取最新免费候选的周期 |
+| magic.history_candidate_interval_seconds | 900 | 秒 | 轮换读取历史免费候选页的周期 |
+| magic.max_space_gb | 100 | GB，0 表示不限制 | 刷魔任务逻辑空间上限 |
 
-刷魔没有独立任务数量上限，和刷流共同受 common.max_total_tasks、common.min_free_space_gb、通用请求间隔和保存路径限制。
+刷魔没有独立任务数量上限，和刷流共同受 common.max_total_tasks、common.min_free_space_gb、通用请求间隔和保存路径限制。刷魔仍有独立的 magic.max_space_gb 逻辑空间上限。
 
 magic.target_bonus 的推荐工作区间是 40 到 45；0 到 39 是节省资源的低目标区，0 只表示不自动补足，不表示删除已有任务。目标值是网站最终每小时值，页面应同时显示公式基础值和做种数奖励，避免把 A_target 表误解为最终目标。
 
@@ -595,7 +626,7 @@ magic.target_bonus 的推荐工作区间是 40 到 45；0 到 39 是节省资源
 | 自动任务状态和删除条件检查 | 60 秒 | 仅检查本项目自动任务 |
 | 刷魔本地目标、磁盘和超量检查 | 60 秒 | magic.enabled=true |
 | 刷流候选刷新 | 120 秒 | brush.enabled=true |
-| M-Team 魔力值和候选搜索 | 180 秒 | magic.enabled=true |
+| M-Team 魔力值和候选搜索 | 300 秒 | magic.enabled=true |
 | 历史候选页轮换 | 900 秒 | 每种折扣轮换一个历史页 |
 | 历史候选缓存保留 | 86400 秒 | 仅用于低频历史候选 |
 | 网页 qBittorrent 列表 | 3 秒 | 页面可见时 |
@@ -607,7 +638,9 @@ M-Team 请求必须在同一个带锁的后台队列中串行执行。网页刷�
 
 ### 12.2 快照过期策略
 
-M-Team 魔力接口成功快照超过 600 秒未更新时，刷魔后台暂停新增。页面显示快照时间和暂停原因。
+M-Team 魔力接口成功响应后保存一条快照。用户做种列表完整读取时，快照 source_status 为 success；只拿到魔力接口或做种列表分页中断时，source_status 为 partial。partial 快照可以在页面展示，但刷魔后台不据此新增任务。
+
+M-Team 魔力快照超过 600 秒未更新时，刷魔后台暂停新增。页面显示快照时间和暂停原因。
 
 M-Team 请求失败时：
 
@@ -629,7 +662,7 @@ M-Team 请求失败时：
 4. 读取候选详情，计算 candidate_a_i 和密度。
 5. 每次新增前重新检查总任务数和磁盘空间。
 6. 将任务下载到通用保存路径，设置刷魔分类和标签。
-7. qBittorrent 添加成功后写入 SQLite，origin=magic。
+7. qBittorrent 添加成功后写入 magic_torrents。该表记录本项目对刷魔任务的所有权。
 8. 保存 M-Team 种子 ID、qBittorrent hash、添加时间、网站发布时间、大小、折扣和添加原因。
 
 ### 13.2 达到目标和补足状态机
@@ -681,29 +714,42 @@ site_final_bs > target_bonus + excess_pause_margin_bonus
 
 ## 14. SQLite 设计
 
-现有 brush_torrents、brush_meta 和 brush_torrent_metrics 表继续复用。只新增字段和表，不删除现有运行记录。
+刷流继续使用原有的刷流表和日志表。刷魔使用独立表，表记录本身表示本项目对刷魔任务的所有权；分类、标签和任务名只作为 qBittorrent 参数，不用于推断所有权。两套功能共用同一个 SQLite 文件，互不复用任务状态字段。
 
-### 14.1 brush_torrents 增加字段
+### 14.1 magic_torrents
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| origin | TEXT | brush 或 magic；旧记录迁移时默认为 brush，并标记待确认 |
-| mteam_created_at | TEXT | 网站发布时间，ISO 8601 UTC |
+| mteam_id | TEXT PRIMARY KEY | M-Team 种子 ID |
+| qbit_hash | TEXT | qBittorrent hash，优先用于对账 |
+| name | TEXT | 添加时使用的任务名 |
+| category | TEXT | 当前记录的分类 |
+| tags | TEXT | 添加时使用的标签 |
+| size_bytes | INTEGER | 种子总大小，按逻辑空间预算统计 |
+| discount | TEXT | 添加时记录的优惠类型 |
 | free_end_at | TEXT | 免费结束时间，可为空 |
-| last_seeders | INTEGER | 最近一次网站做种人数 |
-| last_leechers | INTEGER | 最近一次网站下载人数 |
-| last_site_a | REAL | 最近一次网站返回的 A |
-| estimated_a | REAL | 本地估算贡献 |
+| mteam_created_at | TEXT | 网站发布时间，ISO 8601 UTC |
+| seeders | INTEGER | 最近一次 M-Team 做种人数 |
+| leechers | INTEGER | 最近一次 M-Team 下载人数 |
+| candidate_a | REAL | 添加前的预计 A 贡献 |
+| density | REAL | 预计单位 GiB 的 A 贡献 |
+| local_a | REAL | 最近一次本地公式计算的 A 贡献 |
+| state | TEXT | 最近一次 qBittorrent 状态 |
+| progress | REAL | 最近一次 qBittorrent 进度 |
+| added_at | TEXT | 本地添加时间 |
+| updated_at | TEXT | 本地更新时间 |
+| last_seen_at | TEXT | 最近一次在 qBittorrent 中看到的时间 |
 | pause_source | TEXT | none、manual 或 target |
-| last_site_snapshot_id | INTEGER | 最近一次使用的网站快照 |
+| last_site_snapshot_id | INTEGER | 最近一次更新网站统计的快照 ID |
 | last_action_id | TEXT | 最近一次自动动作 |
 | last_action_reason | TEXT | 最近一次自动动作原因 |
+| added_snapshot_seq | INTEGER | 添加时使用的网站快照序号 |
 
-qbit_hash 仍是任务对账的首要身份。名称中的 M-Team ID 只作为旧记录没有 qbit_hash 时的临时恢复线索，不能作为长期唯一身份。
+qbit_hash 是任务对账的首要身份。只有刚添加且尚未从 qBittorrent 读回 hash 的记录，才允许用精确任务名和 M-Team ID 前缀作临时恢复线索。
 
 ### 14.2 magic_snapshots
 
-每次成功读取魔力接口保存一条快照：
+每次成功解析 M-Team 魔力接口保存一条快照。做种列表分页失败时也保存远端值，但 source_status 为 partial。
 
 ```text
 id
@@ -719,6 +765,15 @@ formula_target_b_estimate
 target_a_estimate
 a_gap_estimate
 pending_a
+local_a
+local_final_bs
+a_delta
+final_delta
+local_valid_count
+local_invalid_count
+source_status
+formula_params_json
+raw_json
 ```
 
 字段规则：
@@ -733,6 +788,7 @@ pending_a
 - target_a_estimate 是由 formula_target_b_estimate 反推得到的 A 估计。
 - a_gap_estimate 是 max(0, target_a_estimate - site_a) 的估计结果。
 - pending_a 是本项目新增但网站尚未确认反映的预计贡献。
+- source_status 为 success 时，远端魔力和用户做种列表均完成读取；partial 只用于显示和差异分析，不能允许新增任务。
 
 snapshot_seq 只有在成功取得新的 M-Team 响应时递增。60 秒本地检查可以读取最近快照，但不能把同一 snapshot_seq 当成两个独立样本。
 
@@ -752,6 +808,7 @@ estimated_delta_a
 wait_until
 status
 finished_at
+message
 reason
 ```
 
@@ -773,27 +830,50 @@ leechers
 candidate_a_estimate
 density
 last_checked_at
+last_checked_unix
 search_kind
 cooldown_until
+cooldown_until_unix
 failure_reason
 source_page
 predicted_seeders
+raw_json
 ```
 
 search_kind 保存 FREE 或 _2X_FREE。候选缓存过期后重新读取折扣状态和详情。
 
 predicted_seeders 记录候选贡献估算是否采用了“搜索做种人数加一”。failure_reason 用于区分临时网络错误、下载失败、折扣失效和字段不完整，不同原因使用不同冷却时间。
 
-### 14.5 历史和指标保留
+### 14.5 magic_metrics
 
-建议保留：
+每 60 秒为仍在 qBittorrent 中的 magic_torrents 记录一条下载过程样本：
 
-- magic_snapshots 至少 30 天，方便观察目标和网站值变化。
-- brush_torrent_metrics 和刷魔下载指标至少保留到任务删除后 30 天。
+```text
+id, qbit_hash, observed_at, observed_unix, progress,
+downloaded_bytes, uploaded_bytes, download_speed, upload_speed,
+amount_left, state, local_a
+```
+
+stallDL 的判断只比较连续样本中的 downloaded_bytes。最新样本状态必须是 stalledDL，且向前连续样本的下载量保持不变；遇到状态变化、下载量变化或缺少下载量时，连续时间从零计算。
+
+### 14.6 magic_cooldowns
+
+```text
+mteam_id, cooldown_until, cooldown_until_unix, reason, updated_at
+```
+
+因 stallDL 删除的 M-Team 种子按 common.stall_dl_cooldown_hours 写入冷却表。候选失败使用 magic.candidate_failure_cooldown_seconds，候选自身的失败字段保存在 magic_candidates。
+
+### 14.7 历史和指标保留
+
+保留规则如下：
+
+- magic_snapshots、magic_actions 和 magic_metrics 按 common.log_retention_days 保留，默认 30 天。
+- 为了识别 stallDL，实际指标保留期至少为 8 天；stallDL 超时启用且超过 4 天时，保留期覆盖该超时的两倍观察窗口。
+- 刷魔任务记录在删除后移除，删除动作仍保留在 magic_actions。
 - magic_candidates 只保留当前缓存和冷却期记录。
 - 每个自动删除动作至少保留一条原因记录，不能因为清理候选缓存而丢失。
-
-自动任务指标每 60 秒采样一次，不依赖刷流保种条件是否开启。指标至少保存 8 天；如果 stallDL 设置超过 8 天，指标保留期必须自动覆盖该设置的两倍观察窗口。
+- 自动任务指标每 60 秒采样一次，不依赖刷流保种条件是否开启。
 
 ## 15. 页面结构和接口
 
@@ -851,8 +931,8 @@ predicted_seeders 记录候选贡献估算是否采用了“搜索做种人数�
 
 ## 16. 自动管理安全边界
 
-- origin=magic 是自动管理刷魔任务的必要条件。
-- origin=brush 是自动管理刷流任务的必要条件。
+- magic_torrents 中存在对应记录是自动管理刷魔任务的必要条件。
+- brush_torrents 中存在对应记录是自动管理刷流任务的必要条件。
 - 数据库记录缺失时，不能通过分类名、标签或文件名猜测任务属于刷魔或刷流。
 - 用户手动添加的任务即使分类名为“刷魔”，也不自动纳入删除和暂停逻辑。
 - API 返回字段缺失、时间无法解析、免费状态不明或快照过期时，暂停新增。
@@ -884,8 +964,8 @@ predicted_seeders 记录候选贡献估算是否采用了“搜索做种人数�
 - 抽取纯函数，覆盖时间因子、人数因子、A 汇总、B 计算和公式目标估算。
 - 为 T0=4、N0=7、B0=50、L=300 编写查表测试。
 - 增加 SQLite schema 迁移，只新增字段和表。
-- 为刷流和刷魔任务写入明确的 origin。
-- 增加魔力快照和候选缓存。
+- 为刷流和刷魔任务分别建立明确的 SQLite 所有权记录。
+- 增加魔力快照、候选缓存、动作记录和下载指标。
 - 增加 qBittorrent 快照健康状态，空列表不能直接触发清理。
 
 ### 第二阶段：只读接口和页面
@@ -893,17 +973,16 @@ predicted_seeders 记录候选贡献估算是否采用了“搜索做种人数�
 - 接入 mybonus、profile、做种列表和免费搜索。
 - 增加 /api/magic/status、快照和候选接口。
 - 在任务管理页显示刷流、刷魔和其它任务三个分组。
-- 展示网站值、本地估算值和差异，不执行自动新增、暂停或删除。
+- 展示网站值、本地估算值和差异。
 - 展示目标最终值、当前做种数奖励和公式目标估算，避免混淆两种 B。
 
 ### 第三阶段：安全调度
 
 - 实现 60 秒 qBittorrent 对账。
-- 实现 180 秒魔力快照和候选刷新。
+- 实现默认 300 秒魔力快照和候选刷新。
 - 实现目标滞回、站点快照等待、磁盘检查、总任务数检查和请求限流。
 - 实现目标超量与磁盘不足的两套暂停或删除选择策略。
-- 默认保持 magic.enabled=false。
-- 先提供手动触发、日志记录和只读审计结果，再开启自动新增。
+- 默认保持 magic.enabled=false。启用后由网页服务后台执行自动调度。
 
 ### 第四阶段：回归测试
 
@@ -934,8 +1013,9 @@ predicted_seeders 记录候选贡献估算是否采用了“搜索做种人数�
 | 超量暂停余量 | 1.0 |
 | qBittorrent 总任务上限 | 500 |
 | 最低可用磁盘空间 | 80 GB |
+| 刷魔任务逻辑空间上限 | 100 GB，0 表示不限制 |
 | M-Team 请求间隔 | 3 到 5 秒 |
-| M-Team 魔力和候选周期 | 180 秒 |
+| M-Team 魔力和候选周期 | 300 秒 |
 | 历史候选页轮换周期 | 900 秒 |
 | qBittorrent 同步周期 | 60 秒 |
 | 刷流候选周期 | 120 秒 |
@@ -969,9 +1049,9 @@ predicted_seeders 记录候选贡献估算是否采用了“搜索做种人数�
 - qBittorrent 总任务数达到 500 时，后台不新增自动任务。
 - 可用空间低于 80 GB 时，后台不新增刷魔任务。
 - 连续 M-Team 请求间隔至少 3 秒，默认不超过 5 秒。
-- 刷魔后台每 60 秒检查自动任务，每 180 秒读取 M-Team 魔力值。
+- 刷魔后台每 60 秒检查自动任务，每 300 秒读取 M-Team 魔力值。
 - 目标超量控制只使用不同 snapshot_seq 的新快照，不会因同一快照重复暂停任务。
-- 自动管理仅针对 SQLite 中 origin=brush 或 origin=magic 的记录。
+- 自动管理仅针对 SQLite 中 brush_torrents 或 magic_torrents 的记录。
 - 用户删除 qBittorrent 任务后，本地对应记录自动清理。
 - 页面错误信息包含发生时间、追踪编号、错误类型和可选中的错误追踪文本。
 - 审计文件、日志和测试输出不包含任何连接凭据。

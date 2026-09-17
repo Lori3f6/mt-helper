@@ -7,6 +7,8 @@ from unittest.mock import Mock
 
 from webapp.drivers import (
     ClientFactory,
+    MagicDriver,
+    MagicDriverFactory,
     MTeamsDriver,
     QBittorrentDriver,
     SiteFactory,
@@ -18,8 +20,37 @@ class DriverTests(unittest.TestCase):
     def test_factories_create_current_default_drivers(self) -> None:
         qbit = ClientFactory.create({"qbit_url": "http://qbit.test"})
         mteam = SiteFactory.create({"mt_host": "https://mteam.test", "mt_api_key": "key"})
+        magic = MagicDriverFactory.create({"mt_host": "https://mteam.test", "mt_api_key": "key"})
         self.assertIsInstance(qbit, QBittorrentDriver)
         self.assertIsInstance(mteam, MTeamsDriver)
+        self.assertIsInstance(magic, MagicDriver)
+
+    def test_mteam_magic_driver_uses_mteam_endpoints(self) -> None:
+        driver = MTeamsDriver({"mt_host": "https://mteam.test", "mt_api_key": "key"})
+        driver._request = Mock(side_effect=[
+            {"message": "SUCCESS"},
+            {"message": "SUCCESS", "data": {"id": "123"}},
+            {"message": "SUCCESS"},
+        ])
+
+        driver.get_magic_bonus()
+        driver.get_user_torrents(2, 50)
+
+        self.assertEqual(
+            driver._request.call_args_list[0].args,
+            ("api/tracker/mybonus", {}),
+        )
+        self.assertEqual(
+            driver._request.call_args_list[1].args,
+            ("api/member/profile", {}),
+        )
+        self.assertEqual(
+            driver._request.call_args_list[2].args,
+            (
+                "api/member/getUserTorrentList",
+                {"pageNumber": 2, "pageSize": 50, "userid": 123, "type": "SEEDING"},
+            ),
+        )
 
     def test_mteam_supports_50_percent_discount_mapping(self) -> None:
         self.assertEqual(MTeamsDriver.discount_multipliers("PERCENT_50"), (0.5, 1.0))

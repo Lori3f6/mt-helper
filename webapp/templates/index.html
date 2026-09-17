@@ -15,7 +15,9 @@
     <nav class="nav" aria-label="主导航">
       <button class="nav-button active" data-view="tasks">任务管理</button>
       <button class="nav-button" data-view="search">M-Team 搜索</button>
+      <button class="nav-button" data-view="common-settings">通用设置</button>
       <button class="nav-button" data-view="brush-settings">刷流设置</button>
+      <button class="nav-button" data-view="magic-settings">刷魔设置</button>
       <button class="nav-button" data-view="connection-settings">连接设置</button>
     </nav>
   </header>
@@ -38,6 +40,79 @@
         <div><strong>刷流服务</strong><span id="brush-status-text" class="task-meta">正在读取状态…</span></div>
         <span id="brush-count" class="task-meta"></span>
       </div>
+      <section class="magic-dashboard panel" id="magic-dashboard">
+        <div class="section-heading subsection-heading">
+          <div>
+            <h2>刷魔看板</h2>
+            <p>用网站最终值控制补足，用本地公式估算差异。</p>
+          </div>
+          <div class="actions">
+            <button class="button magic-start" id="start-magic">开始刷魔</button>
+            <button class="button magic-stop" id="stop-magic">停止刷魔</button>
+            <button class="button secondary" id="refresh-magic">刷新刷魔</button>
+          </div>
+        </div>
+        <div class="magic-state-line"><strong>服务状态</strong><span id="magic-status-text" class="task-meta">正在读取状态…</span></div>
+        <div class="magic-metrics" id="magic-metrics">
+          <div><span>网站最终值</span><strong id="magic-remote-final">—</strong></div>
+          <div><span>本地估算值</span><strong id="magic-local-final">—</strong></div>
+          <div><span>差异</span><strong id="magic-final-delta">—</strong></div>
+          <div><span>网站公式基础值</span><strong id="magic-formula-b">—</strong></div>
+          <div><span>网站做种奖励</span><strong id="magic-count-b">—</strong></div>
+          <div><span>网站 A</span><strong id="magic-site-a">—</strong></div>
+          <div><span>本地 A</span><strong id="magic-local-a">—</strong></div>
+          <div><span>目标 A</span><strong id="magic-target-a">—</strong></div>
+          <div><span>A 缺口</span><strong id="magic-a-gap">—</strong></div>
+          <div><span>网站做种数</span><strong id="magic-site-count">—</strong></div>
+          <div><span>自动任务数</span><strong id="magic-task-count">—</strong></div>
+        </div>
+        <div class="magic-meta-line" id="magic-snapshot-meta">尚未读取网站快照。</div>
+        <div class="magic-replacement-summary" id="magic-replacement-summary" hidden>
+          <span>替换预留：<strong id="magic-replacement-reserve">—</strong></span>
+          <span>可替换空间：<strong id="magic-replacement-capacity">—</strong></span>
+          <span>待验证：<strong id="magic-replacement-pending">0</strong></span>
+        </div>
+        <div class="notice" id="magic-status-notice" hidden></div>
+        <div class="section-heading subsection-heading magic-candidates-heading">
+          <div>
+            <h3>候选任务</h3>
+            <p>仅显示当前可用、按预计 A 排序靠前的 20 个候选，点击表头可排序。</p>
+          </div>
+          <span id="magic-candidate-count" class="task-meta"></span>
+        </div>
+        <div class="magic-candidate-toolbar">
+          <label>手动添加 M-Team 种子 ID
+            <input id="magic-manual-id" type="text" inputmode="numeric" pattern="[0-9]+" placeholder="输入数字 ID">
+          </label>
+          <button class="button secondary" id="add-manual-magic" type="button">添加到刷魔</button>
+          <span class="task-meta">手动添加跳过自动候选过滤，仍受任务数、磁盘安全下限和刷魔空间上限限制。</span>
+        </div>
+        <div class="table-wrap">
+          <table class="magic-candidates-table">
+            <thead data-sort-table="magic-candidates">
+              <tr>
+                <th data-sort-key="name">任务</th>
+                <th data-sort-key="age_weeks">做种时间（周）</th>
+                <th data-sort-key="seeders">做种人数</th>
+                <th data-sort-key="leechers">下载人数</th>
+                <th data-sort-key="candidate_a_estimate">预计 A</th>
+                <th data-sort-key="density">空间效率</th>
+                <th data-sort-key="size_bytes">大小</th>
+                <th data-sort-key="discount_end_at">免费结束</th>
+                <th data-sort-key="status">状态</th>
+              </tr>
+            </thead>
+            <tbody id="magic-candidates-body">
+              <tr><td colspan="9" class="empty">暂无候选。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="pager magic-candidate-pager">
+          <button class="button secondary" id="magic-candidate-prev" type="button">上一页</button>
+          <span id="magic-candidate-page">第 0 / 0 页</span>
+          <button class="button secondary" id="magic-candidate-next" type="button">下一页</button>
+        </div>
+      </section>
       <div class="account-info panel" id="account-info" hidden>
         <span class="account-info-label">账号信息</span>
         <div class="account-info-values" id="account-info-values"></div>
@@ -78,6 +153,35 @@
             </tr>
           </thead>
           <tbody id="brush-tasks-body">
+            <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="section-heading subsection-heading">
+        <div>
+          <h2>刷魔任务</h2>
+          <p>由刷魔服务记录的任务。</p>
+        </div>
+        <span id="magic-task-count-table" class="task-meta"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead data-sort-table="magic">
+            <tr>
+              <th data-sort-key="name">任务</th>
+              <th data-sort-key="score">本地贡献 A</th>
+              <th data-sort-key="state">状态</th>
+              <th data-sort-key="progress">进度</th>
+              <th data-sort-key="size">大小</th>
+              <th data-sort-key="upspeed">上传速度</th>
+              <th data-sort-key="dlspeed">下载速度</th>
+              <th data-sort-key="uploaded">累积上传</th>
+              <th data-sort-key="downloaded">累积下载</th>
+              <th data-sort-key="category">分类</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="magic-tasks-body">
             <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
           </tbody>
         </table>
@@ -180,6 +284,57 @@
       </div>
     </section>
 
+    <section class="view" id="view-common-settings" hidden>
+      <form id="common-settings-form" class="settings-form">
+        <div class="section-heading">
+          <div>
+            <h2>通用设置</h2>
+            <p>刷流和刷魔共同使用这些资源和请求参数。</p>
+          </div>
+        </div>
+
+        <fieldset>
+          <legend>qBittorrent 资源</legend>
+          <div class="grid two">
+            <label>全部任务数上限<input name="common_max_total_tasks" type="number" min="1" step="1" value="500"></label>
+            <label>剩余空间下限（GB）<input name="common_min_free_space_gb" type="number" min="0" step="any" value="80"></label>
+            <label>自动任务保存路径<input name="common_save_path" type="text" value="/downloads" placeholder="例如：/downloads"></label>
+            <label>种子文件目录<input name="common_torrent_dir" type="text" placeholder="本地目录"></label>
+            <label>空任务列表确认次数<input name="common_qbit_healthy_empty_confirmations" type="number" min="1" max="10" step="1" value="3"></label>
+          </div>
+          <p class="field-help">全部任务数包含用户手动添加的任务。刷流和刷魔只管理各自记录在 SQLite 中的自动任务。剩余空间下限保护 qBittorrent 所在磁盘，刷流和刷魔的任务空间上限仍分别设置。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>M-Team 请求</legend>
+          <div class="grid two">
+            <label>最小请求间隔（秒）<input name="common_api_delay_min_seconds" type="number" min="0" step="any" value="3"></label>
+            <label>最大请求间隔（秒）<input name="common_api_delay_max_seconds" type="number" min="0" step="any" value="5"></label>
+          </div>
+          <p class="field-help">连续 M-Team 请求之间随机等待设定范围内的时间。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>未完成任务</legend>
+          <div class="grid two">
+            <label>免费剩余时间（小时）<input name="common_free_remaining_hours" type="number" min="0" step="1" value="8"></label>
+            <label>未完成任务超时（小时）<input name="common_incomplete_timeout_hours" type="number" min="0" step="1" value="8"></label>
+            <label>stallDL 连续时间（分钟）<input name="common_stall_dl_timeout_minutes" type="number" min="0" step="1" value="0" placeholder="0 表示关闭"></label>
+            <label>stallDL 删除后冷却（小时）<input name="common_stall_dl_cooldown_hours" type="number" min="0" step="1" value="8" placeholder="0 表示关闭"></label>
+            <label>日志保留时间（天）<input name="common_log_retention_days" type="number" min="0" step="1" value="30" placeholder="0 表示不自动清除"></label>
+          </div>
+          <label class="check"><input name="common_incomplete_timeout_same_as_free_time" type="checkbox" checked> 未完成任务超时与免费剩余时间相同</label>
+          <label class="check"><input name="common_delete_unfinished_not_free" type="checkbox" checked> 未完成且失去免费优惠时删除</label>
+          <p class="field-help">勾选“相同”后，未完成任务使用免费剩余时间作为超时值。免费结束时间已记录的任务按该时间判断，缺失时按加入时间计算。0 表示关闭对应检查。</p>
+        </fieldset>
+
+        <div class="form-actions">
+          <button class="button primary" type="submit">保存通用设置</button>
+          <span id="settings-status-common" class="settings-status test-result"></span>
+        </div>
+      </form>
+    </section>
+
     <section class="view" id="view-connection-settings" hidden>
       <form id="connection-settings-form" class="settings-form">
         <div class="section-heading">
@@ -247,15 +402,11 @@
           <div class="grid two">
             <label class="check"><input name="brush_enabled" type="checkbox"> 启用后台刷流</label>
             <label>运行间隔（秒）<input name="brush_interval_seconds" type="number" min="30" step="1" value="120"></label>
-            <label>日志保留时间（天）<input name="brush_log_retention_days" type="number" min="0" step="1" value="30" placeholder="默认 30，0 表示不自动清除"></label>
             <label>刷流分类<input name="brush_category" type="text" placeholder="默认：刷流"></label>
             <label>刷流标签<input name="brush_tags" type="text" placeholder="多个标签用逗号分隔"></label>
-            <label>qBittorrent 保存路径<input name="brush_save_path" type="text" placeholder="例如：/downloads"></label>
-            <label>种子文件目录<input name="brush_torrent_dir" type="text" placeholder="本地目录"></label>
             <label>刷流任务空间最大占用（GB）<input name="brush_max_space_gb" type="number" min="0" step="any" value="100" placeholder="默认 100，0 表示不限制"></label>
-            <label>刷流可用空间下限（GB）<input name="brush_disk_space_limit_gb" type="number" min="0" step="any" value="0" placeholder="0 表示不限制"></label>
           </div>
-          <p class="field-help">「刷流任务空间最大占用」按刷流种子的总大小计算。「刷流可用空间下限」按 qBittorrent 剩余空间加回用户任务已占用的逻辑空间，再扣除未完成刷流任务还需要的空间计算。用户任务不计入刷流预算。两条同时生效，任何一条越线都会先按收益分淘汰已完成的刷流任务，再考虑新增。两条都填 0 表示不做限制。</p>
+          <p class="field-help">刷流任务空间上限按刷流种子的总大小计算。通用设置中的剩余空间下限也会生效，用户任务不计入刷流预算。</p>
           <div class="brush-actions">
             <button type="button" class="button secondary" id="migrate-brush-category">迁移现有刷流任务到此分类</button>
             <span class="task-meta">修改分类设置后执行，已删除的任务不会迁移。</span>
@@ -267,18 +418,11 @@
           <div class="grid two">
             <label>最小种子大小（GB）<input name="brush_min_torrent_size_gb" type="number" min="0" step="any" value="0.1"></label>
             <label>最大种子大小（GB）<input name="brush_max_torrent_size_gb" type="number" min="0" step="any" value="150"></label>
-            <label>免费剩余时间（小时）<input name="brush_seed_free_time_hours" type="number" min="0" step="1" value="8"></label>
             <label>发布时间范围（小时）<input name="brush_seed_publish_before_hours" type="number" min="1" step="1" value="24"></label>
-            <label>未完成任务超时（小时）<input name="brush_incomplete_timeout_hours" type="number" min="0" step="1" value="8"></label>
             <label>下载者/做种者最低比例<input name="brush_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="1"></label>
             <label>刷流未完成任务数上限<input name="brush_max_unfinished_downloads" type="number" min="0" step="1" value="500"></label>
-            <label>API 最小请求间隔（秒）<input name="brush_api_request_delay_min" type="number" min="0" step="any" value="3"></label>
-            <label>API 最大请求间隔（秒）<input name="brush_api_request_delay_max" type="number" min="0" step="any" value="5"></label>
           </div>
-          <label class="check"><input name="brush_incomplete_timeout_same_as_free_time" type="checkbox"> 未完成任务超时与免费剩余时间相同</label>
-          <p class="field-help">未完成任务达到超时时间仍未完成就删除，即使当前有下载速度。取消勾选后使用上面的单独时长，填 0 表示关闭。</p>
-          <label class="check"><input name="brush_delete_unfinished_not_free" type="checkbox"> 未完成且失去免费优惠时立即删除</label>
-          <p class="field-help">刷流任务还没下载完而免费优惠已经结束时，继续下载会消耗下载量却没有收益，因此直接停止并删除。优惠到期时间在加种时记录；历史任务没有这份数据，服务每 30 分钟查询一批补上，每批最多 15 个，未完成的任务优先。没有 FREE / 2X 免费标记的任务不受影响。</p>
+          <p class="field-help">未完成任务的免费时间、超时和 stallDL 条件在通用设置中配置。</p>
         </fieldset>
 
         <fieldset>
@@ -287,13 +431,11 @@
             <label>下载人数/做种人数低于<input name="brush_retention_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="0" placeholder="0 表示关闭"></label>
             <label>最近一小时上传增量低于（MB）<input name="brush_retention_upload_mb_per_hour" type="number" min="0" step="any" value="0" placeholder="0 表示关闭"></label>
             <label>最小保种时间（小时）<input name="brush_retention_min_seeding_hours" type="number" min="0" step="1" value="0" placeholder="0 表示立即检查"></label>
-            <label>stallDL 连续时间（分钟）<input name="brush_retention_stall_dl_minutes" type="number" min="0" step="1" value="0" placeholder="0 表示关闭"></label>
-            <label>stallDL 删除后再次收录冷却（小时）<input name="brush_retention_stall_dl_cooldown_hours" type="number" min="0" step="1" value="8" placeholder="0 表示关闭"></label>
             <label>最低收益分<input name="brush_score_min" type="number" min="0" step="1" value="0" placeholder="0 表示关闭"></label>
             <label>收益分低于阈值持续（分钟）<input name="brush_score_min_minutes" type="number" min="0" step="1" value="30" placeholder="默认 30，0 表示立即"></label>
             <label>每轮最多按低分删除<input name="brush_max_score_deletes_per_cycle" type="number" min="0" step="1" value="5" placeholder="默认 5，0 表示不限"></label>
           </div>
-          <p class="field-help">未完成任务按超时时间和 stallDL 连续时间检查；完成任务达到最小保种时间后，检查人数比例和上传增量。因 stallDL 删除的种子会在冷却时间内跳过再次收录。</p>
+          <p class="field-help">完成任务达到最小保种时间后，检查人数比例和上传增量。stallDL 条件和删除冷却在通用设置中配置。</p>
           <p class="field-help">候选种子的收益分由做种人数、下载人数和体积预测，用于决定优先添加哪些。已加入的任务另有实测口径：拿它最近一小时的上传量除以体积，得到「每小时每 GB 磁盘产出多少上传」，再比上有产出任务的中位效率。100 分表示中位水平，200 分表示两倍，产出为零就是 0 分。填了「最低收益分」才会启用淘汰：收益分连续低于该值达到「持续」时长后才删除，删除后进入再次收录冷却。数据不足一小时、或者有产出的任务少于 3 个时不打分，这类任务既不显示数字也不会被淘汰。swarm 数据由站点定期刷新，建议持续时长不要低于 30 分钟，并保留每轮删除上限。</p>
 
           <div class="test-line"><span id="brush-settings-status" class="test-result"></span></div>
@@ -305,7 +447,101 @@
         </div>
       </form>
     </section>
+
+    <section class="view" id="view-magic-settings" hidden>
+      <form id="magic-settings-form" class="settings-form">
+        <div class="section-heading">
+          <div>
+            <h2>刷魔设置</h2>
+            <p>刷魔使用独立任务记录和空间预算，目标控制依据网站返回值。</p>
+          </div>
+        </div>
+
+        <fieldset>
+          <legend>基本设置</legend>
+          <div class="grid two">
+            <label class="check"><input name="magic_enabled" type="checkbox"> 启用后台刷魔</label>
+            <label>目标每小时魔力值
+              <input name="magic_target_bonus" type="range" min="0" max="45" step="1" value="42">
+              <output id="magic-target-output">42</output>
+            </label>
+            <label>刷魔分类<input name="magic_category" type="text" value="刷魔"></label>
+            <label>刷魔标签<input name="magic_tags" type="text" value="刷魔"></label>
+            <label>网站快照间隔（秒）<input name="magic_snapshot_interval_seconds" type="number" min="60" step="1" value="300"></label>
+            <label>候选刷新间隔（秒）<input name="magic_candidate_refresh_seconds" type="number" min="60" step="1" value="300"></label>
+            <label>历史候选轮换间隔（秒）<input name="magic_history_candidate_interval_seconds" type="number" min="60" step="1" value="900"></label>
+          </div>
+          <p class="field-help">目标值是 M-Team 返回的每小时最终魔力值。目标为 0 时只读取和显示数据，不自动新增或删除刷魔任务。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>候选条件</legend>
+          <div class="grid two">
+            <label>最小种子大小（GB）<input name="magic_min_torrent_size_gb" type="number" min="0" step="any" value="0.01"></label>
+            <label>最大种子大小（GB）<input name="magic_max_torrent_size_gb" type="number" min="0" step="any" value="150"></label>
+            <label class="check"><input name="magic_allow_2x_free" type="checkbox" checked> 允许 2X 免费</label>
+            <label>每轮最多新增任务<input name="magic_max_add_per_cycle" type="number" min="0" step="1" value="10"></label>
+            <label>每轮最多删除任务<input name="magic_max_delete_per_cycle" type="number" min="0" step="1" value="5" placeholder="0 表示不限"></label>
+            <label>每轮最多读取详情<input name="magic_max_details_per_cycle" type="number" min="0" step="1" value="5"></label>
+            <label>候选失败冷却（秒）<input name="magic_candidate_failure_cooldown_seconds" type="number" min="0" step="1" value="86400"></label>
+          </div>
+          <p class="field-help">候选按预计贡献、单位空间贡献和文件大小排序。刷魔只收录免费和 2X 免费种子。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>资源限制</legend>
+          <div class="grid two">
+            <label>刷魔任务空间上限（GB）<input name="magic_max_space_gb" type="number" min="0" step="any" value="100"></label>
+          </div>
+          <p class="field-help">刷魔任务空间上限只统计刷魔任务。通用设置中的剩余空间下限和全部任务数上限也会生效。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>任务替换</legend>
+          <div class="grid two">
+            <label class="check"><input name="magic_replacement_enabled" type="checkbox"> 自动替换低收益任务</label>
+            <label>替换预留空间（GiB）<input name="magic_replacement_reserve_gb" type="number" min="0" step="any" value="20"></label>
+            <label>最低公式魔力增量<input name="magic_replacement_min_delta_b" type="number" min="0" step="0.01" value="0.05"></label>
+            <label>最低空间效率提升（%）<input name="magic_replacement_min_density_gain" type="number" min="0" max="1000" step="1" value="15"></label>
+            <label>单任务允许增加大小（GiB）<input name="magic_replacement_max_size_delta_gb" type="number" min="0" step="any" value="20"></label>
+            <label>相对旧任务允许增加（%）<input name="magic_replacement_max_size_growth_ratio" type="number" min="0" max="500" step="1" value="50"></label>
+            <label>被替换任务冷却（小时）<input name="magic_replacement_cooldown_hours" type="number" min="0" max="8760" step="1" value="72"></label>
+            <label>验证成功快照数<input name="magic_replacement_verify_snapshots" type="number" min="1" max="3" step="1" value="1"></label>
+            <label>验证超时（秒）<input name="magic_replacement_verify_timeout_seconds" type="number" min="60" max="86400" step="1" value="600"></label>
+          </div>
+          <p class="field-help">自动新增使用空间上限减去预留空间。替换先保留新旧任务，网站连续验证通过后才删除旧任务。每轮最多处理一对。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>状态控制</legend>
+          <div class="grid two">
+            <label>快照最大有效期（秒）<input name="magic_max_site_snapshot_age_seconds" type="number" min="60" step="1" value="600"></label>
+            <label>临时错误重试间隔（秒）<input name="magic_transient_failure_retry_seconds" type="number" min="0" step="1" value="300"></label>
+            <label>达到目标后停止余量<input name="magic_stop_margin_bonus" type="number" min="0" max="45" step="any" value="0.5"></label>
+            <label>低于目标后恢复缺口<input name="magic_resume_gap_bonus" type="number" min="0" max="45" step="any" value="1"></label>
+            <label>超量暂停余量<input name="magic_excess_pause_margin_bonus" type="number" min="0" max="45" step="any" value="1"></label>
+          </div>
+          <p class="field-help">停止和恢复阈值之间保留等待区间。新增任务后要等新的 M-Team 快照，重复读取同一快照不会重复新增。</p>
+        </fieldset>
+
+        <div class="form-actions">
+          <button class="button primary" type="submit">保存刷魔设置</button>
+          <span id="settings-status-magic" class="settings-status test-result"></span>
+        </div>
+      </form>
+    </section>
   </main>
+
+  <dialog id="magic-manual-dialog" class="magic-manual-dialog">
+    <h3>确认添加刷魔任务</h3>
+    <div id="magic-manual-preview" class="magic-manual-preview"></div>
+    <div class="dialog-actions">
+      <button class="button secondary" id="magic-manual-cancel" type="button">取消</button>
+      <button class="button primary" id="magic-manual-confirm" type="button" hidden>确认添加</button>
+      <button class="button secondary" id="magic-manual-cleanup" type="button" hidden>删除预计任务并添加</button>
+      <button class="button primary" id="magic-manual-expand" type="button" hidden>提高上限并添加</button>
+    </div>
+  </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/static/task-sort.js"></script>
