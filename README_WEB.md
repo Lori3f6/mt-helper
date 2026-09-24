@@ -29,7 +29,6 @@ python -m webapp.server
 程序会在发布版目录的 `data/` 中保存运行数据：
 
 - `data/web_settings.json`：网页设置和已保存的连接凭据。
-- `data/http_log_domains.json`：UrlSession 发现的域名和逐请求日志开关。
 - `data/brush_state.sqlite3`：刷流和刷魔任务记录、下载指标、魔力快照、候选缓存、动作、冷却记录和运行日志。
 
 目录和文件需要允许当前用户读写。网页监听地址默认为 `0.0.0.0`，可以在“连接设置”中修改，保存后重启服务才会生效。端口仍可在启动前设置 `WEB_PORT`，也可以直接传入 `--port` 参数。命令行的 `--host` 参数优先于页面设置，环境变量 `WEB_HOST` 只用于生成首次默认值。
