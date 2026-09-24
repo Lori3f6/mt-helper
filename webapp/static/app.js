@@ -563,6 +563,22 @@ async function loadBrushStatus() {
 }
 
 function renderBrushStatus(data) {
+  const qbitError = String(data.qbit_connection_error || "").trim();
+  const qbitBanner = $("#qbit-connection-banner");
+  if (qbitBanner) {
+    qbitBanner.textContent = qbitError;
+    qbitBanner.hidden = !qbitError;
+  }
+  const missingConfiguration = Array.isArray(data.missing_required_configuration)
+    ? data.missing_required_configuration
+    : [];
+  const configBanner = $("#brush-config-banner");
+  if (configBanner) {
+    configBanner.textContent = missingConfiguration.length
+      ? `刷流尚未就绪，请先配置：${missingConfiguration.join("、")}`
+      : "";
+    configBanner.hidden = !missingConfiguration.length;
+  }
   let status;
   if (data.running) {
     status = !data.enabled ? "正在停止" : data.progress_activity === "retention" ? "正在保种检查" : "正在刷流";
@@ -1234,6 +1250,7 @@ async function startBrush() {
     await loadBrushStatus();
   } catch (error) {
     notifyErrorToast(error);
+    await loadBrushStatus();
   }
 }
 

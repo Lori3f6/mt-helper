@@ -1111,6 +1111,8 @@ class BrushService:
             "last_trace_id": "",
             "last_error_type": "",
             "last_traceback": "",
+            "qbit_connection_error": "",
+            "qbit_connection_error_at": "",
         }
         self._cycle_active = False
         self._retention_active = False
@@ -1200,6 +1202,65 @@ class BrushService:
     def _mteam_client(self, values: dict[str, Any]) -> MTeamClient:
         return MTeamClient(values, cancellation=self._current_http_cancellation())
 
+    @staticmethod
+    def missing_required_configuration(values: dict[str, Any]) -> list[str]:
+        required = [
+            ("mt_host", "M-Team API 地址"),
+            ("mt_api_key", "M-Team API key"),
+            ("mt_rss_url_brush", "刷流 RSS 地址"),
+        ]
+        missing = [label for key, label in required if not str(values.get(key, "")).strip()]
+        if not is_qbit_configured(values):
+            missing.insert(0, "qBittorrent WebUI 地址")
+        return missing
+
+    def start_brush(self) -> dict[str, Any]:
+        values = self.settings.load()
+        missing = self.missing_required_configuration(values)
+        if missing:
+            self.set_enabled(False)
+            error = WebAppError("开始刷流前请补全以下必填设置：" + "、".join(missing))
+            error.missing_fields = missing
+            raise error
+        try:
+            qbit = self._qbit_client(values)
+            qbit.test_connection()
+        except Exception as exc:
+            error = self._qbit_connection_failure(exc, "点击开始刷流时的连接检查")
+            self.set_enabled(False)
+            raise error from exc
+        self._clear_qbit_connection_error()
+        return self.set_enabled(True)
+
+    def _qbit_connection_failure(self, exc: Exception, context: str) -> WebAppError:
+        diagnostic = exception_diagnostics(exc)
+        message = (
+            f"{context}失败：无法连接或认证 qBittorrent：{diagnostic['message']}。"
+            "请检查 WebUI 地址、API key 或匿名访问设置。"
+        )
+        self._set_status(
+            qbit_connection_error=message,
+            qbit_connection_error_at=diagnostic["error_at"],
+        )
+        return WebAppError(message, 502)
+
+    def _clear_qbit_connection_error(self) -> None:
+        with self._status_lock:
+            previous = self._status.get("qbit_connection_error", "")
+            updates: dict[str, Any] = {
+                "qbit_connection_error": "",
+                "qbit_connection_error_at": "",
+            }
+            if previous and self._status.get("last_error") == previous:
+                updates.update({
+                    "last_error": "",
+                    "last_error_at": "",
+                    "last_trace_id": "",
+                    "last_error_type": "",
+                    "last_traceback": "",
+                })
+            self._status.update(updates)
+
     def status(self) -> dict[str, Any]:
         with self._status_lock:
             result = dict(self._status)
@@ -1219,6 +1280,9 @@ class BrushService:
             "interval_seconds": int(values.get("brush_interval_seconds", 120)),
             "tracked_count": self.state.count(),
             "scheduler_ready": scheduler_ready,
+            "missing_required_configuration": self.missing_required_configuration(values),
+            "qbit_connection_error": result.get("qbit_connection_error", ""),
+            "qbit_connection_error_at": result.get("qbit_connection_error_at", ""),
             "next_run_in_seconds": (
                 max(0, int(next_brush_at - time.monotonic()))
                 if next_brush_at is not None and scheduler_ready and not cycle_running
@@ -1236,11 +1300,7 @@ class BrushService:
 
     @staticmethod
     def _configuration_complete(values: dict[str, Any]) -> bool:
-        return (
-            bool(str(values.get("mt_api_key", "")).strip())
-            and is_qbit_configured(values)
-            and bool(str(values.get("mt_rss_url_brush", "")).strip())
-        )
+        return not BrushService.missing_required_configuration(values)
 
     def _set_next_brush_at(self, deadline: float | None) -> None:
         with self._status_lock:
@@ -2143,8 +2203,12 @@ class BrushService:
 
         self._set_progress(8, "连接 qBittorrent 并读取任务")
         qbit = self._qbit_client(values)
-        qbit.login()
-        tasks = qbit.tasks()
+        try:
+            qbit.test_connection()
+            tasks = qbit.tasks()
+        except Exception as exc:
+            raise self._qbit_connection_failure(exc, "刷流周期启动时的 qBittorrent 连接检查") from exc
+        self._clear_qbit_connection_error()
         self._check_stopped()
         with self._reconcile_lock:
             brush_hashes = self.state.reconcile(tasks)

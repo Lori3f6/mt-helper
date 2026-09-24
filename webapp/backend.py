@@ -587,7 +587,7 @@ class WebBackend:
         return result
 
     def start_brush(self) -> dict[str, Any]:
-        return self.brush.set_enabled(True)
+        return self.brush.start_brush()
 
     def stop_brush(self) -> dict[str, Any]:
         return self.brush.set_enabled(False)
