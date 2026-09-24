@@ -173,6 +173,14 @@ class AuthManager:
                 raise AuthConfigurationError(
                     "无法读取网页登录验证配置；请修复或备份 data/web_auth.json 后重启"
                 ) from exc
+        # Authentication is opt-in: only a literal JSON true from a saved
+        # configuration may enable the login gate. Invalid/missing values stay off.
+        config["enabled"] = (
+            config.get("enabled") is True
+            and bool(str(config.get("username", "")).strip())
+            and bool(config.get("password_salt"))
+            and bool(config.get("password_hash"))
+        )
         if not isinstance(config.get("passkeys"), list):
             config["passkeys"] = []
         return config
@@ -241,7 +249,7 @@ class AuthManager:
         with self._lock:
             was_enabled = bool(self._config.get("enabled"))
             was_configured = self.configured
-            enabled = bool(payload.get("enabled", self._config.get("enabled", False)))
+            enabled = payload.get("enabled", self._config.get("enabled", False)) is True
             username = str(payload.get("username", self._config.get("username", ""))).strip()
             password = str(payload.get("password", ""))
             if len(username) > 64 or any(ord(char) < 32 for char in username):
