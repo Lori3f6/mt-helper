@@ -1119,7 +1119,6 @@ class BrushService:
             "retention": {"progress_percent": 0, "progress_label": "等待保种检查"},
         }
         self._next_brush_at: float | None = None
-        self._scheduler_ready = False
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -1171,7 +1170,6 @@ class BrushService:
         with self._status_lock:
             result = dict(self._status)
             next_brush_at = self._next_brush_at
-            scheduler_ready = self._scheduler_ready
             cycle_running = self._cycle_active
             retention_running = self._retention_active
             active_activity = "cycle" if cycle_running else "retention" if retention_running else ""
@@ -1180,8 +1178,10 @@ class BrushService:
                 result["progress_activity"] = active_activity
             result["running"] = cycle_running or retention_running
         values = self.settings.load()
+        enabled = bool(values.get("brush_enabled", False))
+        scheduler_ready = enabled and self._configuration_complete(values)
         result.update({
-            "enabled": bool(values.get("brush_enabled", False)),
+            "enabled": enabled,
             "interval_seconds": int(values.get("brush_interval_seconds", 120)),
             "tracked_count": self.state.count(),
             "scheduler_ready": scheduler_ready,
@@ -1200,10 +1200,17 @@ class BrushService:
             progress_activity=activity,
         )
 
-    def _set_next_brush_at(self, deadline: float | None, scheduler_ready: bool) -> None:
+    @staticmethod
+    def _configuration_complete(values: dict[str, Any]) -> bool:
+        return (
+            bool(str(values.get("mt_api_key", "")).strip())
+            and is_qbit_configured(values)
+            and bool(str(values.get("mt_rss_url_brush", "")).strip())
+        )
+
+    def _set_next_brush_at(self, deadline: float | None) -> None:
         with self._status_lock:
             self._next_brush_at = deadline
-            self._scheduler_ready = scheduler_ready
 
     def _set_activity_active(self, activity: str, active: bool) -> None:
         with self._status_lock:
@@ -1336,15 +1343,12 @@ class BrushService:
         last_discount_refresh_at = time.monotonic()
         while not self._stop.is_set():
             values = self.settings.load()
-            mt_ok = bool(str(values.get("mt_api_key", "")).strip())
-            qbit_ok = is_qbit_configured(values)
-            rss_ok = bool(str(values.get("mt_rss_url_brush", "")).strip())
-            config_complete = mt_ok and qbit_ok and rss_ok
+            config_complete = self._configuration_complete(values)
 
             if not bool(values.get("brush_enabled", False)) or not config_complete:
                 self._cycle_stop.set()
                 next_brush_at = 0.0
-                self._set_next_brush_at(None, False)
+                self._set_next_brush_at(None)
                 last_discount_refresh_at = time.monotonic()
                 wait_seconds = 30
             else:
@@ -1352,11 +1356,11 @@ class BrushService:
                 interval = max(30, int(values.get("brush_interval_seconds", 120)))
                 if next_brush_at <= 0:
                     next_brush_at = now
-                self._set_next_brush_at(next_brush_at, True)
+                self._set_next_brush_at(next_brush_at)
                 if now >= next_brush_at:
                     self._run_background_cycle()
                     next_brush_at = time.monotonic() + interval
-                    self._set_next_brush_at(next_brush_at, True)
+                    self._set_next_brush_at(next_brush_at)
 
                 now = time.monotonic()
                 if now - last_discount_refresh_at >= DISCOUNT_REFRESH_INTERVAL_SECONDS:
