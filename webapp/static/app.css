@@ -248,6 +248,7 @@ legend { padding: 0 6px; font-size: 15px; font-weight: 600; }
 .brush-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .test-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .field-help { margin-top: 12px; color: var(--muted); font-size: 12px; }
+.field-help-inline { display: block; margin-top: 6px; line-height: 1.5; }
 .test-result { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .test-result.success { color: #18794e; }
 .test-result.error { color: var(--danger); }

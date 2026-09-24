@@ -344,8 +344,14 @@
           <div class="grid two">
             <label>全部任务数上限<input name="common_max_total_tasks" type="number" min="1" step="1" value="500"></label>
             <label>剩余空间下限（GB）<input name="common_min_free_space_gb" type="number" min="0" step="any" value="80"></label>
-            <label>自动任务保存路径<input name="common_save_path" type="text" value="/downloads" placeholder="例如：/downloads"></label>
-            <label>种子文件目录<input name="common_torrent_dir" type="text" placeholder="本地目录"></label>
+            <label>自动任务保存路径
+              <input name="common_save_path" type="text" value="/downloads" placeholder="例如：/downloads">
+              <small class="field-help field-help-inline">此路径由 qBittorrent 解释。若 qBittorrent 运行在 Docker 中，请填写容器内路径（如 /downloads），不要填宿主机上的映射路径。</small>
+            </label>
+            <label>种子文件目录
+              <input name="common_torrent_dir" type="text" placeholder="默认：应用 data/torrent-files 目录">
+              <small class="field-help field-help-inline">这是 Web 应用下载和读取 .torrent 文件的目录，必须对 Web 应用进程可写。应用直接运行在宿主机时，请填写宿主机可写路径；应用也运行在 Docker 中时，请填写 Web 应用容器内可写路径。默认是应用项目的 data/torrent-files（Docker Compose 中为 /app/data/torrent-files），不要填只在 qBittorrent 容器中存在的路径。</small>
+            </label>
             <label>空任务列表确认次数<input name="common_qbit_healthy_empty_confirmations" type="number" min="1" max="10" step="1" value="3"></label>
           </div>
           <p class="field-help">全部任务数包含用户手动添加的任务。刷流和刷魔只管理各自记录在 SQLite 中的自动任务。剩余空间下限保护 qBittorrent 所在磁盘，刷流和刷魔的任务空间上限仍分别设置。</p>

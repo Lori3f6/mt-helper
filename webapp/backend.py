@@ -118,7 +118,7 @@ FLOAT_SETTINGS = {
 
 def default_brush_torrent_dir() -> str:
     configured = os.environ.get("BRUSH_TORRENT_DIR")
-    return str(Path(configured).expanduser()) if configured else str(Path.home() / "downloads" / "mteam-torrents")
+    return str(Path(configured).expanduser()) if configured else str(DEFAULT_DATA_PATH / "torrent-files")
 
 
 def default_qbit_url() -> str:

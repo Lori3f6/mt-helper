@@ -12,10 +12,12 @@ from pathlib import Path
 
 from webapp.backend import (
     ApiError,
+    DEFAULT_DATA_PATH,
     MTeamClient,
     SettingsStore,
     WebBackend,
     WebAppError,
+    default_brush_torrent_dir,
     format_bytes,
     format_discount,
     make_torrent_name,
@@ -136,6 +138,13 @@ class BrushScoreTests(unittest.TestCase):
 
 
 class WebBackendTests(unittest.TestCase):
+    def test_default_torrent_file_directory_is_under_app_data(self) -> None:
+        with patch.dict(os.environ, {"BRUSH_TORRENT_DIR": ""}):
+            self.assertEqual(
+                Path(default_brush_torrent_dir()),
+                DEFAULT_DATA_PATH / "torrent-files",
+            )
+
     def test_web_host_is_saved_and_newlines_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = SettingsStore(Path(directory) / "settings.json")
