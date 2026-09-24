@@ -16,6 +16,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
+from .cancellation import BrushStopped, CancellationToken
 from .backend import (
     DEFAULT_BRUSH_DATABASE_PATH,
     SettingsStore,
@@ -58,10 +59,6 @@ UPLOAD_RATE_WINDOW_SECONDS = 3600
 EFFICIENCY_MIN_SAMPLE_TASKS = 3
 # 磁盘超限淘汰的删除原因前缀。
 EVICT_REASON_PREFIX = "磁盘超限淘汰 "
-
-
-class BrushStopped(Exception):
-    """Cooperative cancellation for the current brush cycle."""
 
 
 def utc_now() -> str:
@@ -1094,6 +1091,9 @@ class BrushService:
         self._retention_wake = threading.Event()
         self._stop = threading.Event()
         self._cycle_stop = threading.Event()
+        self._http_cancellation_lock = threading.Lock()
+        self._active_http_cancellations: set[CancellationToken] = set()
+        self._http_cancellation_local = threading.local()
         self._thread: threading.Thread | None = None
         self._retention_thread: threading.Thread | None = None
         self._status_lock = threading.Lock()
@@ -1135,6 +1135,7 @@ class BrushService:
     def stop(self) -> None:
         self._stop.set()
         self._cycle_stop.set()
+        self._cancel_active_http()
         self._wake.set()
         self._retention_wake.set()
         for thread in (self._thread, self._retention_thread):
@@ -1163,8 +1164,41 @@ class BrushService:
             self._wake.set()
             return {"message": "刷流已开始", "enabled": True}
         self._cycle_stop.set()
+        self._cancel_active_http()
         self._wake.set()
-        return {"message": "已停止刷流，当前请求完成后停止继续处理", "enabled": False}
+        return {"message": "已停止刷流，正在中断当前请求并停止继续处理", "enabled": False}
+
+    @contextmanager
+    def _http_cancellation_scope(self):
+        current = getattr(self._http_cancellation_local, "token", None)
+        if current is not None:
+            yield current
+            return
+        token = CancellationToken()
+        with self._http_cancellation_lock:
+            self._active_http_cancellations.add(token)
+        self._http_cancellation_local.token = token
+        try:
+            yield token
+        finally:
+            self._http_cancellation_local.token = None
+            with self._http_cancellation_lock:
+                self._active_http_cancellations.discard(token)
+
+    def _current_http_cancellation(self) -> CancellationToken | None:
+        return getattr(self._http_cancellation_local, "token", None)
+
+    def _cancel_active_http(self) -> None:
+        with self._http_cancellation_lock:
+            cancellations = list(self._active_http_cancellations)
+        for cancellation in cancellations:
+            cancellation.cancel()
+
+    def _qbit_client(self, values: dict[str, Any]) -> QBitClient:
+        return QBitClient(values, cancellation=self._current_http_cancellation())
+
+    def _mteam_client(self, values: dict[str, Any]) -> MTeamClient:
+        return MTeamClient(values, cancellation=self._current_http_cancellation())
 
     def status(self) -> dict[str, Any]:
         with self._status_lock:
@@ -1411,6 +1445,10 @@ class BrushService:
             self._retention_wake.clear()
 
     def _run_discount_refresh(self) -> None:
+        with self._http_cancellation_scope():
+            self._run_discount_refresh_inner()
+
+    def _run_discount_refresh_inner(self) -> None:
         """分批刷新刷流任务的优惠状态。
 
         加种时就记录了免费到期时间，但升级前加入的任务没有这份数据，
@@ -1421,7 +1459,7 @@ class BrushService:
         if not rows:
             return
         values = self.settings.load()
-        mt = MTeamClient(values)
+        mt = self._mteam_client(values)
         delay_min = float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0)
         delay_max = float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or delay_min)
         for row in rows:
@@ -1606,13 +1644,18 @@ class BrushService:
                 pass  # Keep the scheduler alive even if notification storage is unavailable.
 
     def _check_retention(self, values: dict[str, Any]) -> dict[str, Any]:
+        with self._http_cancellation_scope():
+            return self._check_retention_inner(values)
+
+    def _check_retention_inner(self, values: dict[str, Any]) -> dict[str, Any]:
         self._check_stopped()
         if not is_qbit_configured(values):
             raise WebAppError("请先设置 qBittorrent WebUI 地址")
 
-        qbit = QBitClient(values)
+        qbit = self._qbit_client(values)
         qbit.login()
         tasks = qbit.tasks()
+        self._check_stopped()
         # 这里不调 reconcile。它只由刷流周期（和停用时的 _sync_only）调用：保种线程手上
         # 是一份可能更旧的任务列表，用它去对账会把刷流周期刚加进来的任务当成「已消失」
         # 删掉。追踪记录直接读数据库，对不上的记录留给下一轮刷流周期清理。
@@ -1648,6 +1691,7 @@ class BrushService:
         efficiencies: list[float | None] = []
         tracked_total = len(tracked_hashes)
         for index, torrent_hash in enumerate(tracked_hashes):
+            self._check_stopped()
             self._set_progress(
                 10 + 32 * index / max(1, tracked_total),
                 f"统计上传效率（{index + 1}/{tracked_total}）",
@@ -1668,6 +1712,7 @@ class BrushService:
         reference = efficiency_reference(efficiencies, EFFICIENCY_MIN_SAMPLE_TASKS)
 
         for index, torrent_hash in enumerate(tracked_hashes):
+            self._check_stopped()
             self._set_progress(
                 42 + 16 * index / max(1, tracked_total),
                 f"记录任务指标（{index + 1}/{tracked_total}）",
@@ -1688,6 +1733,7 @@ class BrushService:
         retention_total = len(tracked_rows)
         self._set_progress(60, f"检查保种条件（{retention_total} 个任务）", "retention")
         for index, (torrent_hash, record) in enumerate(tracked_rows.items()):
+            self._check_stopped()
             self._set_progress(
                 60 + 39 * index / max(1, retention_total),
                 f"检查保种条件（{index + 1}/{retention_total}）",
@@ -1705,6 +1751,7 @@ class BrushService:
                 if score_delete_limit > 0 and score_deleted >= score_delete_limit:
                     continue
                 score_deleted += 1
+            self._check_stopped()
             qbit.delete(str(task.get("hash", "")), delete_files=True)
             self.state.record_log_event(
                 "deleted",
@@ -2002,12 +2049,19 @@ class BrushService:
         return delta / (elapsed / 3600)
 
     def _sync_only(self) -> None:
+        with self._http_cancellation_scope():
+            self._sync_only_inner()
+
+    def _sync_only_inner(self) -> None:
         values = self.settings.load()
         if not self.state.count() or not is_qbit_configured(values):
             return
         try:
-            qbit = QBitClient(values)
+            qbit = self._qbit_client(values)
             qbit.login()
+            cancellation = self._current_http_cancellation()
+            if cancellation:
+                cancellation.raise_if_cancelled()
             with self._reconcile_lock:
                 self.state.reconcile(qbit.tasks())
         except Exception:
@@ -2029,6 +2083,10 @@ class BrushService:
                 })
 
     def _execute_cycle(self) -> dict[str, Any]:
+        with self._http_cancellation_scope():
+            return self._execute_cycle_inner()
+
+    def _execute_cycle_inner(self) -> dict[str, Any]:
         values = self.settings.load()
         self.state.purge_logs(self._log_retention_days(values))
         run_id = self.state.start_brush_run()
@@ -2084,7 +2142,7 @@ class BrushService:
             raise WebAppError("API 最小请求间隔不能大于最大请求间隔")
 
         self._set_progress(8, "连接 qBittorrent 并读取任务")
-        qbit = QBitClient(values)
+        qbit = self._qbit_client(values)
         qbit.login()
         tasks = qbit.tasks()
         self._check_stopped()
@@ -2113,6 +2171,7 @@ class BrushService:
 
         self._set_progress(21, "核算刷流空间")
         current_free = qbit.free_space()
+        self._check_stopped()
         # qBittorrent 的剩余空间是整块磁盘的值。把非刷流任务已经占用的逻辑字节加回去，
         # 这样用户自己的 qBittorrent 任务不会消耗刷流的空间预算；刷流任务还没下载的
         # amount_left 则要扣除，得到的是刷流任务完成后的可用空间。
@@ -2153,7 +2212,7 @@ class BrushService:
             }
 
         self._set_progress(28, "读取 M-Team RSS")
-        mt = MTeamClient(values)
+        mt = self._mteam_client(values)
         rss_url = str(values["mt_rss_url_brush"]).strip()
         rss_response = mt.get_rss(rss_url)
         # Existing tests and third-party integrations may provide a minimal
@@ -2291,6 +2350,7 @@ class BrushService:
                 discount=discount,
                 message=f"新增 {format_discount(discount)} 任务",
             )
+            self._check_stopped()
             added += 1
             available -= size
             brush_size += size
@@ -2384,6 +2444,7 @@ class BrushService:
         deleted = 0
         freed = 0
         for score, task in candidates:
+            self._check_stopped()
             if not self._over_space_budget(brush_size - freed, available + freed, values):
                 break
             if per_cycle_limit > 0 and deleted >= per_cycle_limit:
@@ -2427,7 +2488,10 @@ class BrushService:
         return 2
 
     def _check_stopped(self) -> None:
-        if self._stop.is_set() or self._cycle_stop.is_set():
+        cancellation = self._current_http_cancellation()
+        if self._stop.is_set() or self._cycle_stop.is_set() or (
+            cancellation is not None and cancellation.cancelled
+        ):
             raise BrushStopped()
 
     def _delay(self, minimum: float, maximum: float) -> None:

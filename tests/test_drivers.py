@@ -5,6 +5,8 @@ from __future__ import annotations
 import urllib.error
 import tempfile
 import ssl
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -19,10 +21,71 @@ from webapp.drivers import (
     TorrentCandidate,
     UrlSession,
 )
+from webapp.cancellation import BrushStopped, CancellationToken
 from webapp.errors import ApiError
 
 
 class DriverTests(unittest.TestCase):
+    def test_cancellation_interrupts_a_blocked_response_read(self) -> None:
+        response_started = threading.Event()
+        socket_shutdown = threading.Event()
+        request_error: list[Exception] = []
+
+        class FakeSocket:
+            @staticmethod
+            def shutdown(_how: int) -> None:
+                socket_shutdown.set()
+
+        class FakeRawStream:
+            _sock = FakeSocket()
+
+        class FakeStream:
+            raw = FakeRawStream()
+
+        class HangingResponse:
+            status = 200
+            fp = FakeStream()
+
+            def __enter__(self) -> "HangingResponse":
+                return self
+
+            def __exit__(self, *_args: object) -> None:
+                return None
+
+            def read(self) -> bytes:
+                response_started.set()
+                if not socket_shutdown.wait(5):
+                    raise AssertionError("fake response was not interrupted")
+                raise OSError("socket shut down")
+
+        class FakeOpener:
+            @staticmethod
+            def open(_request: object, timeout: int) -> HangingResponse:
+                return HangingResponse()
+
+        token = CancellationToken()
+        session = UrlSession(cancellation=token)
+        session.opener = FakeOpener()
+
+        def request() -> None:
+            try:
+                session.request("GET", "http://example.test/", timeout=10)
+            except Exception as exc:
+                request_error.append(exc)
+
+        request_thread = threading.Thread(target=request, daemon=True)
+        request_thread.start()
+        self.assertTrue(response_started.wait(2), f"response read did not start: {request_error!r}")
+        cancelled_at = time.monotonic()
+        token.cancel()
+        request_thread.join(1)
+        elapsed = time.monotonic() - cancelled_at
+
+        self.assertFalse(request_thread.is_alive(), "response read remained blocked after cancellation")
+        self.assertTrue(request_error)
+        self.assertIsInstance(request_error[0], BrushStopped)
+        self.assertLess(elapsed, 1)
+
     def test_qbit_api_key_uses_bearer_authentication(self) -> None:
         driver = QBittorrentDriver({
             "qbit_url": "http://qbit.test",

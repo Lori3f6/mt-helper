@@ -11,6 +11,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from typing import Any
 
+from ..cancellation import CancellationToken
 from ..errors import ApiError, WebAppError
 from .base import MagicDriver, SiteDriver, TorrentCandidate
 from .http import UrlSession
@@ -66,16 +67,34 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             raise ApiError(f"M-Team 接口处于防护冷却中（剩余 {int(remaining)} 秒），请稍后重试", 429)
 
     @classmethod
-    def throttle(cls) -> None:
+    def throttle(cls, cancellation: CancellationToken | None = None) -> None:
+        if cancellation:
+            cancellation.raise_if_cancelled()
         cls.check_cooldown()
-        with cls._lock:
+        while not cls._lock.acquire(timeout=0.1):
+            if cancellation:
+                cancellation.raise_if_cancelled()
+        try:
             now = time.monotonic()
             elapsed = now - cls._last_request_at
             if elapsed < cls._min_interval_seconds:
-                time.sleep(cls._min_interval_seconds - elapsed)
+                delay = cls._min_interval_seconds - elapsed
+                if cancellation:
+                    cancellation.wait(delay)
+                else:
+                    time.sleep(delay)
+            if cancellation:
+                cancellation.raise_if_cancelled()
+            cls.check_cooldown()
             cls._last_request_at = time.monotonic()
+        finally:
+            cls._lock.release()
 
-    def __init__(self, settings: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        settings: dict[str, Any],
+        cancellation: CancellationToken | None = None,
+    ) -> None:
         host = str(settings.get("mt_host", "")).strip().rstrip("/")
         if not host:
             raise WebAppError("请先设置 M-Team API 地址")
@@ -87,7 +106,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         if not self.api_key:
             raise WebAppError("请先设置 M-Team API key")
         user_agent = str(settings.get("common_user_agent") or settings.get("user_agent") or "").strip()
-        self.session = UrlSession(user_agent=user_agent)
+        self.session = UrlSession(user_agent=user_agent, cancellation=cancellation)
 
     def _request(
         self,
@@ -96,7 +115,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         *,
         form: bool = False,
     ) -> dict[str, Any]:
-        self.throttle()
+        self.throttle(self.session.cancellation)
         try:
             _status, body = self.session.request(
                 "POST",
@@ -174,7 +193,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         return self.download_url(torrent_id)
 
     def get_rss(self, url: str) -> tuple[int, str]:
-        self.throttle()
+        self.throttle(self.session.cancellation)
         try:
             return self.session.request(
                 "GET",
@@ -191,7 +210,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             raise
 
     def download_torrent(self, url: str, timeout: int = 60) -> bytes:
-        self.throttle()
+        self.throttle(self.session.cancellation)
         try:
             _status, content = self.session.request_bytes(
                 "GET",

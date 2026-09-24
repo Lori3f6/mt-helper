@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from ..cancellation import CancellationToken
 from ..errors import ApiError, WebAppError
 from .base import BTClient, ClientStatus, TorrentTask
 from .http import UrlSession
@@ -21,7 +22,11 @@ class QBittorrentDriver(BTClient):
     service and external scripts already use them.
     """
 
-    def __init__(self, settings: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        settings: dict[str, Any],
+        cancellation: CancellationToken | None = None,
+    ) -> None:
         base_url = str(settings.get("qbit_url", "")).strip().rstrip("/")
         if not base_url:
             raise WebAppError("请先设置 qBittorrent WebUI 地址")
@@ -32,7 +37,12 @@ class QBittorrentDriver(BTClient):
         self.password = str(settings.get("qbit_password", "")).strip()
         self.api_key = str(settings.get("qbit_api_key", "")).strip()
         user_agent = str(settings.get("common_user_agent") or settings.get("user_agent") or "").strip()
-        self.session = UrlSession(bool(settings.get("qbit_verify_cert", True)), cookies=True, user_agent=user_agent)
+        self.session = UrlSession(
+            bool(settings.get("qbit_verify_cert", True)),
+            cookies=True,
+            user_agent=user_agent,
+            cancellation=cancellation,
+        )
 
     def _url(self, endpoint: str, query: dict[str, Any] | None = None) -> str:
         result = f"{self.base_url}/api/v2/{endpoint.lstrip('/')}"
