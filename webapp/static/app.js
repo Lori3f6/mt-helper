@@ -981,16 +981,23 @@ async function loadMessages(page = state.messagePage) {
     return;
   }
   state.messagesLoading = true;
+  const list = $("#message-list");
+  list.setAttribute("aria-busy", "true");
+  list.innerHTML = '<div class="empty">正在加载消息…</div>';
   try {
     const query = new URLSearchParams({
       page: String(Math.max(1, page)),
       page_size: "20",
       severity: state.messageLevel,
     });
-    renderMessages(await requestJson(`/api/messages?${query}`));
+    const data = await requestJson(`/api/messages?${query}`);
+    if (!Array.isArray(data.items)) throw new Error("消息接口返回的数据格式无效");
+    renderMessages(data);
   } catch (error) {
-    $("#message-list").innerHTML = `<div class="empty error">${escapeHtml(error.message || "无法加载消息")}</div>`;
+    list.innerHTML = `<div class="empty test-result error">${escapeHtml(error.message || "无法加载消息")}</div>
+      <div class="pager"><button class="button secondary small message-load-retry" type="button">重新加载</button></div>`;
   } finally {
+    list.removeAttribute("aria-busy");
     state.messagesLoading = false;
     if (state.messagesRefreshPending) {
       state.messagesRefreshPending = false;
@@ -1579,6 +1586,10 @@ function bindEvents() {
   $("#message-prev").addEventListener("click", () => loadMessages(state.messagePage - 1));
   $("#message-next").addEventListener("click", () => loadMessages(state.messagePage + 1));
   $("#message-list").addEventListener("click", (event) => {
+    if (event.target.closest(".message-load-retry")) {
+      loadMessages(1);
+      return;
+    }
     const item = event.target.closest(".message-item");
     if (item) openMessageDetail(item.dataset.messageId);
   });
@@ -1679,6 +1690,7 @@ function setAuthTokens(tokens) {
   $("#logout-button").hidden = false;
   disconnectStatusEvents();
   connectStatusEvents();
+  if (state.messagePanelOpen) loadMessages(1);
 }
 
 function showAuthLogin(note = "请输入用户名和密码。", isError = false) {
