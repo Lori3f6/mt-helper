@@ -25,6 +25,7 @@ const state = {
   magicCandidatePages: 0,
   magicCandidatePageSize: 5,
   brushStatusLoading: false,
+  eventsConnected: false,
   brushNextRunSeconds: null,
   brushNextRunReceivedAt: 0,
   brushStatusEnabled: false,
@@ -545,60 +546,60 @@ async function loadBrushStatus() {
   state.brushStatusLoading = true;
   try {
     const data = await requestJson("/api/brush/status");
-    let status;
-    if (data.running) {
-      status = !data.enabled ? "正在停止" : data.progress_activity === "retention" ? "正在保种检查" : "正在刷流";
-    } else if (!data.enabled) {
-      status = "已关闭";
-    } else {
-      status = data.scheduler_ready ? "已启用，等待下一轮" : "已启用，等待配置";
-    }
-    let detail = !data.running && data.last_message ? `；${data.last_message}` : "";
-    if (data.last_error) {
-      detail += `\n${errorText({
-        message: data.last_error,
-        errorAt: data.last_error_at,
-        traceId: data.last_trace_id,
-        errorType: data.last_error_type,
-        traceback: data.last_traceback,
-      })}`;
-    }
-    $("#brush-status-text").textContent = `${status}${detail}`;
-    $("#brush-count").textContent = `已追踪 ${data.tracked_count || 0} 个任务`;
-    if ($("#brush-count-val")) $("#brush-count-val").textContent = `${data.tracked_count || 0} 个`;
-    const progress = Math.max(0, Math.min(100, Number(data.progress_percent) || 0));
-    const progressTrack = $("#brush-progress-track");
-    const progressBar = $("#brush-progress-bar");
-    $("#brush-progress-label").textContent = data.progress_label || "等待刷流";
-    $("#brush-progress-percent").textContent = `${Math.round(progress)}%`;
-    progressBar.style.width = `${progress}%`;
-    progressTrack.setAttribute("aria-valuenow", String(Math.round(progress)));
-
-    state.brushNextRunSeconds = data.next_run_in_seconds !== null
-      && data.next_run_in_seconds !== undefined
-      && Number.isFinite(Number(data.next_run_in_seconds))
-      ? Math.max(0, Number(data.next_run_in_seconds))
-      : null;
-    state.brushNextRunReceivedAt = Date.now();
-    state.brushStatusEnabled = Boolean(data.enabled);
-    state.brushStatusRunning = Boolean(data.running);
-    state.brushSchedulerReady = Boolean(data.scheduler_ready);
-    state.brushProgressActivity = data.progress_activity || "idle";
-    renderBrushCountdown();
-
-    const startButton = $("#start-brush");
-    const stopButton = $("#stop-brush");
-    if (startButton) {
-      startButton.disabled = data.enabled || data.running;
-    }
-    if (stopButton) {
-      stopButton.disabled = !data.enabled && !data.running;
-    }
+    renderBrushStatus(data);
   } catch (error) {
     $("#brush-status-text").textContent = errorText(error);
   } finally {
     state.brushStatusLoading = false;
   }
+}
+
+function renderBrushStatus(data) {
+  let status;
+  if (data.running) {
+    status = !data.enabled ? "正在停止" : data.progress_activity === "retention" ? "正在保种检查" : "正在刷流";
+  } else if (!data.enabled) {
+    status = "已关闭";
+  } else {
+    status = data.scheduler_ready ? "已启用，等待下一轮" : "已启用，等待配置";
+  }
+  let detail = !data.running && data.last_message ? `；${data.last_message}` : "";
+  if (data.last_error) {
+    detail += `\n${errorText({
+      message: data.last_error,
+      errorAt: data.last_error_at,
+      traceId: data.last_trace_id,
+      errorType: data.last_error_type,
+      traceback: data.last_traceback,
+    })}`;
+  }
+  $("#brush-status-text").textContent = `${status}${detail}`;
+  $("#brush-count").textContent = `已追踪 ${data.tracked_count || 0} 个任务`;
+  if ($("#brush-count-val")) $("#brush-count-val").textContent = `${data.tracked_count || 0} 个`;
+  const progress = Math.max(0, Math.min(100, Number(data.progress_percent) || 0));
+  const progressTrack = $("#brush-progress-track");
+  const progressBar = $("#brush-progress-bar");
+  $("#brush-progress-label").textContent = data.progress_label || "等待刷流";
+  $("#brush-progress-percent").textContent = `${Math.round(progress)}%`;
+  progressBar.style.width = `${progress}%`;
+  progressTrack.setAttribute("aria-valuenow", String(Math.round(progress)));
+
+  state.brushNextRunSeconds = data.next_run_in_seconds !== null
+    && data.next_run_in_seconds !== undefined
+    && Number.isFinite(Number(data.next_run_in_seconds))
+    ? Math.max(0, Number(data.next_run_in_seconds))
+    : null;
+  state.brushNextRunReceivedAt = Date.now();
+  state.brushStatusEnabled = Boolean(data.enabled);
+  state.brushStatusRunning = Boolean(data.running);
+  state.brushSchedulerReady = Boolean(data.scheduler_ready);
+  state.brushProgressActivity = data.progress_activity || "idle";
+  renderBrushCountdown();
+
+  const startButton = $("#start-brush");
+  const stopButton = $("#stop-brush");
+  if (startButton) startButton.disabled = data.enabled || data.running;
+  if (stopButton) stopButton.disabled = !data.enabled && !data.running;
 }
 
 function renderBrushCountdown() {
@@ -718,58 +719,7 @@ async function loadMagicStatus() {
   state.magicStatusLoading = true;
   try {
     const data = await requestJson("/api/magic/status");
-    const status = data.running ? "正在运行" : data.enabled ? "已启用" : "已关闭";
-    const stateText = magicStateLabel(data.controller_state);
-    const detail = data.last_message ? `；${data.last_message}` : "";
-    $("#magic-status-text").textContent = `${status}，${stateText}${detail}`;
-    const snapshot = data.snapshot || {};
-    $("#magic-remote-final").textContent = magicNumber(snapshot.site_final_bs);
-    $("#magic-local-final").textContent = magicNumber(snapshot.local_final_bs);
-    $("#magic-final-delta").textContent = magicNumber(snapshot.final_delta);
-    $("#magic-formula-b").textContent = magicNumber(snapshot.formula_b);
-    $("#magic-count-b").textContent = magicNumber(snapshot.count_b);
-    $("#magic-site-a").textContent = magicNumber(snapshot.site_a);
-    $("#magic-local-a").textContent = magicNumber(snapshot.local_a);
-    $("#magic-target-a").textContent = magicNumber(snapshot.target_a_estimate);
-    $("#magic-a-gap").textContent = magicNumber(snapshot.a_gap_estimate);
-    $("#magic-site-count").textContent = snapshot.site_count === null || snapshot.site_count === undefined ? "—" : String(snapshot.site_count);
-    $("#magic-task-count").textContent = String(data.tracked_count || 0);
-    $("#magic-snapshot-meta").textContent = snapshot.fetched_at
-      ? `最近网站快照：${snapshot.fetched_at}；每 ${data.site_interval_seconds || 300} 秒读取一次；本地有效任务 ${snapshot.local_valid_count || 0} 个`
-      : "尚未读取网站快照。";
-    const replacement = data.replacement || {};
-    const replacementSummary = $("#magic-replacement-summary");
-    if (replacementSummary) replacementSummary.hidden = false;
-    $("#magic-replacement-reserve").textContent = replacement.enabled
-      ? (replacement.budget?.reserve_display || "—")
-      : "未启用";
-    $("#magic-replacement-capacity").textContent = replacement.enabled
-      ? (replacement.budget?.replacement_capacity_display || "—")
-      : "未启用";
-    $("#magic-replacement-pending").textContent = String((replacement.pending || []).length);
-    renderMagicCandidates(data.candidates);
-    const notice = $("#magic-status-notice");
-    if (data.last_error) {
-      notice.textContent = errorText({
-        message: data.last_error,
-        errorAt: data.last_error_at,
-        traceId: data.last_trace_id,
-        errorType: data.last_error_type,
-        traceback: data.last_traceback,
-      });
-      notice.hidden = false;
-      notice.classList.add("error");
-    } else {
-      notice.textContent = "";
-      notice.hidden = true;
-      notice.classList.remove("error");
-    }
-    const startButton = $("#start-magic");
-    const stopButton = $("#stop-magic");
-    const refreshButton = $("#refresh-magic");
-    if (startButton) startButton.disabled = data.enabled || data.running;
-    if (stopButton) stopButton.disabled = !data.enabled && !data.running;
-    if (refreshButton) refreshButton.disabled = data.running;
+    renderMagicStatus(data);
   } catch (error) {
     const notice = $("#magic-status-notice");
     if (notice) {
@@ -782,17 +732,70 @@ async function loadMagicStatus() {
   }
 }
 
+function renderMagicStatus(data) {
+  const status = data.running ? "正在运行" : data.enabled ? "已启用" : "已关闭";
+  const stateText = magicStateLabel(data.controller_state);
+  const detail = data.last_message ? `；${data.last_message}` : "";
+  $("#magic-status-text").textContent = `${status}，${stateText}${detail}`;
+  const snapshot = data.snapshot || {};
+  $("#magic-remote-final").textContent = magicNumber(snapshot.site_final_bs);
+  $("#magic-local-final").textContent = magicNumber(snapshot.local_final_bs);
+  $("#magic-final-delta").textContent = magicNumber(snapshot.final_delta);
+  $("#magic-formula-b").textContent = magicNumber(snapshot.formula_b);
+  $("#magic-count-b").textContent = magicNumber(snapshot.count_b);
+  $("#magic-site-a").textContent = magicNumber(snapshot.site_a);
+  $("#magic-local-a").textContent = magicNumber(snapshot.local_a);
+  $("#magic-target-a").textContent = magicNumber(snapshot.target_a_estimate);
+  $("#magic-a-gap").textContent = magicNumber(snapshot.a_gap_estimate);
+  $("#magic-site-count").textContent = snapshot.site_count === null || snapshot.site_count === undefined ? "—" : String(snapshot.site_count);
+  $("#magic-task-count").textContent = String(data.tracked_count || 0);
+  $("#magic-snapshot-meta").textContent = snapshot.fetched_at
+    ? `最近网站快照：${snapshot.fetched_at}；每 ${data.site_interval_seconds || 300} 秒读取一次；本地有效任务 ${snapshot.local_valid_count || 0} 个`
+    : "尚未读取网站快照。";
+  const replacement = data.replacement || {};
+  const replacementSummary = $("#magic-replacement-summary");
+  if (replacementSummary) replacementSummary.hidden = false;
+  $("#magic-replacement-reserve").textContent = replacement.enabled
+    ? (replacement.budget?.reserve_display || "—")
+    : "未启用";
+  $("#magic-replacement-capacity").textContent = replacement.enabled
+    ? (replacement.budget?.replacement_capacity_display || "—")
+    : "未启用";
+  $("#magic-replacement-pending").textContent = String((replacement.pending || []).length);
+  renderMagicCandidates(data.candidates);
+  const notice = $("#magic-status-notice");
+  if (data.last_error) {
+    notice.textContent = errorText({
+      message: data.last_error,
+      errorAt: data.last_error_at,
+      traceId: data.last_trace_id,
+      errorType: data.last_error_type,
+      traceback: data.last_traceback,
+    });
+    notice.hidden = false;
+    notice.classList.add("error");
+  } else {
+    notice.textContent = "";
+    notice.hidden = true;
+    notice.classList.remove("error");
+  }
+  const startButton = $("#start-magic");
+  const stopButton = $("#stop-magic");
+  const refreshButton = $("#refresh-magic");
+  if (startButton) startButton.disabled = data.enabled || data.running;
+  if (stopButton) stopButton.disabled = !data.enabled && !data.running;
+  if (refreshButton) refreshButton.disabled = data.running;
+}
+
 async function loadTasks({ refreshMTeam = false } = {}) {
   if (state.tasksLoading) return;
   state.tasksLoading = true;
   const logLoad = loadBrushLogs();
-  const magicLoad = loadMagicStatus();
   if (!state.tasksLoaded) showNotice("tasks-notice", "正在加载任务…");
   const mteamLoad = refreshMTeam ? loadMTeamInfo() : Promise.resolve();
   try {
     const data = await requestJson("/api/tasks?page=1&page_size=100");
     renderTasks(data);
-    await loadBrushStatus();
     state.tasksLoaded = true;
     showNotice("tasks-notice", "");
   } catch (error) {
@@ -805,7 +808,22 @@ async function loadTasks({ refreshMTeam = false } = {}) {
   }
   await mteamLoad;
   await logLoad;
-  await magicLoad;
+}
+
+function connectStatusEvents() {
+  if (!("EventSource" in window)) return;
+  const events = new EventSource("/api/events");
+  events.onopen = () => { state.eventsConnected = true; };
+  events.onerror = () => { state.eventsConnected = false; };
+  events.addEventListener("status", (event) => {
+    try {
+      const update = JSON.parse(event.data);
+      if (update.brush) renderBrushStatus(update.brush);
+      if (update.magic) renderMagicStatus(update.magic);
+    } catch (_error) {
+      // Ignore malformed events; EventSource will continue receiving updates.
+    }
+  });
 }
 
 function renderSearch(data) {
@@ -1029,6 +1047,7 @@ async function saveTaskCategory(button) {
       body: JSON.stringify({ category: select.value }),
     });
     showToast("分类更新成功");
+    await loadTasks();
   } catch (error) {
     showToast(errorText(error));
   }
@@ -1239,6 +1258,7 @@ async function addSearchResult(button) {
     });
     showToast(data.already_exists ? "任务已经存在" : "种子已添加到 qBittorrent");
     button.textContent = data.already_exists ? "已存在" : "已添加";
+    if (!data.already_exists) await loadTasks();
   } catch (error) {
     button.disabled = false;
     showToast(errorText(error));
@@ -1327,6 +1347,7 @@ function bindEvents() {
 
 async function init() {
   bindEvents();
+  connectStatusEvents();
   window.setInterval(renderBrushCountdown, 1000);
   try {
     state.settings = await requestJson("/api/settings");
@@ -1341,14 +1362,23 @@ async function init() {
   }
   await loadTasks({ refreshMTeam: true });
   window.setInterval(() => {
-    if (state.currentView === "tasks") {
+    if (state.currentView === "tasks") loadTasks();
+  }, 15000);
+  window.setInterval(() => {
+    if (!state.eventsConnected) {
       loadBrushStatus();
-      loadTasks();
+      loadMagicStatus();
     }
-  }, 3000);
+  }, 10000);
   window.setInterval(() => {
     if (state.currentView === "tasks") loadMTeamInfo();
   }, 180000);
+  window.addEventListener("focus", () => {
+    if (state.currentView === "tasks") loadTasks();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.currentView === "tasks") loadTasks();
+  });
 }
 
 document.addEventListener("DOMContentLoaded", init);

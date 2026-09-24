@@ -6,6 +6,7 @@ import argparse
 import json
 import mimetypes
 import os
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,6 +25,7 @@ class WebRequestHandler(BaseHTTPRequestHandler):
     """Translate browser requests into backend operations."""
 
     server_version = "MTeamHelperWeb/1.0"
+    protocol_version = "HTTP/1.1"
 
     @property
     def backend(self) -> WebBackend:
@@ -41,6 +43,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 return
             if route == "/api/health":
                 self._send_json({"ok": True})
+                return
+            if route == "/api/events":
+                self._stream_status_events()
                 return
             if route == "/api/brush/status":
                 self._send_json(self.backend.brush_status())
@@ -219,6 +224,70 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _stream_status_events(self) -> None:
+        """Stream changed brush/magic status snapshots using Server-Sent Events."""
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        last_brush_signature: str | None = None
+        last_magic_signature: str | None = None
+        last_brush_read_at = 0.0
+        last_magic_read_at = 0.0
+        last_write_at = time.monotonic()
+        try:
+            self.wfile.write(b": connected\n\n")
+            self.wfile.flush()
+            while True:
+                now = time.monotonic()
+                update: dict[str, object] = {}
+
+                if now - last_brush_read_at >= 2 or last_brush_signature is None:
+                    last_brush_read_at = now
+                    try:
+                        brush = self.backend.brush_status()
+                        brush_signature_data = dict(brush)
+                        # The browser renders this countdown locally every second.
+                        brush_signature_data.pop("next_run_in_seconds", None)
+                        brush_signature = json.dumps(
+                            brush_signature_data, ensure_ascii=False, sort_keys=True
+                        )
+                        if brush_signature != last_brush_signature:
+                            update["brush"] = brush
+                            last_brush_signature = brush_signature
+                    except Exception as exc:
+                        self.log_error("SSE brush status read failed: %s", type(exc).__name__)
+                        return
+
+                if now - last_magic_read_at >= 3 or last_magic_signature is None:
+                    last_magic_read_at = now
+                    try:
+                        magic = self.backend.magic_status()
+                        magic_signature = json.dumps(magic, ensure_ascii=False, sort_keys=True)
+                        if magic_signature != last_magic_signature:
+                            update["magic"] = magic
+                            last_magic_signature = magic_signature
+                    except Exception as exc:
+                        self.log_error("SSE magic status read failed: %s", type(exc).__name__)
+                        return
+
+                if update:
+                    body = json.dumps(update, ensure_ascii=False).encode("utf-8")
+                    self.wfile.write(b"event: status\ndata: " + body + b"\n\n")
+                    self.wfile.flush()
+                    last_write_at = now
+                elif now - last_write_at >= 10:
+                    self.wfile.write(b": keep-alive\n\n")
+                    self.wfile.flush()
+                    last_write_at = now
+                time.sleep(1)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            # EventSource closes/reconnects this request automatically.
+            return
 
     def _send_exception(self, exc: Exception) -> None:
         diagnostic = exception_diagnostics(exc)
