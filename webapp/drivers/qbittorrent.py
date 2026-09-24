@@ -59,7 +59,6 @@ class QBittorrentDriver(BTClient):
             self._url(endpoint, query),
             form=form,
             headers=self._headers(),
-            operation=f"qbit:{endpoint.lstrip('/')}",
         )
         return body
 
@@ -232,7 +231,6 @@ class QBittorrentDriver(BTClient):
                 **self._headers(),
                 "Content-Type": f"multipart/form-data; boundary={boundary.decode('ascii')}",
             },
-            operation="qbit:torrents/add:file",
         )
         return response.decode("utf-8", errors="replace").strip()
 

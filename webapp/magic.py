@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import random
 import threading
 import time
 from datetime import UTC, datetime
@@ -12,13 +13,7 @@ from uuid import uuid4
 
 from .backend import DEFAULT_BRUSH_DATABASE_PATH, format_bytes, format_discount, make_torrent_name
 from .diagnostics import exception_diagnostics
-from .drivers import (
-    MagicDriverFactory,
-    QBitClient,
-    current_request_scope,
-    find_added_task,
-    request_scope,
-)
+from .drivers import MagicDriverFactory, QBitClient, find_added_task
 from .errors import ApiError, WebAppError
 from .magic_score import (
     BYTES_PER_GIB,
@@ -81,6 +76,7 @@ class MagicService:
         self._run_lock = threading.Lock()
         self._status_lock = threading.RLock()
         self._api_lock = threading.Lock()
+        self._last_api_request_at = 0.0
         self._last_site_fetch_monotonic = 0.0
         self._last_candidate_fetch_monotonic = 0.0
         self._last_candidate_history_monotonic = 0.0
@@ -744,10 +740,8 @@ class MagicService:
             raise WebAppError("刷魔任务正在运行", 409)
         try:
             values = self.settings.load()
-            with request_scope("magic.site_snapshot"):
-                snapshot = self._fetch_site_snapshot(values)
-            with request_scope("magic.candidate_refresh"):
-                candidates = self._discover_candidates(values)
+            snapshot = self._fetch_site_snapshot(values)
+            candidates = self._discover_candidates(values)
             message = "已刷新魔力快照和候选"
             self._set_status(last_message=message, last_error="", last_error_at="", last_trace_id="", last_error_type="", last_traceback="")
             return {
@@ -811,12 +805,10 @@ class MagicService:
             qbit, tasks = self._sync_qbit(values, enabled=enabled)
             snapshot = self.state.latest_snapshot()
             if enabled and force_site:
-                with request_scope("magic.site_snapshot"):
-                    snapshot = self._fetch_site_snapshot(values)
+                snapshot = self._fetch_site_snapshot(values)
             candidates: list[dict[str, Any]] = []
             if enabled and force_candidates:
-                with request_scope("magic.candidate_refresh"):
-                    candidates = self._discover_candidates(values)
+                candidates = self._discover_candidates(values)
 
             added = 0
             paused = 0
@@ -2515,11 +2507,26 @@ class MagicService:
 
     def _api_call(self, values: dict[str, Any], method: Any, *args: Any, **kwargs: Any) -> Any:
         with self._api_lock:
-            if current_request_scope():
+            minimum = max(0.0, float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0))
+            maximum = max(minimum, float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or minimum))
+            if self._last_api_request_at:
+                delay = random.uniform(minimum, maximum)
+                remaining = delay - (time.monotonic() - self._last_api_request_at)
+                if remaining > 0:
+                    self._wait_or_stop(remaining)
+            try:
                 return method(*args, **kwargs)
-            method_name = getattr(method, "__name__", "api")
-            with request_scope(f"magic.{method_name}"):
-                return method(*args, **kwargs)
+            finally:
+                self._last_api_request_at = time.monotonic()
+
+    def _wait_or_stop(self, seconds: float) -> None:
+        end = time.monotonic() + max(0.0, seconds)
+        while True:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                return
+            if self._stop.wait(min(0.5, remaining)):
+                raise MagicStopped()
 
     def _check_stopped(self) -> None:
         if self._stop.is_set():

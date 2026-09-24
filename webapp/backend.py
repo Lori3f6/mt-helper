@@ -24,9 +24,6 @@ from .drivers import (
     QBitClient,
     SiteFactory,
     UrlSession,
-    get_http_log_domains,
-    request_scope,
-    update_http_log_domains,
 )
 from .errors import ApiError, WebAppError
 
@@ -500,21 +497,10 @@ class WebBackend:
         self.magic.stop()
 
     def public_settings(self) -> dict[str, Any]:
-        result = self.settings.public()
-        result["common_http_log_domains"] = get_http_log_domains()
-        return result
+        return self.settings.public()
 
     def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
-        values = dict(payload)
-        domains = values.pop("common_http_log_domains", None)
-        if domains is not None and not isinstance(domains, dict):
-            raise WebAppError("调试日志域名设置必须是对象")
-        result = self.settings.update(values)
-        if domains is not None:
-            merged_domains = get_http_log_domains()
-            merged_domains.update(domains)
-            update_http_log_domains(merged_domains)
-        result["common_http_log_domains"] = get_http_log_domains()
+        result = self.settings.update(payload)
         if result.get("brush_enabled"):
             self.brush.set_enabled(True)
         else:
@@ -526,9 +512,6 @@ class WebBackend:
             self.magic.set_enabled(False)
         self.magic.wake()
         return result
-
-    def http_log_domains(self) -> dict[str, dict[str, bool]]:
-        return {"domains": get_http_log_domains()}
 
     def _bt_client(self, values: dict[str, Any] | None = None):
         return ClientFactory.create(values or self.settings.load(), "qbittorrent")
@@ -597,16 +580,15 @@ class WebBackend:
 
     def test_service(self, service: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         values = self.settings.resolve_request(payload)
-        with request_scope(f"web.test:{service}"):
-            if service == "qbit":
-                client = self._bt_client(values)
-                status = client.test_connection()
-                return {"message": "qBittorrent 连接成功", "version": status.version}
-            if service == "mteam":
-                return self._site_driver(values).test_connection()
-            if service == "rss":
-                url = str(values.get("mt_rss_url_movie") or values.get("mt_rss_url_brush") or "")
-                return MTeamClient.test_rss(url)
+        if service == "qbit":
+            client = self._bt_client(values)
+            status = client.test_connection()
+            return {"message": "qBittorrent 连接成功", "version": status.version}
+        if service == "mteam":
+            return self._site_driver(values).test_connection()
+        if service == "rss":
+            url = str(values.get("mt_rss_url_movie") or values.get("mt_rss_url_brush") or "")
+            return MTeamClient.test_rss(url)
         raise WebAppError("未知测试类型")
 
     def list_tasks(self, page: int = 1, page_size: int = 20, group: str | None = None) -> dict[str, Any]:
@@ -630,9 +612,8 @@ class WebBackend:
                 "group": group_name or "all",
             }
         client = self._bt_client(values)
-        with request_scope("web.tasks"):
-            client.test_connection()
-            tasks = sorted(client.list_tasks(), key=lambda item: item.get("added_on", 0), reverse=True)
+        client.test_connection()
+        tasks = sorted(client.list_tasks(), key=lambda item: item.get("added_on", 0), reverse=True)
         brush_hashes = self.brush.tracked_hashes(tasks)
         magic_sync = self.magic.state.reconcile(tasks, healthy=True)
         for removed in magic_sync["removed"]:
@@ -701,9 +682,8 @@ class WebBackend:
         if not is_qbit_configured(values):
             return []
         client = self._bt_client(values)
-        with request_scope("web.categories"):
-            client.test_connection()
-            categories = client.list_categories()
+        client.test_connection()
+        categories = client.list_categories()
         return [
             {"name": name, "save_path": value.get("savePath", "") if isinstance(value, dict) else ""}
             for name, value in sorted(categories.items())
@@ -713,8 +693,7 @@ class WebBackend:
         keyword = keyword.strip()
         if not keyword:
             raise WebAppError("搜索关键词不能为空")
-        with request_scope("web.search"):
-            result = self._site_driver().search(keyword, max(1, int(page)))
+        result = self._site_driver().search(keyword, max(1, int(page)))
         for item in result["items"]:
             item["size_display"] = format_bytes(item.get("size"))
             item["discount_display"] = format_discount(item.get("discount"))
@@ -724,8 +703,7 @@ class WebBackend:
         values = self.settings.load()
         if not is_mt_configured(values):
             return {"items": []}
-        with request_scope("web.examinations"):
-            return {"items": self._site_driver(values).get_active_examinations()}
+        return {"items": self._site_driver(values).get_active_examinations()}
 
     def account_info(self) -> dict[str, Any]:
         values = self.settings.load()
@@ -743,8 +721,7 @@ class WebBackend:
                 "hourly_bonus": hourly,
                 "configured": False,
             }
-        with request_scope("web.account"):
-            info = self._site_driver(values).get_account_status()
+        info = self._site_driver(values).get_account_status()
         if snapshot.get("site_final_bs") is not None:
             info["hourly_bonus"] = snapshot.get("site_final_bs")
         return info
@@ -757,20 +734,15 @@ class WebBackend:
         selected_category = (category if category is not None else values["qbit_default_category"]).strip()
         tags = str(values.get("qbit_default_tags", "")).strip()
         mt = self._site_driver(values)
-        with request_scope("web.add_torrent.mteam"):
-            details = mt.get_torrent(torrent_id)
+        details = mt.get_torrent(torrent_id)
         name = make_torrent_name(torrent_id, details, selected_category)
         qbit = self._bt_client(values)
-        with request_scope("web.add_torrent.qbit"):
-            qbit.test_connection()
-            existing_tasks = qbit.list_tasks()
-        for existing in existing_tasks:
+        qbit.test_connection()
+        for existing in qbit.list_tasks():
             if str(existing.get("name", "")).startswith(f"[{torrent_id}]"):
                 return {"already_exists": True, "name": existing.get("name", name), "hash": existing.get("hash", "")}
-        with request_scope("web.add_torrent.mteam"):
-            url = mt.get_download_url(torrent_id)
-        with request_scope("web.add_torrent.qbit"):
-            response = qbit.add_torrent_url(url, selected_category, tags, name)
+        url = mt.get_download_url(torrent_id)
+        response = qbit.add_torrent_url(url, selected_category, tags, name)
         if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
             raise ApiError(f"qBittorrent 添加任务返回异常：{response}")
         return {
@@ -786,9 +758,8 @@ class WebBackend:
         if not torrent_hash.strip():
             raise WebAppError("任务 hash 不能为空")
         client = self._bt_client()
-        with request_scope("web.task_category"):
-            client.test_connection()
-            client.set_category(torrent_hash.strip(), category.strip())
+        client.test_connection()
+        client.set_category(torrent_hash.strip(), category.strip())
         self.brush.update_category(torrent_hash.strip(), category.strip())
         self.magic.state.update_category(torrent_hash.strip(), category.strip())
         return {"message": "分类更新成功", "hash": torrent_hash, "category": category.strip()}
@@ -797,9 +768,8 @@ class WebBackend:
         if not torrent_hash.strip():
             raise WebAppError("任务 hash 不能为空")
         client = self._bt_client()
-        with request_scope("web.task_delete"):
-            client.test_connection()
-            client.delete_torrent(torrent_hash.strip(), bool(delete_files))
+        client.test_connection()
+        client.delete_torrent(torrent_hash.strip(), bool(delete_files))
         self.brush.remove_hash(torrent_hash.strip())
         self.magic.state.remove_hash(torrent_hash.strip())
         self.magic.note_removed_hash(torrent_hash.strip())

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 import mimetypes
 import os
 from http import HTTPStatus
@@ -58,9 +57,6 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 return
             if route == "/api/settings":
                 self._send_json(self.backend.public_settings())
-                return
-            if route == "/api/http-log-domains":
-                self._send_json(self.backend.http_log_domains())
                 return
             if route == "/api/categories":
                 self._send_json({"items": self.backend.list_categories()})
@@ -269,10 +265,6 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
     if not 1 <= args.port <= 65535:
         raise SystemExit("端口必须在 1-65535 范围内")
     backend = WebBackend()

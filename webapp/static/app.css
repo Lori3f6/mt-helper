@@ -108,6 +108,15 @@ tr:last-child td { border-bottom: 0; }
 .status-title-group { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .status-title-group strong { color: var(--text); font-size: 14px; }
 .status-title-group .task-meta { margin: 0; }
+.brush-cycle-progress { margin: 0 0 10px; padding: 9px 10px; background: #f7f9fc; border: 1px solid var(--border); border-radius: 5px; }
+.brush-cycle-progress-header, .brush-cycle-next { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.brush-cycle-progress-header { color: var(--muted); font-size: 12px; }
+#brush-progress-label { min-width: 0; overflow-wrap: anywhere; }
+#brush-progress-percent { flex: 0 0 auto; color: var(--text); font-variant-numeric: tabular-nums; }
+.brush-progress-track { height: 8px; margin: 6px 0 7px; overflow: hidden; background: #e3eaf3; border-radius: 99px; }
+.brush-progress-track > span { display: block; width: 0; height: 100%; background: var(--primary); border-radius: inherit; transition: width 250ms ease; }
+.brush-cycle-next { color: var(--muted); font-size: 12px; }
+.brush-cycle-next strong { color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
 .status-metrics-grid { display: grid; grid-template-columns: 0.7fr 1.1fr 1.4fr; gap: 8px; }
 #magic-dashboard .status-metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .status-metrics-grid > div { padding: 9px 10px; background: #f0f4fa; border: 1px solid #d4e0f0; border-radius: 5px; min-width: 0; }
@@ -239,8 +248,6 @@ legend { padding: 0 6px; font-size: 15px; font-weight: 600; }
 .brush-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .test-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .field-help { margin-top: 12px; color: var(--muted); font-size: 12px; }
-.http-log-domains { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 14px; }
-.http-log-domains .check { margin-top: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 5px; overflow-wrap: anywhere; }
 .test-result { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .test-result.success { color: #18794e; }
 .test-result.error { color: var(--danger); }

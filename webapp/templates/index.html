@@ -47,6 +47,19 @@
             </div>
             <span id="brush-count" class="task-meta"></span>
           </div>
+          <div class="brush-cycle-progress">
+            <div class="brush-cycle-progress-header">
+              <span id="brush-progress-label">等待读取进度…</span>
+              <span id="brush-progress-percent">0%</span>
+            </div>
+            <div id="brush-progress-track" class="brush-progress-track" role="progressbar" aria-label="刷流进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <span id="brush-progress-bar"></span>
+            </div>
+            <div class="brush-cycle-next">
+              <span>距离下次刷流</span>
+              <strong id="brush-next-run">—</strong>
+            </div>
+          </div>
           <div class="status-metrics-grid">
             <div><span>已追踪任务</span><strong id="brush-count-val">0 个</strong></div>
             <div><span>磁盘占用</span><strong id="brush-disk-stats">0 B / 0 B</strong></div>
@@ -346,14 +359,6 @@
             <label>最大请求间隔（秒）<input name="common_api_delay_max_seconds" type="number" min="0" step="any" value="5"></label>
           </div>
           <p class="field-help">自定义 HTTP 请求 User-Agent 标头（默认使用 Firefox/155.0），连续 M-Team 请求之间随机等待设定范围内的时间。</p>
-        </fieldset>
-
-        <fieldset>
-          <legend>调试日志</legend>
-          <div id="http-log-domains" class="http-log-domains">
-            <p class="empty">尚未记录域名。</p>
-          </div>
-          <p class="field-help">勾选域名后，UrlSession 才记录该域名的逐请求日志。</p>
         </fieldset>
 
         <fieldset>
