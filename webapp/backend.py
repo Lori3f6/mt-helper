@@ -141,9 +141,10 @@ def is_mt_configured(values: dict[str, Any]) -> bool:
 
 def is_qbit_configured(values: dict[str, Any]) -> bool:
     url = str(values.get("qbit_url", "")).strip()
-    user = str(values.get("qbit_username", "")).strip()
-    pwd = str(values.get("qbit_password", "")).strip()
-    return bool(url and user and pwd)
+    # qBittorrent may allow anonymous Web API requests or API-key auth. The
+    # WebUI address is the only universally required setting; the connection
+    # test determines whether the selected authentication mode is accepted.
+    return bool(url)
 
 
 

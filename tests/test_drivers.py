@@ -23,12 +23,69 @@ from webapp.errors import ApiError
 
 
 class DriverTests(unittest.TestCase):
-    def test_qbit_api_key_is_available_to_request_headers(self) -> None:
+    def test_qbit_api_key_uses_bearer_authentication(self) -> None:
         driver = QBittorrentDriver({
             "qbit_url": "http://qbit.test",
             "qbit_api_key": "qbit-key",
         })
-        self.assertEqual(driver._headers()["X-API-Key"], "qbit-key")
+        self.assertEqual(driver._headers()["Authorization"], "Bearer qbit-key")
+        self.assertNotIn("X-API-Key", driver._headers())
+
+    def test_qbit_api_key_connection_skips_auth_login(self) -> None:
+        driver = QBittorrentDriver({
+            "qbit_url": "http://qbit.test",
+            "qbit_api_key": "qbit-key",
+        })
+        driver._request = Mock(return_value="5.2.0")
+
+        self.assertEqual(driver.login(), "5.2.0")
+        driver._request.assert_called_once_with("GET", "app/version")
+
+    def test_qbit_api_key_failure_does_not_fall_back_to_auth_login(self) -> None:
+        driver = QBittorrentDriver({
+            "qbit_url": "http://qbit.test",
+            "qbit_api_key": "qbit-key",
+            "qbit_username": "user",
+            "qbit_password": "password",
+        })
+        driver._request = Mock(side_effect=ApiError("upstream HTTP 401", 502))
+
+        with self.assertRaises(ApiError):
+            driver.login()
+        driver._request.assert_called_once_with("GET", "app/version")
+
+    def test_qbit_allows_anonymous_connection_without_login_request(self) -> None:
+        driver = QBittorrentDriver({"qbit_url": "http://qbit.test"})
+        driver._request = Mock(return_value="5.0.0")
+
+        self.assertEqual(driver.login(), "5.0.0")
+        driver._request.assert_called_once_with("GET", "app/version")
+
+    def test_qbit_requires_a_complete_pair_before_password_login(self) -> None:
+        driver = QBittorrentDriver({
+            "qbit_url": "http://qbit.test",
+            "qbit_username": "user",
+        })
+        unauthorized = ApiError("upstream HTTP 401", 502)
+        driver._request = Mock(side_effect=unauthorized)
+
+        with self.assertRaises(ApiError):
+            driver.login()
+        driver._request.assert_called_once_with("GET", "app/version")
+
+    def test_qbit_username_password_login_remains_available(self) -> None:
+        driver = QBittorrentDriver({
+            "qbit_url": "http://qbit.test",
+            "qbit_username": "user",
+            "qbit_password": "password",
+        })
+        driver._request = Mock(side_effect=[ApiError("upstream HTTP 401", 502), "Ok.", "5.0.0"])
+
+        self.assertEqual(driver.login(), "5.0.0")
+        self.assertEqual(driver._request.call_args_list[1].kwargs["form"], {
+            "username": "user",
+            "password": "password",
+        })
 
     def test_qbit_waits_for_a_delayed_task_and_accepts_id_prefix(self) -> None:
         driver = QBittorrentDriver({"qbit_url": "http://qbit.test"})

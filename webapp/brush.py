@@ -21,6 +21,7 @@ from .backend import (
     SettingsStore,
     format_bytes,
     format_discount,
+    is_qbit_configured,
     make_torrent_name,
 )
 from .drivers import MTeamClient, QBitClient, find_added_task
@@ -1336,11 +1337,7 @@ class BrushService:
         while not self._stop.is_set():
             values = self.settings.load()
             mt_ok = bool(str(values.get("mt_api_key", "")).strip())
-            qbit_ok = (
-                bool(str(values.get("qbit_url", "")).strip())
-                and bool(str(values.get("qbit_username", "")).strip())
-                and bool(str(values.get("qbit_password", "")).strip())
-            )
+            qbit_ok = is_qbit_configured(values)
             rss_ok = bool(str(values.get("mt_rss_url_brush", "")).strip())
             config_complete = mt_ok and qbit_ok and rss_ok
 
@@ -1386,11 +1383,7 @@ class BrushService:
         last_check_at = 0.0
         while not self._stop.is_set():
             values = self.settings.load()
-            qbit_ok = (
-                bool(str(values.get("qbit_url", "")).strip())
-                and bool(str(values.get("qbit_username", "")).strip())
-                and bool(str(values.get("qbit_password", "")).strip())
-            )
+            qbit_ok = is_qbit_configured(values)
             mt_ok = bool(str(values.get("mt_api_key", "")).strip())
             config_complete = qbit_ok and mt_ok
 
@@ -1610,13 +1603,8 @@ class BrushService:
 
     def _check_retention(self, values: dict[str, Any]) -> dict[str, Any]:
         self._check_stopped()
-        required = {
-            "qbit_username": "qBittorrent 用户名",
-            "qbit_password": "qBittorrent 密码",
-        }
-        missing = [label for key, label in required.items() if not str(values.get(key, "")).strip()]
-        if missing:
-            raise WebAppError("请先设置：" + "、".join(missing))
+        if not is_qbit_configured(values):
+            raise WebAppError("请先设置 qBittorrent WebUI 地址")
 
         qbit = QBitClient(values)
         qbit.login()
@@ -2011,7 +1999,7 @@ class BrushService:
 
     def _sync_only(self) -> None:
         values = self.settings.load()
-        if not self.state.count() or not all(str(values.get(key, "")).strip() for key in ("qbit_username", "qbit_password")):
+        if not self.state.count() or not is_qbit_configured(values):
             return
         try:
             qbit = QBitClient(values)
@@ -2074,12 +2062,12 @@ class BrushService:
         self._set_progress(3, "校验刷流配置")
         values = self.settings.load()
         required = {
-            "qbit_username": "qBittorrent 用户名",
-            "qbit_password": "qBittorrent 密码",
             "mt_api_key": "M-Team API key",
             "mt_rss_url_brush": "刷流 RSS 地址",
         }
         missing = [label for key, label in required.items() if not str(values.get(key, "")).strip()]
+        if not is_qbit_configured(values):
+            missing.insert(0, "qBittorrent WebUI 地址")
         if missing:
             raise WebAppError("请先设置：" + "、".join(missing))
         min_size = float(values.get("brush_min_torrent_size_gb", 0.1))

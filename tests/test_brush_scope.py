@@ -21,8 +21,6 @@ class BrushScopeTests(unittest.TestCase):
             try:
                 settings = SettingsStore(Path(directory) / "settings.json")
                 settings.update({
-                    "qbit_username": "user",
-                    "qbit_password": "password",
                     "mt_api_key": "api-key",
                     "mt_rss_url_brush": "https://mteam.test/rss",
                     "brush_max_unfinished_downloads": 0,

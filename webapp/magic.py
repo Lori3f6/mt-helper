@@ -11,7 +11,13 @@ from datetime import UTC, datetime
 from typing import Any, Mapping
 from uuid import uuid4
 
-from .backend import DEFAULT_BRUSH_DATABASE_PATH, format_bytes, format_discount, make_torrent_name
+from .backend import (
+    DEFAULT_BRUSH_DATABASE_PATH,
+    format_bytes,
+    format_discount,
+    is_qbit_configured,
+    make_torrent_name,
+)
 from .diagnostics import exception_diagnostics
 from .drivers import MagicDriverFactory, QBitClient, find_added_task
 from .errors import ApiError, WebAppError
@@ -774,11 +780,7 @@ class MagicService:
         while not self._stop.is_set():
             values = self.settings.load()
             mt_ok = bool(str(values.get("mt_api_key", "")).strip())
-            qbit_ok = (
-                bool(str(values.get("qbit_url", "")).strip())
-                and bool(str(values.get("qbit_username", "")).strip())
-                and bool(str(values.get("qbit_password", "")).strip())
-            )
+            qbit_ok = is_qbit_configured(values)
             config_complete = mt_ok and qbit_ok
             enabled = bool(values.get("magic_enabled", False))
 

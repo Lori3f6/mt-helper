@@ -362,7 +362,7 @@
         <div class="section-heading">
           <div>
             <h2>连接设置</h2>
-            <p>凭据保存在本机运行时文件中，密码字段留空表示保持已有值。</p>
+            <p>凭据保存在本机运行时文件中。qBittorrent 可使用匿名访问、API key（需 v5.2.0 / WebAPI v2.14.1 及以上）或用户名和密码；填写用户名和密码时请同时填写两项。留空表示保持已保存值，可用下方复选框清除。</p>
           </div>
         </div>
         <div class="notice warning">网页监听地址保存后需要重启服务才会生效。服务没有登录验证，请只绑定在可信网络。</div>
@@ -375,8 +375,8 @@
           <legend>qBittorrent</legend>
           <div class="grid two">
             <label>WebUI 地址<input name="qbit_url" type="url" placeholder="http://127.0.0.1:8080"></label>
-            <label>用户名<input name="qbit_username" type="text" autocomplete="username" placeholder="留空保持已保存值"></label>
-            <label>密码<input name="qbit_password" type="password" autocomplete="current-password" placeholder="留空保持已保存值"></label>
+            <label>用户名（可选）<input name="qbit_username" type="text" autocomplete="username" placeholder="留空保持已保存值"></label>
+            <label>密码（可选）<input name="qbit_password" type="password" autocomplete="current-password" placeholder="留空保持已保存值"></label>
             <label>API key（可选）<input name="qbit_api_key" type="password" placeholder="留空保持已保存值"></label>
             <label>默认分类<input name="qbit_default_category" type="text" placeholder="例如：刷流"></label>
             <label>默认标签<input name="qbit_default_tags" type="text" placeholder="多个标签用逗号分隔"></label>

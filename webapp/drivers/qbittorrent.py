@@ -28,9 +28,9 @@ class QBittorrentDriver(BTClient):
         if not urllib.parse.urlparse(base_url).scheme:
             base_url = f"http://{base_url}"
         self.base_url = base_url
-        self.username = str(settings.get("qbit_username", ""))
-        self.password = str(settings.get("qbit_password", ""))
-        self.api_key = str(settings.get("qbit_api_key", ""))
+        self.username = str(settings.get("qbit_username", "")).strip()
+        self.password = str(settings.get("qbit_password", "")).strip()
+        self.api_key = str(settings.get("qbit_api_key", "")).strip()
         user_agent = str(settings.get("common_user_agent") or settings.get("user_agent") or "").strip()
         self.session = UrlSession(bool(settings.get("qbit_verify_cert", True)), cookies=True, user_agent=user_agent)
 
@@ -43,7 +43,7 @@ class QBittorrentDriver(BTClient):
     def _headers(self) -> dict[str, str]:
         headers = {"Referer": f"{self.base_url}/"}
         if self.api_key:
-            headers["X-API-Key"] = self.api_key
+            headers["Authorization"] = f"Bearer {self.api_key}"
         return headers
 
     def _request(
@@ -63,11 +63,23 @@ class QBittorrentDriver(BTClient):
         return body
 
     def login(self) -> str:
+        if self.api_key:
+            # API-key authentication is stateless and does not support the
+            # auth/login endpoint. Authenticate with a normal API request.
+            version = self._request("GET", "app/version").strip()
+            return version or "已连接"
+
         try:
             version = self._request("GET", "app/version").strip()
             return version or "已连接"
         except ApiError as exc:
             if exc.status != 502 or "HTTP 401" not in exc.message and "HTTP 403" not in exc.message:
+                raise
+
+            # Anonymous access is supported on some servers. Only fall back
+            # to form login when a complete username/password pair is set;
+            # otherwise preserve the original authorization error.
+            if not (self.username and self.password):
                 raise
 
         result = self._request(
