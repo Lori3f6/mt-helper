@@ -12,14 +12,18 @@
       <h1>M-Team / qBittorrent 管理</h1>
       <p class="subtitle">独立本地网页服务</p>
     </div>
-    <nav class="nav" aria-label="主导航">
-      <button class="nav-button active" data-view="tasks">任务管理</button>
-      <button class="nav-button" data-view="search">M-Team 搜索</button>
-      <button class="nav-button" data-view="common-settings">通用设置</button>
-      <button class="nav-button" data-view="brush-settings">刷流设置</button>
-      <button class="nav-button" data-view="magic-settings">刷魔设置</button>
-      <button class="nav-button" data-view="connection-settings">连接设置</button>
-    </nav>
+    <div class="topbar-controls">
+      <nav class="nav" aria-label="主导航">
+        <button class="nav-button active" data-view="tasks">任务管理</button>
+        <button class="nav-button" data-view="search">M-Team 搜索</button>
+        <button class="nav-button" data-view="common-settings">通用设置</button>
+        <button class="nav-button" data-view="brush-settings">刷流设置</button>
+        <button class="nav-button" data-view="magic-settings">刷魔设置</button>
+        <button class="nav-button" data-view="connection-settings">连接设置</button>
+        <button class="nav-button" data-view="auth-settings">登录安全</button>
+      </nav>
+      <button class="button secondary small" id="logout-button" type="button" hidden>退出登录</button>
+    </div>
   </header>
 
   <main class="container">
@@ -558,6 +562,53 @@
         </div>
       </form>
     </section>
+
+    <section class="view" id="view-auth-settings" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>登录安全</h2>
+          <p>可选的网页登录验证、API key 和通行密钥设置。</p>
+        </div>
+      </div>
+      <form id="auth-settings-form" class="settings-form">
+        <fieldset>
+          <legend>网页登录</legend>
+          <label class="checkbox-line"><input name="enabled" type="checkbox">启用用户名和密码验证</label>
+          <div class="grid two">
+            <label>用户名<input name="username" type="text" autocomplete="username" maxlength="64"></label>
+            <label>新密码<input name="password" type="password" autocomplete="new-password" minlength="12" placeholder="留空保持现有密码"></label>
+            <label>最大重试次数<input name="max_retries" type="number" min="1" max="100" step="1" value="5"></label>
+            <label>登录超时（秒）<input name="login_timeout_seconds" type="number" min="0" max="2592000" step="1" value="0"></label>
+          </div>
+          <p class="field-help">密码至少 12 个字符。达到最大失败次数后，同一用户名的登录会冷却 30 秒；登录超时填 0 表示服务进程运行期间不自动过期。</p>
+          <p class="field-help">每次启用会生成新的服务 API key，只显示一次。请将它保存在密码管理器中，API 调用通过 <code>X-API-Key</code> 请求头发送。网页登录另用仅保存在当前页面内存中的会话 key。</p>
+          <div class="one-time-secret" id="auth-api-key-result" hidden>
+            <label>新 API key（仅显示这一次）<input id="auth-api-key-once" type="text" readonly autocomplete="off"></label>
+            <button class="button secondary small" id="auth-api-key-copy" type="button">复制</button>
+          </div>
+          <div class="test-line">
+            <button class="button primary" type="submit">保存登录设置</button>
+            <span id="auth-settings-status" class="test-result"></span>
+          </div>
+        </fieldset>
+      </form>
+
+      <fieldset class="auth-passkey-panel">
+        <legend>通行密钥</legend>
+        <p class="field-help">通行密钥注册和登录需要 HTTPS 或 localhost 安全上下文。凭据的公钥保存在本机；私钥由浏览器或认证器保管。</p>
+        <div class="grid two">
+          <label>此设备名称<input id="auth-passkey-name" type="text" maxlength="64" value="我的设备"></label>
+          <div class="test-line passkey-action"><button class="button secondary" id="auth-passkey-add" type="button">注册通行密钥</button><span id="auth-passkey-status" class="test-result"></span></div>
+        </div>
+        <ul class="auth-passkey-list" id="auth-passkey-list"></ul>
+      </fieldset>
+
+      <fieldset>
+        <legend>服务 API key</legend>
+        <p id="auth-api-key-status" class="field-help">加载中…</p>
+        <button class="button secondary" id="auth-api-key-rotate" type="button">轮换 API key</button>
+      </fieldset>
+    </section>
   </main>
 
   <dialog id="magic-manual-dialog" class="magic-manual-dialog">
@@ -617,6 +668,20 @@
       <button class="button primary" id="message-detail-done" type="button">完成</button>
     </div>
   </dialog>
+
+  <section class="auth-login-overlay" id="auth-login-overlay" aria-labelledby="auth-login-title">
+    <div class="auth-login-card">
+      <h2 id="auth-login-title">登录到 M-Team Helper</h2>
+      <p class="field-help" id="auth-login-note">正在检查登录状态…</p>
+      <form id="auth-login-form">
+        <label>用户名<input id="auth-login-username" name="username" type="text" autocomplete="username" required></label>
+        <label>密码<input id="auth-login-password" name="password" type="password" autocomplete="current-password" required></label>
+        <button class="button primary" type="submit">登录</button>
+      </form>
+      <button class="button secondary" id="auth-passkey-login" type="button" hidden>使用通行密钥登录</button>
+      <p class="auth-login-error" id="auth-login-error" role="status" aria-live="polite"></p>
+    </div>
+  </section>
 
   <div class="error-toasts" id="error-toasts" aria-live="assertive" aria-relevant="additions"></div>
 

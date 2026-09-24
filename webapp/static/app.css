@@ -34,6 +34,7 @@ button { cursor: pointer; }
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
+.topbar-controls { display: flex; align-items: center; gap: 12px; }
 
 h1, h2, p { margin: 0; }
 h1 { font-size: 19px; }
@@ -301,11 +302,44 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
 .error-toast p { margin-top: 5px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .error-toast-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 9px; color: #8a4b46; font-size: 11px; }
 .error-toast-detail { padding: 4px 8px; color: #fff; background: #a32922; border: 0; border-radius: 4px; font-size: 11px; }
+.auth-login-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(17, 24, 39, 0.72);
+}
+.auth-login-overlay[hidden] { display: none; }
+.auth-login-card {
+  width: min(100%, 410px);
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.25);
+}
+.auth-login-card h2 { margin-bottom: 8px; }
+.auth-login-card form { display: grid; gap: 13px; margin-top: 18px; }
+.auth-login-card label, .settings-form label, .auth-passkey-panel label { display: grid; gap: 5px; }
+.auth-login-card input, .settings-form input { width: 100%; }
+.auth-login-error { min-height: 22px; margin-top: 8px; color: var(--danger); white-space: pre-wrap; }
+.one-time-secret { display: flex; gap: 8px; align-items: end; margin-top: 12px; }
+.one-time-secret[hidden] { display: none; }
+.one-time-secret label { flex: 1; }
+.one-time-secret input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.auth-passkey-panel { margin-top: 18px; }
+.passkey-action { display: flex; align-items: end; gap: 10px; }
+.auth-passkey-list { display: grid; gap: 8px; padding: 0; list-style: none; }
+.auth-passkey-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 11px; background: #f7f9fc; border: 1px solid var(--border); border-radius: 5px; }
+.auth-passkey-list .task-meta { overflow-wrap: anywhere; }
 @keyframes toast-enter { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
 
 @media (max-width: 720px) {
   .status-summary-grid { grid-template-columns: 1fr; }
   .topbar { align-items: flex-start; flex-direction: column; gap: 8px; padding: 16px; }
+  .topbar-controls { width: 100%; align-items: flex-start; flex-direction: column; }
   .nav { width: 100%; overflow-x: auto; }
   .container { padding: 18px 12px; }
   .section-heading { flex-direction: column; }
@@ -326,4 +360,6 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
   .message-center { right: 14px; bottom: 14px; }
   .message-panel { right: -4px; bottom: 64px; width: calc(100vw - 20px); height: min(70vh, 620px); }
   .error-toasts { top: 10px; right: 10px; }
+  .one-time-secret { align-items: stretch; flex-direction: column; }
+  .passkey-action { align-items: stretch; flex-direction: column; }
 }

@@ -1,1 +1,2 @@
-# The standalone web service uses Python's standard library only.
+# Core HTTP service uses Python's standard library; passkeys use Duo's maintained server library.
+webauthn==3.0.0
