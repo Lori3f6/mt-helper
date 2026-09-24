@@ -64,8 +64,9 @@ class MagicStopped(Exception):
 class MagicService:
     """Run magic farming independently of the brush service."""
 
-    def __init__(self, settings: Any) -> None:
+    def __init__(self, settings: Any, message_store: Any | None = None) -> None:
         self.settings = settings
+        self.message_store = message_store
         database_path = str(DEFAULT_BRUSH_DATABASE_PATH)
         if getattr(settings, "path", None):
             database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH", database_path)
@@ -134,10 +135,22 @@ class MagicService:
 
     def set_enabled(self, enabled: bool) -> dict[str, Any]:
         enabled = bool(enabled)
+        was_enabled = bool(self.settings.load().get("magic_enabled", False))
         self.settings.update({"magic_enabled": enabled})
         with self._status_lock:
             self._status["enabled"] = enabled
             self._status["last_message"] = "刷魔已启用" if enabled else "刷魔已停止"
+        if was_enabled != enabled and self.message_store is not None:
+            try:
+                self.message_store.record_message(
+                    source="刷魔",
+                    event_type="service_state",
+                    severity="info",
+                    title="刷魔服务状态",
+                    message="刷魔已启用" if enabled else "刷魔已停止",
+                )
+            except Exception:
+                pass  # A notification write must not prevent service control.
         self.start()
         self.wake()
         return self.status()
@@ -730,7 +743,8 @@ class MagicService:
         try:
             return self._run_locked_cycle(force_site=True, force_candidates=True)
         except Exception as exc:
-            self._record_error(exc)
+            # The HTTP handler persists this synchronous request failure.
+            self._record_error(exc, record_message=False)
             raise
         finally:
             self._run_lock.release()
@@ -750,7 +764,8 @@ class MagicService:
                 "candidate_count": len(candidates),
             }
         except Exception as exc:
-            self._record_error(exc)
+            # The HTTP handler persists this synchronous request failure.
+            self._record_error(exc, record_message=False)
             raise
         finally:
             self._run_lock.release()
@@ -2532,7 +2547,13 @@ class MagicService:
         if self._stop.is_set():
             raise MagicStopped()
 
-    def _record_error(self, exc: Exception, message_prefix: str = "") -> None:
+    def _record_error(
+        self,
+        exc: Exception,
+        message_prefix: str = "",
+        *,
+        record_message: bool = True,
+    ) -> None:
         diagnostic = exception_diagnostics(exc)
         message = diagnostic["message"]
         if message_prefix:
@@ -2546,10 +2567,38 @@ class MagicService:
             last_error_type=diagnostic["error_type"],
             last_traceback=diagnostic["traceback"],
         )
+        if record_message and self.message_store is not None:
+            try:
+                self.message_store.record_message(
+                    source="刷魔",
+                    event_type="background_error",
+                    severity="error",
+                    title=message_prefix or "刷魔后台错误",
+                    message=message,
+                    details="刷魔后台任务执行失败",
+                    trace_id=diagnostic["trace_id"],
+                    error_type=diagnostic["error_type"],
+                    traceback_text=diagnostic["traceback"],
+                )
+            except Exception:
+                pass  # Keep the background scheduler alive if message storage is unavailable.
 
     def _set_status(self, **updates: Any) -> None:
         with self._status_lock:
+            previous_message = self._status.get("last_message", "")
             self._status.update(updates)
+            new_message = str(updates.get("last_message", "") or "")
+        if new_message and new_message != previous_message and self.message_store is not None:
+            try:
+                self.message_store.record_message(
+                    source="刷魔",
+                    event_type="status_update",
+                    severity="info",
+                    title="刷魔状态更新",
+                    message=new_message,
+                )
+            except Exception:
+                pass  # Notification storage must not interrupt the automation cycle.
 
     @staticmethod
     def _public_snapshot(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:

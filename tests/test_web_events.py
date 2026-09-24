@@ -10,11 +10,27 @@ from webapp.server import WebRequestHandler
 
 
 class _StatusBackend:
+    def __init__(self):
+        self.message_cursor = None
+
     def brush_status(self):
         return {"enabled": True, "next_run_in_seconds": 20}
 
     def magic_status(self):
         return {"enabled": False}
+
+    def latest_message_id(self):
+        return 4
+
+    def messages_after(self, message_id):
+        self.message_cursor = message_id
+        if message_id < 5:
+            return [{"id": 5, "severity": "error", "title": "刷流错误", "message": "失败"}]
+        return []
+
+    def record_message(self, **message):
+        self.recorded_message = message
+        return 9
 
 
 class _DisconnectingWriter:
@@ -35,6 +51,7 @@ class WebEventTests(unittest.TestCase):
     def test_sse_sends_initial_status_and_exits_when_client_disconnects(self) -> None:
         handler = object.__new__(WebRequestHandler)
         handler.server = SimpleNamespace(backend=_StatusBackend())
+        handler.headers = {}
         handler.wfile = _DisconnectingWriter()
         headers = {}
         handler.send_response = lambda _status: None
@@ -50,6 +67,55 @@ class WebEventTests(unittest.TestCase):
         event = json.loads(data_line.removeprefix(b"data: "))
         self.assertTrue(event["brush"]["enabled"])
         self.assertFalse(event["magic"]["enabled"])
+        self.assertIn(b"event: message\n", output)
+        self.assertIn(b"id: 5\nevent: message\n", output)
+        message_line = next(line for line in output.splitlines() if line.startswith(b"data: ") and b'"id": 5' in line)
+        self.assertEqual(json.loads(message_line.removeprefix(b"data: "))["severity"], "error")
+        self.assertEqual(handler.backend.message_cursor, 4)
+
+    def test_sse_reconnect_replays_messages_after_last_event_id(self) -> None:
+        backend = _StatusBackend()
+        handler = object.__new__(WebRequestHandler)
+        handler.server = SimpleNamespace(backend=backend)
+        handler.headers = {"Last-Event-ID": "2"}
+        handler.wfile = _DisconnectingWriter()
+        handler.send_response = lambda _status: None
+        handler.send_header = lambda *_args: None
+        handler.end_headers = lambda: None
+
+        handler._stream_status_events()
+
+        self.assertEqual(backend.message_cursor, 2)
+
+    def test_http_errors_are_persisted_with_their_stack_and_message_id(self) -> None:
+        backend = _StatusBackend()
+        handler = object.__new__(WebRequestHandler)
+        handler.server = SimpleNamespace(backend=backend)
+        handler.path = "/api/tasks"
+        handler.command = "GET"
+        response = {}
+        handler.log_error = lambda *_args: None
+        handler._send_json = lambda payload, status=200: response.update(payload=payload, status=status)
+
+        handler._send_exception(ValueError("request failed"))
+
+        self.assertEqual(response["status"], 500)
+        self.assertEqual(response["payload"]["message_id"], 9)
+        self.assertEqual(backend.recorded_message["severity"], "error")
+        self.assertIn("ValueError", backend.recorded_message["traceback_text"])
+
+    def test_brush_run_errors_are_not_recorded_twice_even_with_query_parameters(self) -> None:
+        backend = _StatusBackend()
+        handler = object.__new__(WebRequestHandler)
+        handler.server = SimpleNamespace(backend=backend)
+        handler.path = "/api/brush/run?source=button"
+        handler.command = "POST"
+        handler.log_error = lambda *_args: None
+        handler._send_json = lambda *_args, **_kwargs: None
+
+        handler._send_exception(ValueError("already recorded by brush cycle"))
+
+        self.assertFalse(hasattr(backend, "recorded_message"))
 
 
 if __name__ == "__main__":

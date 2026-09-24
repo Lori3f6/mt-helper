@@ -256,9 +256,21 @@ class BrushStateStore:
                         reason TEXT NOT NULL DEFAULT '',
                         message TEXT NOT NULL DEFAULT '',
                         added_count INTEGER NOT NULL DEFAULT 0,
-                        deleted_count INTEGER NOT NULL DEFAULT 0
+                        deleted_count INTEGER NOT NULL DEFAULT 0,
+                        trace_id TEXT NOT NULL DEFAULT '',
+                        error_type TEXT NOT NULL DEFAULT '',
+                        traceback TEXT NOT NULL DEFAULT ''
                     )
                     """
+                )
+                self._ensure_columns(
+                    connection,
+                    "brush_logs",
+                    (
+                        ("trace_id", "TEXT NOT NULL DEFAULT ''"),
+                        ("error_type", "TEXT NOT NULL DEFAULT ''"),
+                        ("traceback", "TEXT NOT NULL DEFAULT ''"),
+                    ),
                 )
                 connection.execute(
                     """
@@ -266,6 +278,32 @@ class BrushStateStore:
                     ON brush_logs (occurred_unix, id)
                     """
                 )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS messages (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        source TEXT NOT NULL DEFAULT '',
+                        event_type TEXT NOT NULL DEFAULT '',
+                        severity TEXT NOT NULL DEFAULT 'info',
+                        title TEXT NOT NULL DEFAULT '',
+                        message TEXT NOT NULL DEFAULT '',
+                        details TEXT NOT NULL DEFAULT '',
+                        trace_id TEXT NOT NULL DEFAULT '',
+                        error_type TEXT NOT NULL DEFAULT '',
+                        traceback TEXT NOT NULL DEFAULT '',
+                        occurred_at TEXT NOT NULL,
+                        occurred_unix REAL NOT NULL,
+                        payload_json TEXT NOT NULL DEFAULT '{}'
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_messages_time
+                    ON messages (occurred_unix, id)
+                    """
+                )
+                self._backfill_message_history(connection)
             self.path.chmod(0o600)
         self._migrate_legacy_data()
 
@@ -282,6 +320,122 @@ class BrushStateStore:
         for name, definition in columns:
             if name not in existing:
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+    @staticmethod
+    def _insert_message(
+        connection: sqlite3.Connection,
+        *,
+        source: str,
+        event_type: str,
+        severity: str,
+        title: str,
+        message: str,
+        occurred_unix: float | None = None,
+        occurred_at: str = "",
+        details: str = "",
+        trace_id: str = "",
+        error_type: str = "",
+        traceback_text: str = "",
+        payload: dict[str, Any] | None = None,
+    ) -> int:
+        if occurred_unix is None:
+            occurred_unix = time.time()
+        occurred_unix = float(occurred_unix)
+        occurred_at = occurred_at or datetime.fromtimestamp(
+            occurred_unix, timezone.utc
+        ).isoformat(timespec="seconds")
+        cursor = connection.execute(
+            """
+            INSERT INTO messages
+            (source, event_type, severity, title, message, details, trace_id,
+             error_type, traceback, occurred_at, occurred_unix, payload_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(source), str(event_type), str(severity), str(title), str(message),
+                str(details), str(trace_id), str(error_type), str(traceback_text),
+                str(occurred_at), occurred_unix,
+                json.dumps(payload or {}, ensure_ascii=False, default=str),
+            ),
+        )
+        return int(cursor.lastrowid)
+
+    @classmethod
+    def _mirror_brush_log(cls, connection: sqlite3.Connection, row: dict[str, Any]) -> int:
+        event_type = str(row.get("event_type", ""))
+        source = str(row.get("source", "刷流"))
+        status = str(row.get("status", "success"))
+        message = str(row.get("message", ""))
+        name = str(row.get("name", ""))
+        occurred_unix = float(row.get("occurred_unix", time.time()) or time.time())
+        occurred_at = str(row.get("occurred_at", ""))
+        if event_type == "cycle":
+            title = "刷流周期"
+            if status == "running":
+                message = "刷流周期开始"
+            elif status == "error":
+                message = message or "刷流周期失败"
+            else:
+                message = message or (
+                    f"刷流周期完成：新增 {int(row.get('added_count', 0) or 0)} 个，"
+                    f"删除 {int(row.get('deleted_count', 0) or 0)} 个"
+                )
+            if status != "running" and row.get("finished_unix"):
+                occurred_unix = float(row["finished_unix"])
+                occurred_at = str(row.get("finished_at", "") or occurred_at)
+        elif event_type == "added":
+            title = "新增种子"
+            message = message or f"已添加种子：{name or row.get('mteam_id', '未知任务')}"
+        elif event_type == "deleted":
+            title = f"{source}：删除任务"
+            message = str(row.get("reason", "") or message or "已删除任务")
+        else:
+            title = f"{source}：{event_type or '消息'}"
+            message = message or title
+        return cls._insert_message(
+            connection,
+            source=source,
+            event_type=event_type,
+            severity="error" if status == "error" else "info",
+            title=title,
+            message=message,
+            occurred_unix=occurred_unix,
+            occurred_at=occurred_at,
+            details=str(row.get("reason", "") or ""),
+            trace_id=str(row.get("trace_id", "") or ""),
+            error_type=str(row.get("error_type", "") or ""),
+            traceback_text=str(row.get("traceback", "") or ""),
+            payload=row,
+        )
+
+    @classmethod
+    def _backfill_message_history(cls, connection: sqlite3.Connection) -> None:
+        migrated = connection.execute(
+            "SELECT 1 FROM brush_meta WHERE key = 'message_center_backfilled'"
+        ).fetchone()
+        if migrated:
+            return
+        rows = connection.execute("SELECT * FROM brush_logs ORDER BY id").fetchall()
+        for row in rows:
+            cls._mirror_brush_log(connection, dict(row))
+        connection.execute(
+            "INSERT OR REPLACE INTO brush_meta (key, value) VALUES ('message_center_backfilled', ?)",
+            (utc_now(),),
+        )
+
+    @staticmethod
+    def _decode_message(row: sqlite3.Row | dict[str, Any], *, include_traceback: bool) -> dict[str, Any]:
+        result = dict(row)
+        try:
+            payload = json.loads(str(result.pop("payload_json", "{}")))
+        except json.JSONDecodeError:
+            payload = {}
+        if not include_traceback and isinstance(payload, dict):
+            payload.pop("traceback", None)
+        result["payload"] = payload
+        if not include_traceback:
+            result.pop("traceback", None)
+        return result
 
     def _migrate_legacy_data(self) -> None:
         with self._lock:
@@ -443,6 +597,10 @@ class BrushStateStore:
             now_unix = time.time()
         cutoff = float(now_unix) - days * 24 * 60 * 60
         with self._lock, self._connection() as connection:
+            connection.execute(
+                "DELETE FROM messages WHERE occurred_unix < ?",
+                (cutoff,),
+            )
             cursor = connection.execute(
                 "DELETE FROM brush_logs WHERE occurred_unix < ?",
                 (cutoff,),
@@ -470,6 +628,9 @@ class BrushStateStore:
                 "UPDATE brush_logs SET run_id = ? WHERE id = ?",
                 (run_id, run_id),
             )
+            row = connection.execute("SELECT * FROM brush_logs WHERE id = ?", (run_id,)).fetchone()
+            if row:
+                self._mirror_brush_log(connection, dict(row))
             return run_id
 
     def finish_brush_run(
@@ -480,6 +641,9 @@ class BrushStateStore:
         message: str,
         added_count: int = 0,
         deleted_count: int = 0,
+        trace_id: str = "",
+        error_type: str = "",
+        traceback_text: str = "",
         now_unix: float | None = None,
     ) -> None:
         if now_unix is None:
@@ -493,7 +657,7 @@ class BrushStateStore:
                 """
                 UPDATE brush_logs
                 SET status = ?, finished_at = ?, finished_unix = ?, message = ?,
-                    added_count = ?, deleted_count = ?
+                    added_count = ?, deleted_count = ?, trace_id = ?, error_type = ?, traceback = ?
                 WHERE id = ? AND event_type = 'cycle'
                 """,
                 (
@@ -503,9 +667,15 @@ class BrushStateStore:
                     str(message),
                     max(0, int(added_count)),
                     max(0, int(deleted_count)),
+                    str(trace_id),
+                    str(error_type),
+                    str(traceback_text),
                     int(run_id),
                 ),
             )
+            row = connection.execute("SELECT * FROM brush_logs WHERE id = ?", (int(run_id),)).fetchone()
+            if row:
+                self._mirror_brush_log(connection, dict(row))
 
     def record_log_event(
         self,
@@ -534,7 +704,7 @@ class BrushStateStore:
         except (TypeError, ValueError):
             size = 0
         with self._lock, self._connection() as connection:
-            connection.execute(
+            cursor = connection.execute(
                 """
                 INSERT INTO brush_logs
                 (run_id, event_type, source, status, occurred_at, occurred_unix,
@@ -556,6 +726,42 @@ class BrushStateStore:
                     str(reason),
                     str(message),
                 ),
+            )
+            row = connection.execute("SELECT * FROM brush_logs WHERE id = ?", (int(cursor.lastrowid),)).fetchone()
+            if row:
+                self._mirror_brush_log(connection, dict(row))
+
+    def record_message(
+        self,
+        *,
+        source: str,
+        event_type: str,
+        severity: str,
+        title: str,
+        message: str,
+        details: str = "",
+        trace_id: str = "",
+        error_type: str = "",
+        traceback_text: str = "",
+        payload: dict[str, Any] | None = None,
+        occurred_unix: float | None = None,
+    ) -> int:
+        """Persist a message or error in the shared message center."""
+        level = "error" if str(severity).lower() == "error" else "info"
+        with self._lock, self._connection() as connection:
+            return self._insert_message(
+                connection,
+                source=source,
+                event_type=event_type,
+                severity=level,
+                title=title,
+                message=message,
+                details=details,
+                trace_id=trace_id,
+                error_type=error_type,
+                traceback_text=traceback_text,
+                payload=payload,
+                occurred_unix=occurred_unix,
             )
 
     def logs(self, since_unix: float, page: int = 1, page_size: int = 20) -> dict[str, Any]:
@@ -583,6 +789,51 @@ class BrushStateStore:
             "total": total,
             "total_pages": (total + page_size - 1) // page_size if total else 0,
         }
+
+    def messages(self, page: int = 1, page_size: int = 20, severity: str = "all") -> dict[str, Any]:
+        page = max(1, int(page))
+        page_size = min(100, max(1, int(page_size)))
+        level = str(severity or "all").lower()
+        if level not in {"all", "info", "error"}:
+            level = "all"
+        where = "" if level == "all" else "WHERE severity = ?"
+        params: tuple[Any, ...] = () if level == "all" else (level,)
+        with self._lock, self._connection() as connection:
+            total = int(connection.execute(
+                f"SELECT COUNT(*) FROM messages {where}", params
+            ).fetchone()[0])
+            max_id = int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0])
+            rows = connection.execute(
+                f"SELECT * FROM messages {where} ORDER BY occurred_unix DESC, id DESC LIMIT ? OFFSET ?",
+                (*params, page_size, (page - 1) * page_size),
+            ).fetchall()
+        return {
+            "items": [self._decode_message(row, include_traceback=False) for row in rows],
+            "page": page,
+            "page_size": page_size,
+            "severity": level,
+            "total": total,
+            "total_pages": (total + page_size - 1) // page_size if total else 0,
+            "latest_id": max_id,
+        }
+
+    def message(self, message_id: int) -> dict[str, Any] | None:
+        with self._lock, self._connection() as connection:
+            row = connection.execute("SELECT * FROM messages WHERE id = ?", (int(message_id),)).fetchone()
+        return self._decode_message(row, include_traceback=True) if row else None
+
+    def messages_after(self, message_id: int, limit: int = 100) -> list[dict[str, Any]]:
+        limit = min(500, max(1, int(limit)))
+        with self._lock, self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM messages WHERE id > ? ORDER BY id LIMIT ?",
+                (max(0, int(message_id)), limit),
+            ).fetchall()
+        return [self._decode_message(row, include_traceback=False) for row in rows]
+
+    def latest_message_id(self) -> int:
+        with self._lock, self._connection() as connection:
+            return int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0])
 
     def rows(self) -> list[dict[str, Any]]:
         with self._lock, self._connection() as connection:
@@ -894,7 +1145,19 @@ class BrushService:
         self._wake.set()
 
     def set_enabled(self, enabled: bool) -> dict[str, Any]:
+        was_enabled = bool(self.settings.load().get("brush_enabled", False))
         self.settings.update({"brush_enabled": bool(enabled)})
+        if was_enabled != bool(enabled):
+            try:
+                self.state.record_message(
+                    source="刷流",
+                    event_type="service_state",
+                    severity="info",
+                    title="刷流服务状态",
+                    message="刷流已启用" if enabled else "刷流已停止",
+                )
+            except Exception:
+                pass  # A notification write must not prevent service control.
         if enabled:
             self._cycle_stop.clear()
             self._wake.set()
@@ -1239,7 +1502,8 @@ class BrushService:
                 last_traceback="",
             )
         except Exception as exc:
-            self._record_background_error(exc, activity="cycle")
+            # _execute_cycle already persisted the failed cycle and its diagnostic.
+            self._record_background_error(exc, activity="cycle", record_message=False)
         finally:
             if activity_started:
                 self._set_activity_active("cycle", False)
@@ -1302,7 +1566,13 @@ class BrushService:
                 self._set_activity_active("retention", False)
             self._retention_lock.release()
 
-    def _record_background_error(self, exc: Exception, activity: str | None = None) -> None:
+    def _record_background_error(
+        self,
+        exc: Exception,
+        activity: str | None = None,
+        *,
+        record_message: bool = True,
+    ) -> None:
         diagnostic = exception_diagnostics(exc)
         with self._status_lock:
             activity = activity or self._status.get("progress_activity")
@@ -1322,6 +1592,21 @@ class BrushService:
             last_error_type=diagnostic["error_type"],
             last_traceback=diagnostic["traceback"],
         )
+        if record_message:
+            try:
+                self.state.record_message(
+                    source="刷流",
+                    event_type="background_error",
+                    severity="error",
+                    title=progress_label,
+                    message=diagnostic["message"],
+                    details=f"刷流后台任务：{activity or 'cycle'}",
+                    trace_id=diagnostic["trace_id"],
+                    error_type=diagnostic["error_type"],
+                    traceback_text=diagnostic["traceback"],
+                )
+            except Exception:
+                pass  # Keep the scheduler alive even if notification storage is unavailable.
 
     def _check_retention(self, values: dict[str, Any]) -> dict[str, Any]:
         self._check_stopped()
@@ -1770,6 +2055,9 @@ class BrushService:
                 run_id,
                 status="error",
                 message=diagnostic["message"],
+                trace_id=diagnostic["trace_id"],
+                error_type=diagnostic["error_type"],
+                traceback_text=diagnostic["traceback"],
             )
             raise
         self.state.finish_brush_run(

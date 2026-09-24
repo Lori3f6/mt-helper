@@ -1,10 +1,14 @@
 const state = {
   categories: [],
   accountLoading: false,
-  brushLogHours: 24,
-  brushLogPage: 1,
-  brushLogPages: 0,
-  brushLogsLoading: false,
+  messagePage: 1,
+  messagePages: 0,
+  messageLevel: "all",
+  messagesLoading: false,
+  messagesRefreshPending: false,
+  messagePanelOpen: false,
+  messageUnread: 0,
+  seenErrorTraceIds: new Set(),
   currentView: "tasks",
   examinationsLoading: false,
   searchPage: 1,
@@ -54,10 +58,17 @@ function escapeHtml(value) {
 }
 
 async function requestJson(url, options = {}) {
-  const response = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-    ...options,
-  });
+  let response;
+  try {
+    response = await fetch(url, {
+      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+      ...options,
+    });
+  } catch (error) {
+    notifyErrorToast(error);
+    if (error instanceof Error) error.notificationShown = true;
+    throw error;
+  }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(data.error || `请求失败（HTTP ${response.status}）`);
@@ -66,6 +77,16 @@ async function requestJson(url, options = {}) {
     error.traceId = data.trace_id || "";
     error.errorType = data.error_type || "";
     error.traceback = data.traceback || "";
+    error.messageId = data.message_id || null;
+    showErrorToast({
+      id: error.messageId,
+      severity: "error",
+      title: `请求失败（HTTP ${response.status}）`,
+      message: error.message,
+      trace_id: error.traceId,
+      error_type: error.errorType,
+    });
+    error.notificationShown = true;
     throw error;
   }
   return data;
@@ -86,6 +107,64 @@ function showToast(message) {
   toast.classList.add("show");
   window.clearTimeout(showToast.timer);
   showToast.timer = window.setTimeout(() => toast.classList.remove("show"), 2800);
+}
+
+function notifyErrorToast(error) {
+  if (error?.notificationShown) return;
+  showErrorToast({
+    severity: "error",
+    title: error?.errorType ? `${error.errorType} 错误` : "请求失败",
+    message: errorText(error || new Error("未知错误")),
+    trace_id: error?.traceId || "",
+    error_type: error?.errorType || "",
+    traceback: error?.traceback || "",
+    id: error?.messageId || null,
+  });
+  if (error instanceof Error) error.notificationShown = true;
+}
+
+function showErrorToast(message) {
+  if (message.severity && message.severity !== "error") return;
+  const traceId = String(message.trace_id || "");
+  if (traceId && state.seenErrorTraceIds.has(traceId)) return;
+  if (traceId) state.seenErrorTraceIds.add(traceId);
+  const container = $("#error-toasts");
+  if (!container) return;
+  const toast = document.createElement("article");
+  toast.className = "error-toast";
+  const header = document.createElement("div");
+  header.className = "error-toast-header";
+  const title = document.createElement("strong");
+  title.textContent = message.title || "发生错误";
+  const close = document.createElement("button");
+  close.className = "error-toast-close";
+  close.type = "button";
+  close.setAttribute("aria-label", "关闭错误提示");
+  close.textContent = "×";
+  header.append(title, close);
+  const text = document.createElement("p");
+  text.textContent = message.message || "发生未说明的错误";
+  const actions = document.createElement("div");
+  actions.className = "error-toast-actions";
+  const trace = document.createElement("span");
+  trace.textContent = message.trace_id
+    ? `追踪编号：${message.trace_id}`
+    : message.id ? "已记录到消息中心" : "客户端请求错误";
+  const detail = document.createElement("button");
+  detail.className = "error-toast-detail";
+  detail.type = "button";
+  detail.textContent = "查看详情";
+  detail.disabled = !message.id;
+  if (message.id) detail.dataset.messageId = String(message.id);
+  actions.append(trace, detail);
+  toast.append(header, text, actions);
+  container.append(toast);
+  const dismiss = () => {
+    window.clearTimeout(toast.dismissTimer);
+    toast.remove();
+  };
+  toast.dismissTimer = window.setTimeout(dismiss, 15000);
+  close.addEventListener("click", dismiss);
 }
 
 function showNotice(id, message, error = false) {
@@ -315,77 +394,6 @@ function bindSortHandlers() {
       else refreshTaskGroup(table);
     });
   });
-}
-
-function formatLogTime(value) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value || "—");
-  return date.toLocaleString("zh-CN", { hour12: false });
-}
-
-function logStatusLabel(status) {
-  return { running: "运行中", success: "完成", stopped: "已停止", error: "错误" }[status] || status || "—";
-}
-
-function renderBrushLogs(data) {
-  state.brushLogPage = Number(data.page || 1);
-  state.brushLogPages = Number(data.total_pages || 0);
-  const total = Number(data.total || 0);
-  $("#brush-log-page").textContent = `第 ${state.brushLogPages ? state.brushLogPage : 0} / ${state.brushLogPages} 页（共 ${total} 条）`;
-  $("#brush-log-prev").disabled = state.brushLogPage <= 1;
-  $("#brush-log-next").disabled = !state.brushLogPages || state.brushLogPage >= state.brushLogPages;
-  const body = $("#brush-logs-body");
-  if (!data.items || !data.items.length) {
-    body.innerHTML = '<tr><td colspan="4" class="empty">所选时间范围内没有日志。</td></tr>';
-    return;
-  }
-  body.innerHTML = data.items.map((item) => {
-    let type = "—";
-    let detail = item.message || "";
-    if (item.event_type === "cycle") {
-      type = `刷流周期，${logStatusLabel(item.status)}`;
-      detail = `新增 ${Number(item.added_count || 0)} 个，删除 ${Number(item.deleted_count || 0)} 个`;
-      if (item.message) detail += `；${item.message}`;
-    } else if (item.event_type === "added") {
-      type = "新增任务";
-      detail = `优惠：${item.discount_display || item.discount || "普通"}`;
-      if (item.category) detail += `；分类：${item.category}`;
-      if (item.size_display) detail += `；大小：${item.size_display}`;
-    } else if (item.event_type === "deleted") {
-      type = `${item.source || "刷流"}，删除任务`;
-      detail = item.reason || item.message || "未记录删除原因";
-    }
-    const task = item.name
-      ? `<div class="task-name">${escapeHtml(item.name)}</div><div class="task-meta">M-Team ID：${escapeHtml(item.mteam_id || "—")}${item.qbit_hash ? `，hash：${escapeHtml(item.qbit_hash)}` : ""}</div>`
-      : "—";
-    return `<tr>
-      <td>${escapeHtml(formatLogTime(item.occurred_at))}</td>
-      <td>${escapeHtml(type)}</td>
-      <td>${task}</td>
-      <td>${escapeHtml(detail)}</td>
-    </tr>`;
-  }).join("");
-}
-
-async function loadBrushLogs({ page = state.brushLogPage, hours = state.brushLogHours } = {}) {
-  if (state.brushLogsLoading) return;
-  state.brushLogsLoading = true;
-  try {
-    const query = new URLSearchParams({
-      page: String(Math.max(1, page)),
-      page_size: "20",
-      hours: String(Math.max(1, hours)),
-    });
-    const data = await requestJson(`/api/brush/logs?${query}`);
-    state.brushLogHours = Number(data.hours || hours);
-    renderBrushLogs(data);
-    showNotice("brush-logs-notice", "");
-  } catch (error) {
-    showNotice("brush-logs-notice", errorText(error), true);
-    $("#brush-logs-body").innerHTML = '<tr><td colspan="4" class="empty">无法加载刷流日志。</td></tr>';
-  } finally {
-    state.brushLogsLoading = false;
-  }
 }
 
 function formatExaminationBytes(value) {
@@ -790,7 +798,6 @@ function renderMagicStatus(data) {
 async function loadTasks({ refreshMTeam = false } = {}) {
   if (state.tasksLoading) return;
   state.tasksLoading = true;
-  const logLoad = loadBrushLogs();
   if (!state.tasksLoaded) showNotice("tasks-notice", "正在加载任务…");
   const mteamLoad = refreshMTeam ? loadMTeamInfo() : Promise.resolve();
   try {
@@ -807,7 +814,6 @@ async function loadTasks({ refreshMTeam = false } = {}) {
     state.tasksLoading = false;
   }
   await mteamLoad;
-  await logLoad;
 }
 
 function connectStatusEvents() {
@@ -824,6 +830,154 @@ function connectStatusEvents() {
       // Ignore malformed events; EventSource will continue receiving updates.
     }
   });
+  events.addEventListener("message", (event) => {
+    try {
+      receiveMessage(JSON.parse(event.data));
+    } catch (_error) {
+      // Ignore malformed messages; the server will keep the stream open.
+    }
+  });
+}
+
+function formatMessageTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value || "—") : date.toLocaleString("zh-CN", { hour12: false });
+}
+
+function renderMessages(data) {
+  state.messagePage = Number(data.page || 1);
+  state.messagePages = Number(data.total_pages || 0);
+  const total = Number(data.total || 0);
+  $("#message-total").textContent = `${total} 条消息`;
+  $("#message-page").textContent = `第 ${state.messagePages ? state.messagePage : 0} / ${state.messagePages} 页`;
+  $("#message-prev").disabled = state.messagePage <= 1;
+  $("#message-next").disabled = !state.messagePages || state.messagePage >= state.messagePages;
+  const list = $("#message-list");
+  if (!data.items?.length) {
+    list.innerHTML = '<div class="empty">没有符合条件的消息。</div>';
+    return;
+  }
+  list.innerHTML = data.items.map((item) => {
+    const severity = item.severity === "error" ? "error" : "info";
+    return `<button class="message-item ${severity}" type="button" data-message-id="${Number(item.id) || 0}">
+      <div class="message-item-heading"><strong><span class="message-level ${severity}">${severity === "error" ? "错误" : "通知"}</span>${escapeHtml(item.title || "消息")}</strong><time>${escapeHtml(formatMessageTime(item.occurred_at))}</time></div>
+      <p>${escapeHtml(item.message || "")}</p>
+      <div class="message-item-meta">${escapeHtml(item.source || "系统")}${item.error_type ? ` · ${escapeHtml(item.error_type)}` : ""}${item.trace_id ? ` · 追踪 ${escapeHtml(item.trace_id)}` : ""}</div>
+    </button>`;
+  }).join("");
+}
+
+async function loadMessages(page = state.messagePage) {
+  if (state.messagesLoading) {
+    state.messagesRefreshPending = true;
+    return;
+  }
+  state.messagesLoading = true;
+  try {
+    const query = new URLSearchParams({
+      page: String(Math.max(1, page)),
+      page_size: "20",
+      severity: state.messageLevel,
+    });
+    renderMessages(await requestJson(`/api/messages?${query}`));
+  } catch (error) {
+    $("#message-list").innerHTML = `<div class="empty error">${escapeHtml(error.message || "无法加载消息")}</div>`;
+  } finally {
+    state.messagesLoading = false;
+    if (state.messagesRefreshPending) {
+      state.messagesRefreshPending = false;
+      if (state.messagePanelOpen) loadMessages(1);
+    }
+  }
+}
+
+function updateMessageUnread() {
+  const badge = $("#message-unread");
+  badge.hidden = state.messageUnread <= 0;
+  badge.textContent = state.messageUnread > 99 ? "99+" : String(state.messageUnread);
+}
+
+function setMessagePanelOpen(open) {
+  state.messagePanelOpen = Boolean(open);
+  const panel = $("#message-panel");
+  panel.hidden = !state.messagePanelOpen;
+  $("#message-bell").setAttribute("aria-expanded", String(state.messagePanelOpen));
+  if (state.messagePanelOpen) {
+    state.messageUnread = 0;
+    updateMessageUnread();
+    loadMessages(1);
+  }
+}
+
+function receiveMessage(message) {
+  if (!message?.id) return;
+  if (message.severity === "error") showErrorToast(message);
+  if (state.messagePanelOpen) {
+    if (state.messagePage === 1) loadMessages(1);
+    else {
+      state.messageUnread += 1;
+      updateMessageUnread();
+    }
+  } else {
+    state.messageUnread += 1;
+    updateMessageUnread();
+  }
+}
+
+async function openMessageDetail(messageId) {
+  try {
+    const message = await requestJson(`/api/messages/${encodeURIComponent(messageId)}`);
+    $("#message-detail-meta").textContent = `${message.source || "系统"} · ${message.event_type || "消息"} · ${formatMessageTime(message.occurred_at)}${message.trace_id ? ` · 追踪编号 ${message.trace_id}` : ""}`;
+    $("#message-detail-title").textContent = message.title || "消息详情";
+    $("#message-detail-message").textContent = message.message || "";
+    const payload = { ...(message.payload || {}) };
+    delete payload.traceback;
+    delete payload.trace_id;
+    delete payload.error_type;
+    const extra = message.details || (Object.keys(payload).length ? JSON.stringify(payload, null, 2) : "");
+    const extraElement = $("#message-detail-extra");
+    extraElement.textContent = extra;
+    extraElement.hidden = !extra;
+    const stack = String(message.traceback || "");
+    $("#message-stack-heading").hidden = !stack;
+    $("#message-detail-stack").textContent = stack;
+    $("#message-detail-stack").hidden = !stack;
+    $("#message-copy-stack").disabled = !stack;
+    const dialog = $("#message-detail-dialog");
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.hidden = false;
+  } catch (_error) {
+    showToast("无法读取消息详情");
+  }
+}
+
+function closeMessageDetail() {
+  const dialog = $("#message-detail-dialog");
+  if (dialog.open && typeof dialog.close === "function") dialog.close();
+  else dialog.hidden = true;
+}
+
+async function copyMessageStack() {
+  const stack = $("#message-detail-stack").textContent;
+  if (!stack) return;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(stack);
+    } else {
+      const temporary = document.createElement("textarea");
+      temporary.value = stack;
+      temporary.style.position = "fixed";
+      temporary.style.opacity = "0";
+      document.body.append(temporary);
+      temporary.select();
+      const copied = document.execCommand("copy");
+      temporary.remove();
+      if (!copied) throw new Error("复制失败");
+    }
+    showToast("错误堆栈已复制");
+  } catch (_error) {
+    showToast("复制失败，请手动选择堆栈文本");
+  }
 }
 
 function renderSearch(data) {
@@ -1049,7 +1203,7 @@ async function saveTaskCategory(button) {
     showToast("分类更新成功");
     await loadTasks();
   } catch (error) {
-    showToast(errorText(error));
+    notifyErrorToast(error);
   }
 }
 
@@ -1069,7 +1223,7 @@ async function deleteTask(button) {
     showToast(deleteFiles ? "任务和文件删除请求已发送" : "任务删除请求已发送");
     await loadTasks();
   } catch (error) {
-    showToast(errorText(error));
+    notifyErrorToast(error);
   }
 }
 
@@ -1079,7 +1233,7 @@ async function startBrush() {
     showToast(data.message || "刷流已开始");
     await loadBrushStatus();
   } catch (error) {
-    showToast(errorText(error));
+    notifyErrorToast(error);
   }
 }
 
@@ -1089,7 +1243,7 @@ async function stopBrush() {
     showToast(data.message || "刷流已停止");
     await loadBrushStatus();
   } catch (error) {
-    showToast(errorText(error));
+    notifyErrorToast(error);
   }
 }
 
@@ -1099,7 +1253,7 @@ async function startMagic() {
     showToast(data.message || "刷魔已开始");
     await loadMagicStatus();
   } catch (error) {
-    showToast(errorText(error));
+    notifyErrorToast(error);
   }
 }
 
@@ -1109,7 +1263,7 @@ async function stopMagic() {
     showToast(data.message || "刷魔已停止");
     await loadMagicStatus();
   } catch (error) {
-    showToast(errorText(error));
+    notifyErrorToast(error);
   }
 }
 
@@ -1121,7 +1275,7 @@ async function refreshMagic() {
     showToast(data.message || "刷魔数据已刷新");
     await loadMagicStatus();
   } catch (error) {
-    showToast(errorText(error));
+    notifyErrorToast(error);
   } finally {
     if (button) button.disabled = false;
   }
@@ -1198,7 +1352,7 @@ async function submitManualMagic(preview, mode) {
     await loadTasks();
     await loadMagicStatus();
   } catch (error) {
-    showToast(errorText(error));
+    notifyErrorToast(error);
   } finally {
     button.disabled = false;
     dialogButtons.forEach((item) => { if (item) item.disabled = false; });
@@ -1222,7 +1376,7 @@ async function addManualMagic() {
     });
     openManualPreview(preview);
   } catch (error) {
-    showToast(errorText(error));
+    notifyErrorToast(error);
   } finally {
     button.disabled = false;
   }
@@ -1261,7 +1415,7 @@ async function addSearchResult(button) {
     if (!data.already_exists) await loadTasks();
   } catch (error) {
     button.disabled = false;
-    showToast(errorText(error));
+    notifyErrorToast(error);
   }
 }
 
@@ -1270,14 +1424,30 @@ function bindEvents() {
     button.addEventListener("click", () => switchView(button.dataset.view));
   });
   bindSortHandlers();
-  $("#refresh-tasks").addEventListener("click", () => loadTasks({ refreshMTeam: true }));
-  $("#refresh-brush-logs").addEventListener("click", () => loadBrushLogs({ page: 1 }));
-  $("#brush-log-hours").addEventListener("change", (event) => {
-    state.brushLogHours = Number(event.target.value) || 24;
-    loadBrushLogs({ page: 1, hours: state.brushLogHours });
+  $("#message-bell").addEventListener("click", () => setMessagePanelOpen(!state.messagePanelOpen));
+  $("#message-close").addEventListener("click", () => setMessagePanelOpen(false));
+  $("#message-refresh").addEventListener("click", () => loadMessages(1));
+  $("#message-severity").addEventListener("change", (event) => {
+    state.messageLevel = event.target.value;
+    loadMessages(1);
   });
-  $("#brush-log-prev").addEventListener("click", () => loadBrushLogs({ page: state.brushLogPage - 1 }));
-  $("#brush-log-next").addEventListener("click", () => loadBrushLogs({ page: state.brushLogPage + 1 }));
+  $("#message-prev").addEventListener("click", () => loadMessages(state.messagePage - 1));
+  $("#message-next").addEventListener("click", () => loadMessages(state.messagePage + 1));
+  $("#message-list").addEventListener("click", (event) => {
+    const item = event.target.closest(".message-item");
+    if (item) openMessageDetail(item.dataset.messageId);
+  });
+  $("#message-detail-close").addEventListener("click", closeMessageDetail);
+  $("#message-detail-done").addEventListener("click", closeMessageDetail);
+  $("#message-copy-stack").addEventListener("click", copyMessageStack);
+  $("#error-toasts").addEventListener("click", (event) => {
+    const detail = event.target.closest(".error-toast-detail");
+    if (detail?.dataset.messageId) openMessageDetail(detail.dataset.messageId);
+  });
+  document.addEventListener("click", (event) => {
+    if (state.messagePanelOpen && !$("#message-center").contains(event.target)) setMessagePanelOpen(false);
+  });
+  $("#refresh-tasks").addEventListener("click", () => loadTasks({ refreshMTeam: true }));
   $("#start-brush").addEventListener("click", startBrush);
   $("#stop-brush").addEventListener("click", stopBrush);
   $("#start-magic").addEventListener("click", startMagic);
@@ -1311,7 +1481,7 @@ function bindEvents() {
       await loadCategories();
       showToast("分类已刷新");
     } catch (error) {
-      showToast(errorText(error));
+      notifyErrorToast(error);
     }
   });
   $("#search-prev").addEventListener("click", () => loadSearch(state.searchPage - 1));
@@ -1353,7 +1523,7 @@ async function init() {
     state.settings = await requestJson("/api/settings");
     fillSettings(state.settings);
   } catch (error) {
-    showToast(errorText(error));
+    notifyErrorToast(error);
   }
   try {
     await loadCategories();

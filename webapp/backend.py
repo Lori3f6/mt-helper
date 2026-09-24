@@ -486,7 +486,7 @@ class WebBackend:
         from .magic import MagicService
 
         self.brush = BrushService(self.settings)
-        self.magic = MagicService(self.settings)
+        self.magic = MagicService(self.settings, message_store=self.brush.state)
 
     def start(self) -> None:
         self.brush.start()
@@ -522,6 +522,51 @@ class WebBackend:
     def brush_status(self) -> dict[str, Any]:
         return self.brush.status()
 
+    def messages(self, page: int = 1, page_size: int = 20, severity: str = "all") -> dict[str, Any]:
+        values = self.settings.load()
+        retention_days = max(0, int(values.get(
+            "common_log_retention_days",
+            values.get("brush_log_retention_days", 30),
+        ) or 0))
+        self.brush.state.purge_logs(retention_days)
+        return self.brush.state.messages(page, page_size, severity)
+
+    def message(self, message_id: int) -> dict[str, Any]:
+        result = self.brush.state.message(message_id)
+        if result is None:
+            raise WebAppError("消息不存在", 404)
+        return result
+
+    def messages_after(self, message_id: int) -> list[dict[str, Any]]:
+        return self.brush.state.messages_after(message_id)
+
+    def latest_message_id(self) -> int:
+        return self.brush.state.latest_message_id()
+
+    def record_message(self, **values: Any) -> int:
+        return self.brush.state.record_message(**values)
+
+    def _record_info_message(
+        self,
+        *,
+        source: str,
+        event_type: str,
+        title: str,
+        message: str,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
+        try:
+            self.record_message(
+                source=source,
+                event_type=event_type,
+                severity="info",
+                title=title,
+                message=message,
+                payload=payload,
+            )
+        except Exception:
+            pass  # Notification storage must not block a successful user operation.
+
     def brush_logs(self, page: int = 1, page_size: int = 20, hours: int = 24) -> dict[str, Any]:
         page = max(1, int(page))
         page_size = min(100, max(1, int(page_size)))
@@ -547,7 +592,22 @@ class WebBackend:
         return self.brush.set_enabled(False)
 
     def trigger_brush(self) -> dict[str, Any]:
-        return self.brush.trigger()
+        try:
+            return self.brush.trigger()
+        except WebAppError as exc:
+            if exc.status == 409:
+                try:
+                    self.record_message(
+                        source="刷流",
+                        event_type="request_error",
+                        severity="error",
+                        title="刷流无法立即启动",
+                        message=exc.message,
+                        details="已有刷流任务正在运行",
+                    )
+                except Exception:
+                    pass
+            raise
 
     def magic_status(self) -> dict[str, Any]:
         return self.magic.status()
@@ -740,11 +800,26 @@ class WebBackend:
         qbit.test_connection()
         for existing in qbit.list_tasks():
             if str(existing.get("name", "")).startswith(f"[{torrent_id}]"):
-                return {"already_exists": True, "name": existing.get("name", name), "hash": existing.get("hash", "")}
+                existing_name = existing.get("name", name)
+                self._record_info_message(
+                    source="任务管理",
+                    event_type="add_existing",
+                    title="任务已存在",
+                    message=f"qBittorrent 中已存在种子 {torrent_id}",
+                    payload={"mteam_id": torrent_id, "name": existing_name},
+                )
+                return {"already_exists": True, "name": existing_name, "hash": existing.get("hash", "")}
         url = mt.get_download_url(torrent_id)
         response = qbit.add_torrent_url(url, selected_category, tags, name)
         if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
             raise ApiError(f"qBittorrent 添加任务返回异常：{response}")
+        self._record_info_message(
+            source="任务管理",
+            event_type="added",
+            title="添加任务",
+            message=f"已将种子 {name} 添加到 qBittorrent",
+            payload={"mteam_id": torrent_id, "name": name, "category": selected_category},
+        )
         return {
             "already_exists": False,
             "id": torrent_id,
@@ -762,6 +837,13 @@ class WebBackend:
         client.set_category(torrent_hash.strip(), category.strip())
         self.brush.update_category(torrent_hash.strip(), category.strip())
         self.magic.state.update_category(torrent_hash.strip(), category.strip())
+        self._record_info_message(
+            source="任务管理",
+            event_type="category_changed",
+            title="任务分类已更新",
+            message=f"已将任务 {torrent_hash} 的分类更新为 {category.strip() or '无分类'}",
+            payload={"qbit_hash": torrent_hash.strip(), "category": category.strip()},
+        )
         return {"message": "分类更新成功", "hash": torrent_hash, "category": category.strip()}
 
     def delete_task(self, torrent_hash: str, delete_files: bool) -> dict[str, Any]:
@@ -773,6 +855,13 @@ class WebBackend:
         self.brush.remove_hash(torrent_hash.strip())
         self.magic.state.remove_hash(torrent_hash.strip())
         self.magic.note_removed_hash(torrent_hash.strip())
+        self._record_info_message(
+            source="任务管理",
+            event_type="deleted",
+            title="任务已删除",
+            message=f"已发送删除任务请求：{torrent_hash}",
+            payload={"qbit_hash": torrent_hash.strip(), "delete_files": bool(delete_files)},
+        )
         return {"message": "任务删除请求已发送", "hash": torrent_hash, "delete_files": bool(delete_files)}
 
     @staticmethod

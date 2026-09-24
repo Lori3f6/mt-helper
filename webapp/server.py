@@ -50,6 +50,19 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             if route == "/api/brush/status":
                 self._send_json(self.backend.brush_status())
                 return
+            if route == "/api/messages":
+                query = parse_qs(parsed.query)
+                page = self._int_query(query, "page", 1)
+                page_size = self._int_query(query, "page_size", 20)
+                severity = query.get("severity", ["all"])[0]
+                self._send_json(self.backend.messages(page, page_size, severity))
+                return
+            if parsed.path.startswith("/api/messages/"):
+                message_id = self._int_query(
+                    {"id": [parsed.path.removeprefix("/api/messages/")]}, "id", 0
+                )
+                self._send_json(self.backend.message(message_id))
+                return
             if route == "/api/magic/status":
                 self._send_json(self.backend.magic_status())
                 return
@@ -227,6 +240,12 @@ class WebRequestHandler(BaseHTTPRequestHandler):
 
     def _stream_status_events(self) -> None:
         """Stream changed brush/magic status snapshots using Server-Sent Events."""
+        last_event_id = self.headers.get("Last-Event-ID", "")
+        try:
+            # On an EventSource reconnect, replay messages missed during the gap.
+            last_message_id = max(0, int(last_event_id)) if last_event_id else self.backend.latest_message_id()
+        except (TypeError, ValueError):
+            last_message_id = self.backend.latest_message_id()
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-transform")
@@ -278,6 +297,19 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 if update:
                     body = json.dumps(update, ensure_ascii=False).encode("utf-8")
                     self.wfile.write(b"event: status\ndata: " + body + b"\n\n")
+                try:
+                    new_messages = self.backend.messages_after(last_message_id)
+                except Exception as exc:
+                    self.log_error("SSE message read failed: %s", type(exc).__name__)
+                    return
+                for message in new_messages:
+                    body = json.dumps(message, ensure_ascii=False).encode("utf-8")
+                    last_message_id = int(message["id"])
+                    self.wfile.write(
+                        f"id: {last_message_id}\nevent: message\n".encode("ascii")
+                        + b"data: " + body + b"\n\n"
+                    )
+                if update or new_messages:
                     self.wfile.flush()
                     last_write_at = now
                 elif now - last_write_at >= 10:
@@ -303,12 +335,30 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             message,
             diagnostic["traceback"],
         )
+        message_id = None
+        if status >= 400 and urlsplit(self.path).path != "/api/brush/run":
+            try:
+                message_id = self.backend.record_message(
+                    source="网页 API",
+                    event_type="request_error",
+                    severity="error",
+                    title=f"接口请求失败（HTTP {status}）",
+                    message=message,
+                    details=f"{self.command} {urlsplit(self.path).path}",
+                    trace_id=diagnostic["trace_id"],
+                    error_type=diagnostic["error_type"],
+                    traceback_text=diagnostic["traceback"],
+                    payload={"status": status, "method": self.command, "path": urlsplit(self.path).path},
+                )
+            except Exception as record_exc:
+                self.log_error("message center write failed: %s", type(record_exc).__name__)
         self._send_json({
             "error": message,
             "error_at": diagnostic["error_at"],
             "trace_id": diagnostic["trace_id"],
             "error_type": diagnostic["error_type"],
             "traceback": diagnostic["traceback"],
+            "message_id": message_id,
         }, status)
 
     def log_message(self, format: str, *args: object) -> None:
