@@ -36,7 +36,11 @@ const state = {
   brushStatusRunning: false,
   brushSchedulerReady: false,
   brushProgressActivity: "idle",
+  brushTogglePending: "",
   magicStatusLoading: false,
+  magicStatusEnabled: false,
+  magicStatusRunning: false,
+  magicTogglePending: "",
   magicManualPreview: null,
 };
 
@@ -616,14 +620,47 @@ function renderBrushStatus(data) {
   state.brushNextRunReceivedAt = Date.now();
   state.brushStatusEnabled = Boolean(data.enabled);
   state.brushStatusRunning = Boolean(data.running);
+  if ((state.brushTogglePending === "start" && state.brushStatusEnabled)
+    || (state.brushTogglePending === "stop" && !state.brushStatusEnabled)) {
+    state.brushTogglePending = "";
+  }
   state.brushSchedulerReady = Boolean(data.scheduler_ready);
   state.brushProgressActivity = data.progress_activity || "idle";
   renderBrushCountdown();
+  renderServiceToggle(
+    $("#toggle-brush"),
+    "刷流",
+    state.brushStatusEnabled,
+    state.brushStatusRunning,
+    state.brushTogglePending,
+  );
+}
 
-  const startButton = $("#start-brush");
-  const stopButton = $("#stop-brush");
-  if (startButton) startButton.disabled = data.enabled || data.running;
-  if (stopButton) stopButton.disabled = !data.enabled && !data.running;
+function renderServiceToggle(button, service, enabled, running, pendingAction) {
+  if (!button) return;
+  const stopping = !enabled && running;
+  const starting = pendingAction === "start";
+  const pending = Boolean(pendingAction);
+  const active = enabled || running;
+  const label = starting
+    ? `正在启用${service}…`
+    : pending || stopping
+      ? `正在停止${service}…`
+      : active
+        ? `停止${service}`
+        : `开始${service}`;
+  const useStopStyle = pendingAction === "stop" || stopping || (!starting && active);
+  button.textContent = label;
+  button.disabled = pending || stopping;
+  button.classList.toggle("start", !useStopStyle);
+  button.classList.toggle("stop", useStopStyle);
+  if (pending || stopping) button.setAttribute("aria-busy", "true");
+  else button.removeAttribute("aria-busy");
+}
+
+function nextServiceToggleAction(enabled, running, pendingAction) {
+  if (pendingAction || (!enabled && running)) return "";
+  return enabled || running ? "stop" : "start";
 }
 
 function renderBrushCountdown() {
@@ -803,11 +840,20 @@ function renderMagicStatus(data) {
     notice.hidden = true;
     notice.classList.remove("error");
   }
-  const startButton = $("#start-magic");
-  const stopButton = $("#stop-magic");
+  state.magicStatusEnabled = Boolean(data.enabled);
+  state.magicStatusRunning = Boolean(data.running);
+  if ((state.magicTogglePending === "start" && state.magicStatusEnabled)
+    || (state.magicTogglePending === "stop" && !state.magicStatusEnabled)) {
+    state.magicTogglePending = "";
+  }
+  renderServiceToggle(
+    $("#toggle-magic"),
+    "刷魔",
+    state.magicStatusEnabled,
+    state.magicStatusRunning,
+    state.magicTogglePending,
+  );
   const refreshButton = $("#refresh-magic");
-  if (startButton) startButton.disabled = data.enabled || data.running;
-  if (stopButton) stopButton.disabled = !data.enabled && !data.running;
   if (refreshButton) refreshButton.disabled = data.running;
 }
 
@@ -1243,44 +1289,80 @@ async function deleteTask(button) {
   }
 }
 
-async function startBrush() {
+async function toggleBrush() {
+  const action = nextServiceToggleAction(
+    state.brushStatusEnabled,
+    state.brushStatusRunning,
+    state.brushTogglePending,
+  );
+  if (!action) return;
+  const shouldEnable = action === "start";
+  state.brushTogglePending = action;
+  renderServiceToggle(
+    $("#toggle-brush"),
+    "刷流",
+    state.brushStatusEnabled,
+    state.brushStatusRunning,
+    state.brushTogglePending,
+  );
   try {
-    const data = await requestJson("/api/brush/start", { method: "POST", body: "{}" });
-    showToast(data.message || "刷流已开始");
-    await loadBrushStatus();
+    const endpoint = shouldEnable ? "/api/brush/start" : "/api/brush/stop";
+    const data = await requestJson(endpoint, { method: "POST", body: "{}" });
+    if (typeof data.enabled === "boolean") state.brushStatusEnabled = data.enabled;
+    if (typeof data.running === "boolean") state.brushStatusRunning = data.running;
+    showToast(data.message || (shouldEnable ? "刷流已开始" : "刷流已停止"));
   } catch (error) {
     notifyErrorToast(error);
+  } finally {
+    state.brushTogglePending = "";
+    renderServiceToggle(
+      $("#toggle-brush"),
+      "刷流",
+      state.brushStatusEnabled,
+      state.brushStatusRunning,
+      state.brushTogglePending,
+    );
     await loadBrushStatus();
   }
 }
 
-async function stopBrush() {
+async function toggleMagic() {
+  const action = nextServiceToggleAction(
+    state.magicStatusEnabled,
+    state.magicStatusRunning,
+    state.magicTogglePending,
+  );
+  if (!action) return;
+  const shouldEnable = action === "start";
+  state.magicTogglePending = action;
+  renderServiceToggle(
+    $("#toggle-magic"),
+    "刷魔",
+    state.magicStatusEnabled,
+    state.magicStatusRunning,
+    state.magicTogglePending,
+  );
+  let actionAccepted = false;
   try {
-    const data = await requestJson("/api/brush/stop", { method: "POST", body: "{}" });
-    showToast(data.message || "刷流已停止");
-    await loadBrushStatus();
+    const endpoint = shouldEnable ? "/api/magic/start" : "/api/magic/stop";
+    const data = await requestJson(endpoint, { method: "POST", body: "{}" });
+    actionAccepted = typeof data.enabled === "boolean";
+    if (typeof data.enabled === "boolean") state.magicStatusEnabled = data.enabled;
+    if (typeof data.running === "boolean") state.magicStatusRunning = data.running;
+    if (actionAccepted) renderMagicStatus(data);
+    showToast(data.message || (shouldEnable ? "刷魔已开始" : "刷魔已停止"));
   } catch (error) {
     notifyErrorToast(error);
-  }
-}
-
-async function startMagic() {
-  try {
-    const data = await requestJson("/api/magic/start", { method: "POST", body: "{}" });
-    showToast(data.message || "刷魔已开始");
-    await loadMagicStatus();
-  } catch (error) {
-    notifyErrorToast(error);
-  }
-}
-
-async function stopMagic() {
-  try {
-    const data = await requestJson("/api/magic/stop", { method: "POST", body: "{}" });
-    showToast(data.message || "刷魔已停止");
-    await loadMagicStatus();
-  } catch (error) {
-    notifyErrorToast(error);
+  } finally {
+    state.magicTogglePending = "";
+    renderServiceToggle(
+      $("#toggle-magic"),
+      "刷魔",
+      state.magicStatusEnabled,
+      state.magicStatusRunning,
+      state.magicTogglePending,
+    );
+    if (!actionAccepted) await loadMagicStatus();
   }
 }
 
@@ -1465,10 +1547,8 @@ function bindEvents() {
     if (state.messagePanelOpen && !$("#message-center").contains(event.target)) setMessagePanelOpen(false);
   });
   $("#refresh-tasks").addEventListener("click", () => loadTasks({ refreshMTeam: true }));
-  $("#start-brush").addEventListener("click", startBrush);
-  $("#stop-brush").addEventListener("click", stopBrush);
-  $("#start-magic").addEventListener("click", startMagic);
-  $("#stop-magic").addEventListener("click", stopMagic);
+  $("#toggle-brush").addEventListener("click", toggleBrush);
+  $("#toggle-magic").addEventListener("click", toggleMagic);
   $("#refresh-magic").addEventListener("click", refreshMagic);
   $("#add-manual-magic").addEventListener("click", addManualMagic);
   $("#magic-manual-cancel").addEventListener("click", closeManualPreview);

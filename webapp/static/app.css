@@ -185,14 +185,6 @@ tr:last-child td { border-bottom: 0; }
 .magic-candidate-toolbar label { width: 260px; }
 .magic-candidate-toolbar .task-meta { margin-bottom: 9px; }
 .magic-candidate-pager { padding-bottom: 0; }
-.button.magic-start { background: var(--surface); color: #356b4d; border-color: #78a98d; }
-.button.magic-start:hover { background: #f7faf8; border-color: #5f9275; }
-.button.magic-stop { background: var(--surface); color: #914d47; border-color: #c58a84; }
-.button.magic-stop:hover { background: #fcf8f7; border-color: #b36e67; }
-.button.magic-start:disabled, .button.magic-stop:disabled,
-.button.magic-start:disabled:hover, .button.magic-stop:disabled:hover {
-  color: var(--muted); background: var(--surface); border-color: var(--border); opacity: 1; cursor: not-allowed;
-}
 .examination-card { padding: 15px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .examination-heading, .examination-goal-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .examination-heading h3 { margin: 0; font-size: 15px; }
