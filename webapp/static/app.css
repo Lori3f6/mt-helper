@@ -129,6 +129,12 @@ tr:last-child td { border-bottom: 0; }
 .account-and-exam-area { margin-top: 14px; display: grid; gap: 12px; }
 .account-info { display: flex; align-items: center; gap: 18px; padding: 12px 14px; margin-top: 0; }
 .account-info-label { color: var(--text); font-weight: 600; white-space: nowrap; }
+.account-refresh { display: inline-grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 50%; color: var(--muted); background: var(--surface); cursor: pointer; }
+.account-refresh::before { content: "↻"; font-size: 17px; line-height: 1; }
+.account-refresh:hover:not(:disabled) { color: var(--primary); border-color: var(--primary); }
+.account-refresh:disabled { cursor: wait; opacity: .55; }
+.account-refresh.is-refreshing::before { animation: account-refresh-spin .8s linear infinite; }
+@keyframes account-refresh-spin { to { transform: rotate(360deg); } }
 .account-info-values { display: flex; align-items: center; gap: 18px; min-width: 0; overflow-x: auto; white-space: nowrap; }
 .account-info-values span { color: var(--text); }
 .account-info-values .account-value { color: var(--primary); font-weight: 600; }

@@ -530,13 +530,18 @@ function renderAccountInfo(data) {
   ].filter(Boolean).join("");
 }
 
-async function loadAccountInfo() {
+async function loadAccountInfo({ forceRefresh = false } = {}) {
   if (state.accountLoading) return;
   state.accountLoading = true;
+  const refreshButton = $("#refresh-account-info");
+  if (refreshButton) {
+    refreshButton.disabled = true;
+    refreshButton.classList.add("is-refreshing");
+  }
   const panel = $("#account-info");
   const notice = $("#account-info-notice");
   try {
-    const data = await requestJson("/api/account");
+    const data = await requestJson(`/api/account${forceRefresh ? "?refresh=1" : ""}`);
     renderAccountInfo(data);
   } catch (error) {
     panel.hidden = true;
@@ -546,6 +551,10 @@ async function loadAccountInfo() {
     $("#account-info-values").innerHTML = "";
   } finally {
     state.accountLoading = false;
+    if (refreshButton) {
+      refreshButton.disabled = false;
+      refreshButton.classList.remove("is-refreshing");
+    }
   }
 }
 
@@ -1539,6 +1548,7 @@ function bindEvents() {
   $("#message-detail-close").addEventListener("click", closeMessageDetail);
   $("#message-detail-done").addEventListener("click", closeMessageDetail);
   $("#message-copy-stack").addEventListener("click", copyMessageStack);
+  $("#refresh-account-info").addEventListener("click", () => loadAccountInfo({ forceRefresh: true }));
   $("#error-toasts").addEventListener("click", (event) => {
     const detail = event.target.closest(".error-toast-detail");
     if (detail?.dataset.messageId) openMessageDetail(detail.dataset.messageId);

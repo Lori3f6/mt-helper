@@ -96,7 +96,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(self.backend.active_examinations())
                 return
             if route == "/api/account":
-                self._send_json(self.backend.account_info())
+                query = parse_qs(parsed.query)
+                force_refresh = query.get("refresh", ["0"])[0] == "1"
+                self._send_json(self.backend.account_info(force_refresh=force_refresh))
                 return
             raise WebAppError(f"接口不存在：{parsed.path}", 404)
         except Exception as exc:
