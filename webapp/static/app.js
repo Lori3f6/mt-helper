@@ -72,16 +72,17 @@ function escapeHtml(value) {
 }
 
 async function requestJson(url, options = {}) {
+  const { allowNotFound = false, ...fetchOptions } = options;
   let response;
-  const method = String(options.method || "GET").toUpperCase();
-  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  const method = String(fetchOptions.method || "GET").toUpperCase();
+  const headers = { "Content-Type": "application/json", ...(fetchOptions.headers || {}) };
   if (state.auth.apiKey) headers["X-API-Key"] = state.auth.apiKey;
   if (state.auth.csrfToken && !["GET", "HEAD", "OPTIONS"].includes(method)) {
     headers["X-CSRF-Token"] = state.auth.csrfToken;
   }
   try {
     response = await fetch(url, {
-      ...options,
+      ...fetchOptions,
       headers,
       credentials: "same-origin",
     });
@@ -91,6 +92,7 @@ async function requestJson(url, options = {}) {
     throw error;
   }
   const data = await response.json().catch(() => ({}));
+  if (allowNotFound && response.status === 404) return null;
   if (!response.ok) {
     if (response.status === 401 && data.auth_required) {
       state.auth.authenticated = false;
@@ -1746,7 +1748,19 @@ async function ensureAppStarted() {
 async function init() {
   bindEvents();
   try {
-    state.auth.status = await requestJson("/api/auth/status");
+    const authStatus = await requestJson("/api/auth/status", { allowNotFound: true });
+    if (authStatus === null) {
+      // Older server processes do not expose login routes. Login is opt-in,
+      // so a missing capability must not lock the user out of the application.
+      state.auth.status = { enabled: false, configured: false, has_passkeys: false };
+      state.auth.enabled = false;
+      state.auth.authenticated = false;
+      $("#auth-login-overlay").hidden = true;
+      $("#logout-button").hidden = true;
+      await ensureAppStarted();
+      return;
+    }
+    state.auth.status = authStatus;
     state.auth.enabled = state.auth.status.enabled === true;
     state.auth.configured = state.auth.status.configured === true;
     const session = await requestJson("/api/auth/session");
