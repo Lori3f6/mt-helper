@@ -246,7 +246,7 @@ M-Team 精灵包含多个模块，各司其职，共同为您打造高效的 PT 
 
 网页服务的记录保存在 `data/brush_state.sqlite3`，qBittorrent 中手动删除任务后会同步清除活动任务记录。
 
-服务默认只监听本机，不包含 Telegram Bot，也不会显示或回传已保存的密码/API key。设置保存于 `data/web_settings.json`，文件权限为仅当前用户可读写。可通过 `WEB_HOST`、`WEB_PORT`、`WEB_SETTINGS_PATH` 和 `WEB_BRUSH_DATABASE_PATH` 调整监听地址、端口和数据文件路径。已有 `tmp/` 文件不会被启动脚本删除或搬移。
+服务默认监听 `0.0.0.0`，不包含 Telegram Bot，也不会显示或回传已保存的密码/API key。网页没有登录验证，绑定到非本机地址时应限制网络访问。监听地址可以在“连接设置”中修改，保存后重启服务生效；端口仍可通过 `WEB_PORT` 或 `--port` 设置。`WEB_HOST` 只用于生成首次默认值，`--host` 优先于页面设置。设置保存于 `data/web_settings.json`，文件权限为仅当前用户可读写。可通过 `WEB_SETTINGS_PATH` 和 `WEB_BRUSH_DATABASE_PATH` 调整数据文件路径。已有 `tmp/` 文件不会被启动脚本删除或搬移。
 
 网页接口发生错误时会返回追踪编号、错误类型和经过脱敏的堆栈，页面会直接显示这些信息，便于复制给开发者定位。
 

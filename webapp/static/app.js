@@ -23,10 +23,12 @@ const state = {
   magicCandidateItems: [],
   magicCandidatePage: 1,
   magicCandidatePages: 0,
-  magicCandidatePageSize: 10,
+  magicCandidatePageSize: 5,
   brushStatusLoading: false,
   magicStatusLoading: false,
   magicManualPreview: null,
+  commonSettingsDirty: false,
+  httpLogDomainsLoading: false,
 };
 
 const TASK_GROUPS = [
@@ -106,6 +108,7 @@ function switchView(viewName) {
     section.classList.toggle("active", active);
   });
   if (viewName === "tasks") loadTasks({ refreshMTeam: true });
+  if (viewName === "common-settings") loadHttpLogDomains();
 }
 
 async function loadCategories() {
@@ -256,6 +259,24 @@ function renderTasks(data) {
   const magicCount = $("#magic-task-count-table");
   if (magicCount) magicCount.textContent = `共 ${data.magic_total ?? state.taskItems.magic.length} 个`;
   $("#other-task-count").textContent = `（${data.other_total ?? state.taskItems.other.length} 个）`;
+
+  let totalTheoretical = 0;
+  let totalActual = 0;
+  let totalUpSpeed = 0;
+  let totalDlSpeed = 0;
+  for (const task of state.taskItems.brush) {
+    const size = Number(task.size ?? 0);
+    const progress = Math.max(0, Math.min(1, Number(task.progress ?? 0) / 100));
+    totalTheoretical += size;
+    totalActual += size * progress;
+    totalUpSpeed += Number(task.upspeed ?? 0);
+    totalDlSpeed += Number(task.dlspeed ?? 0);
+  }
+  const diskEl = $("#brush-disk-stats");
+  if (diskEl) diskEl.textContent = `${formatBytes(totalActual)} / ${formatBytes(totalTheoretical)}`;
+  const speedEl = $("#brush-speed-stats");
+  if (speedEl) speedEl.innerHTML = `<span class="speed-arrow up">↑</span>${formatSpeed(totalUpSpeed)} <span class="speed-arrow down">↓</span>${formatSpeed(totalDlSpeed)}`;
+
   renderTaskGroup("#brush-tasks-body", state.taskItems.brush, state.taskSort.brush, "brush");
   renderTaskGroup("#magic-tasks-body", state.taskItems.magic, state.taskSort.magic, "magic");
   renderTaskGroup("#other-tasks-body", state.taskItems.other, state.taskSort.other, "other");
@@ -391,10 +412,11 @@ function examinationGoal(label, current, target, formatter) {
   const percent = Number.isFinite(currentNumber) && Number.isFinite(targetNumber) && targetNumber > 0
     ? Math.max(0, Math.min(100, currentNumber / targetNumber * 100))
     : 0;
-  return `<div class="examination-goal">
-    <div class="examination-goal-heading"><span>${escapeHtml(label)}</span><span>${escapeHtml(formatter(current))} / ${escapeHtml(formatter(target))}</span></div>
-    <div class="progress"><span style="width:${percent}%"></span></div>
-  </div>`;
+  return `<span class="examination-goal-item">
+    <span class="examination-goal-label">${escapeHtml(label)}：</span>
+    <span class="examination-goal-value">${escapeHtml(formatter(current))} / ${escapeHtml(formatter(target))}</span>
+    <span class="examination-goal-percent">（${percent.toFixed(1)}%）</span>
+  </span>`;
 }
 
 function renderExaminations(data) {
@@ -478,14 +500,18 @@ function renderAccountInfo(data) {
   const shareRate = data.share_rate === null || data.share_rate === undefined || data.share_rate === ""
     ? "—"
     : String(data.share_rate);
+  const hourlyBonus = data.hourly_bonus !== null && data.hourly_bonus !== undefined
+    ? `<span>时魔：<strong class="account-value">${escapeHtml(magicNumber(data.hourly_bonus))}/h</strong></span>`
+    : "";
   values.innerHTML = [
-    `<span>用户名：${escapeHtml(data.username || "—")}</span>`,
-    `<span>魔力值：${escapeHtml(formatAccountNumber(data.bonus))}</span>`,
-    `<span>分享率：${escapeHtml(shareRate)}</span>`,
-    `<span>上传量：${escapeHtml(formatAccountBytes(data.uploaded))}</span>`,
-    `<span>下载量：${escapeHtml(formatAccountBytes(data.downloaded))}</span>`,
-    `<span>当前活动：上传 ↑${escapeHtml(formatAccountNumber(data.uploading))} 下载 ↓${escapeHtml(formatAccountNumber(data.downloading))}</span>`,
-  ].join("");
+    `<span>用户名：<strong class="account-value">${escapeHtml(data.username || "—")}</strong></span>`,
+    `<span>魔力值：<strong class="account-value">${escapeHtml(formatAccountNumber(data.bonus))}</strong></span>`,
+    hourlyBonus,
+    `<span>分享率：<strong class="account-value">${escapeHtml(shareRate)}</strong></span>`,
+    `<span>上传量：<strong class="account-value">${escapeHtml(formatAccountBytes(data.uploaded))}</strong></span>`,
+    `<span>下载量：<strong class="account-value">${escapeHtml(formatAccountBytes(data.downloaded))}</strong></span>`,
+    `<span>当前活动：上传 <strong class="account-value">↑${escapeHtml(formatAccountNumber(data.uploading))}</strong> 下载 <strong class="account-value">↓${escapeHtml(formatAccountNumber(data.downloading))}</strong></span>`,
+  ].filter(Boolean).join("");
 }
 
 async function loadAccountInfo() {
@@ -529,6 +555,7 @@ async function loadBrushStatus() {
     }
     $("#brush-status-text").textContent = `${status}${detail}`;
     $("#brush-count").textContent = `已追踪 ${data.tracked_count || 0} 个任务`;
+    if ($("#brush-count-val")) $("#brush-count-val").textContent = `${data.tracked_count || 0} 个`;
     const startButton = $("#start-brush");
     const stopButton = $("#stop-brush");
     if (startButton) {
@@ -762,7 +789,7 @@ async function loadSearch(page = 1) {
 }
 
 const CONNECTION_SETTING_FIELDS = [
-  "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
+  "web_host", "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
   "qbit_default_category", "qbit_default_tags", "qbit_verify_cert",
   "mt_host", "mt_api_key", "mt_rss_url_brush", "mt_rss_url_movie",
   "use_ipv6_download",
@@ -780,7 +807,7 @@ const BRUSH_SETTING_FIELDS = [
 ];
 
 const COMMON_SETTING_FIELDS = [
-  "common_max_total_tasks", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
+  "common_user_agent", "common_max_total_tasks", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
   "common_qbit_healthy_empty_confirmations", "common_api_delay_min_seconds", "common_api_delay_max_seconds",
   "common_free_remaining_hours", "common_incomplete_timeout_hours",
   "common_incomplete_timeout_same_as_free_time", "common_delete_unfinished_not_free",
@@ -830,7 +857,45 @@ function readSettingsForm(formId) {
     if (form.elements.namedItem("clear_mt_api_key").checked) clearSecrets.push("mt_api_key");
     values.clear_secrets = clearSecrets;
   }
+  if (formId === "common-settings-form") {
+    const domains = {};
+    form.querySelectorAll("[data-http-log-domain]").forEach((field) => {
+      domains[field.dataset.httpLogDomain] = field.checked;
+    });
+    values.common_http_log_domains = domains;
+  }
   return values;
+}
+
+function renderHttpLogDomains(domains) {
+  const container = $("#http-log-domains");
+  if (!container) return;
+  const entries = Object.entries(domains || {}).sort(([left], [right]) => left.localeCompare(right));
+  if (!entries.length) {
+    container.innerHTML = '<p class="empty">尚未记录域名。</p>';
+    return;
+  }
+  container.innerHTML = entries.map(([domain, enabled]) => `
+    <label class="check">
+      <input type="checkbox" data-http-log-domain="${escapeHtml(domain)}" ${enabled ? "checked" : ""}>
+      <span>${escapeHtml(domain)}</span>
+    </label>
+  `).join("");
+}
+
+async function loadHttpLogDomains() {
+  if (state.httpLogDomainsLoading || state.commonSettingsDirty) return;
+  state.httpLogDomainsLoading = true;
+  try {
+    const data = await requestJson("/api/http-log-domains");
+    const domains = data.domains || {};
+    if (!state.commonSettingsDirty) renderHttpLogDomains(domains);
+    state.settings.common_http_log_domains = domains;
+  } catch (_error) {
+    // The rest of the common settings remains usable if the local endpoint fails.
+  } finally {
+    state.httpLogDomainsLoading = false;
+  }
 }
 
 function fillSettings(data) {
@@ -867,6 +932,8 @@ function fillSettings(data) {
     const output = $("#magic-target-output");
     if (target && output) output.textContent = target.value;
   }
+  renderHttpLogDomains(data.common_http_log_domains || {});
+  state.commonSettingsDirty = false;
   syncIncompleteTimeoutField();
   const status = data.secret_status || {};
   connectionForm.elements.namedItem("qbit_username").placeholder = status.qbit_username ? "已保存，留空保持不变" : "尚未设置";
@@ -1223,6 +1290,8 @@ function bindEvents() {
     $("#magic-target-output").textContent = event.target.value;
   });
   $("#common-settings-form").elements.namedItem("common_incomplete_timeout_same_as_free_time").addEventListener("change", syncIncompleteTimeoutField);
+  $("#common-settings-form").addEventListener("input", () => { state.commonSettingsDirty = true; });
+  $("#common-settings-form").addEventListener("change", () => { state.commonSettingsDirty = true; });
   document.querySelectorAll("[data-test]").forEach((button) => {
     button.addEventListener("click", () => testService(button.dataset.test));
   });
@@ -1258,6 +1327,9 @@ async function init() {
   window.setInterval(() => {
     if (state.currentView === "tasks") loadMTeamInfo();
   }, 180000);
+  window.setInterval(() => {
+    if (state.currentView === "common-settings") loadHttpLogDomains();
+  }, 5000);
 }
 
 document.addEventListener("DOMContentLoaded", init);

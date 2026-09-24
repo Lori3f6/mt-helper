@@ -5,8 +5,12 @@ from __future__ import annotations
 import json
 import math
 import os
+import random
+import threading
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from typing import Any
 
 from ..errors import ApiError, WebAppError
@@ -48,6 +52,62 @@ DISCOUNT_MULTIPLIERS: dict[str, tuple[float, float]] = {
 class MTeamsDriver(SiteDriver, MagicDriver):
     """Typed boundary around the M-Team API used by this project."""
 
+    _lock = threading.Lock()
+    _last_request_at = 0.0
+    _cooldown_until = 0.0
+    _min_interval_seconds = 2.0  # 最小请求间隔：2秒，防止高频请求触发 WAF/IP 封禁
+    _shared_delay_min = _min_interval_seconds
+    _shared_delay_max = _min_interval_seconds
+
+    @classmethod
+    def set_cooldown(cls, seconds: float = 900.0) -> None:
+        cls._cooldown_until = max(cls._cooldown_until, time.monotonic() + seconds)
+
+    @classmethod
+    def check_cooldown(cls) -> None:
+        remaining = cls._cooldown_until - time.monotonic()
+        if remaining > 0:
+            raise ApiError(f"M-Team 接口处于防护冷却中（剩余 {int(remaining)} 秒），请稍后重试", 429)
+
+    @classmethod
+    def throttle(cls, minimum: float | None = None, maximum: float | None = None) -> None:
+        """Reserve one request slot for compatibility callers."""
+
+        with cls.request_slot(minimum, maximum):
+            return
+
+    @classmethod
+    @contextmanager
+    def request_slot(
+        cls,
+        minimum: float | None = None,
+        maximum: float | None = None,
+    ):
+        """Serialize M-Team requests and apply one shared interval policy.
+
+        The lock covers the real network operation, so brush and magic cannot
+        start overlapping requests from separate driver instances.
+        """
+
+        cls.check_cooldown()
+        configured_min = cls._min_interval_seconds if minimum is None else float(minimum)
+        configured_max = configured_min if maximum is None else float(maximum)
+        min_interval = max(cls._min_interval_seconds, configured_min)
+        max_interval = max(min_interval, configured_max)
+        with cls._lock:
+            cls.check_cooldown()
+            now = time.monotonic()
+            elapsed = now - cls._last_request_at
+            if cls._last_request_at:
+                interval = random.uniform(
+                    max(min_interval, cls._shared_delay_min),
+                    max(max_interval, cls._shared_delay_max),
+                )
+                if elapsed < interval:
+                    time.sleep(interval - elapsed)
+            cls._last_request_at = time.monotonic()
+            yield
+
     def __init__(self, settings: dict[str, Any]) -> None:
         host = str(settings.get("mt_host", "")).strip().rstrip("/")
         if not host:
@@ -59,7 +119,36 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         self._user_id: int | None = None
         if not self.api_key:
             raise WebAppError("请先设置 M-Team API key")
-        self.session = UrlSession()
+        user_agent = str(settings.get("common_user_agent") or settings.get("user_agent") or "").strip()
+        self.session = UrlSession(user_agent=user_agent)
+        # The common settings are now the only delay source for M-Team calls.
+        # Keep the historical two-second floor when an old settings file has
+        # no common delay keys or contains zero.
+        configured_min = settings.get(
+            "common_api_delay_min_seconds",
+            settings.get("brush_api_request_delay_min", self._min_interval_seconds),
+        )
+        configured_max = settings.get(
+            "common_api_delay_max_seconds",
+            settings.get("brush_api_request_delay_max", configured_min),
+        )
+        try:
+            self.api_delay_min = max(self._min_interval_seconds, float(configured_min or 0))
+        except (TypeError, ValueError):
+            self.api_delay_min = self._min_interval_seconds
+        try:
+            self.api_delay_max = max(self.api_delay_min, float(configured_max or 0))
+        except (TypeError, ValueError):
+            self.api_delay_max = self.api_delay_min
+        with self._lock:
+            self.__class__._shared_delay_min = max(
+                self.__class__._shared_delay_min,
+                self.api_delay_min,
+            )
+            self.__class__._shared_delay_max = max(
+                self.__class__._shared_delay_max,
+                self.api_delay_max,
+            )
 
     def _request(
         self,
@@ -68,26 +157,52 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         *,
         form: bool = False,
     ) -> dict[str, Any]:
-        _status, body = self.session.request(
-            "POST",
-            f"{self.host}/{endpoint.lstrip('/')}",
-            form=payload if form else None,
-            json_body=None if form else payload,
-            headers={
-                "x-api-key": self.api_key,
-                "Origin": self.web_origin,
-                "Referer": f"{self.web_origin}/",
-            },
-        )
+        try:
+            with self.request_slot(self.api_delay_min, self.api_delay_max):
+                _status, body = self.session.request(
+                    "POST",
+                    f"{self.host}/{endpoint.lstrip('/')}",
+                    form=payload if form else None,
+                    json_body=None if form else payload,
+                    headers={
+                        "x-api-key": self.api_key,
+                        "Origin": self.web_origin,
+                        "Referer": f"{self.web_origin}/",
+                    },
+                    operation=f"mteam:{endpoint.lstrip('/')}",
+                    retry_transient=True,
+                    retry_delay=max(2.0, self.api_delay_min),
+                )
+        except ApiError as exc:
+            self._mark_transport_cooldown(exc)
+            raise
         try:
             data = json.loads(body)
         except json.JSONDecodeError as exc:
             raise ApiError("M-Team 返回了无法解析的 JSON") from exc
         if not isinstance(data, dict):
             raise ApiError("M-Team 返回格式无效")
-        if str(data.get("message", "")).upper() != "SUCCESS":
+        msg = str(data.get("message", ""))
+        if msg.upper() != "SUCCESS":
+            normalized_msg = msg.upper()
+            if (
+                "TOO MANY" in normalized_msg
+                or "BAN" in normalized_msg
+                or "LIMIT" in normalized_msg
+                or "频繁" in msg
+                or "頻繁" in msg
+                or "请求过多" in msg
+                or "請求過多" in msg
+            ):
+                self.set_cooldown(900.0)
             raise ApiError(f"M-Team API {endpoint} 返回错误：{data.get('message', '未知错误')}", 502)
         return data
+
+    @classmethod
+    def _mark_transport_cooldown(cls, exc: ApiError) -> None:
+        message = str(getattr(exc, "message", exc))
+        if any(f"HTTP {status}" in message for status in (403, 429, 503)):
+            cls.set_cooldown(900.0)
 
     def test_api(self) -> dict[str, Any]:
         data = self._request(
@@ -132,30 +247,42 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         return self.download_url(torrent_id)
 
     def get_rss(self, url: str) -> tuple[int, str]:
-        return self.session.request(
-            "GET",
-            url.strip(),
-            headers={
-                "x-api-key": self.api_key,
-                "Origin": self.web_origin,
-                "Referer": f"{self.web_origin}/",
-            },
-            timeout=45,
-        )
+        try:
+            with self.request_slot(self.api_delay_min, self.api_delay_max):
+                return self.session.request(
+                    "GET",
+                    url.strip(),
+                    headers={
+                        "x-api-key": self.api_key,
+                        "Origin": self.web_origin,
+                        "Referer": f"{self.web_origin}/",
+                    },
+                    timeout=45,
+                    operation="mteam:rss",
+                )
+        except ApiError as exc:
+            self._mark_transport_cooldown(exc)
+            raise
 
     def download_torrent(self, url: str, timeout: int = 60) -> bytes:
-        _status, content = self.session.request_bytes(
-            "GET",
-            url,
-            headers={
-                "Accept": "application/x-bittorrent,application/octet-stream;q=0.9,*/*;q=0.8",
-                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-                "Origin": self.web_origin,
-                "Referer": f"{self.web_origin}/",
-                "x-api-key": self.api_key,
-            },
-            timeout=timeout,
-        )
+        try:
+            with self.request_slot(self.api_delay_min, self.api_delay_max):
+                _status, content = self.session.request_bytes(
+                    "GET",
+                    url,
+                    headers={
+                        "Accept": "application/x-bittorrent,application/octet-stream;q=0.9,*/*;q=0.8",
+                        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                        "Origin": self.web_origin,
+                        "Referer": f"{self.web_origin}/",
+                        "x-api-key": self.api_key,
+                    },
+                    timeout=timeout,
+                    operation="mteam:torrent_file",
+                )
+        except ApiError as exc:
+            self._mark_transport_cooldown(exc)
+            raise
         return content
 
     def search(
@@ -388,7 +515,14 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         if not url.strip():
             raise WebAppError("请先填写 RSS 地址")
         session = UrlSession()
-        _status, body = session.request("GET", url.strip(), timeout=30)
+        try:
+            with MTeamsDriver.request_slot():
+                _status, body = session.request(
+                    "GET", url.strip(), timeout=30, operation="mteam:rss:test"
+                )
+        except ApiError as exc:
+            MTeamsDriver._mark_transport_cooldown(exc)
+            raise
         try:
             root = ET.fromstring(body)
         except ET.ParseError as exc:

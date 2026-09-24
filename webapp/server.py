@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import mimetypes
 import os
 from http import HTTPStatus
@@ -57,6 +58,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 return
             if route == "/api/settings":
                 self._send_json(self.backend.public_settings())
+                return
+            if route == "/api/http-log-domains":
+                self._send_json(self.backend.http_log_domains())
                 return
             if route == "/api/categories":
                 self._send_json({"items": self.backend.list_categories()})
@@ -258,21 +262,27 @@ class WebServer(ThreadingHTTPServer):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="M-Team/qBittorrent 本地网页管理服务")
-    parser.add_argument("--host", default=os.environ.get("WEB_HOST", "127.0.0.1"))
+    parser.add_argument("--host", default=None, help="覆盖连接设置中的网页监听地址")
     parser.add_argument("--port", type=int, default=int(os.environ.get("WEB_PORT", "8765")))
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
     if not 1 <= args.port <= 65535:
         raise SystemExit("端口必须在 1-65535 范围内")
     backend = WebBackend()
     backend.start()
     server: WebServer | None = None
     try:
-        server = WebServer((args.host, args.port), backend)
-        print(f"M-Team 网页管理服务已启动：http://{args.host}:{args.port}")
+        configured_host = str(backend.settings.load().get("web_host", "0.0.0.0")).strip() or "0.0.0.0"
+        host = args.host if args.host is not None else configured_host
+        server = WebServer((host, args.port), backend)
+        print(f"M-Team 网页管理服务已启动：http://{host}:{args.port}")
         server.serve_forever()
     except KeyboardInterrupt:
         print("\n网页管理服务已停止")

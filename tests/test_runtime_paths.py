@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+import os
 
 from webapp.backend import (
     DEFAULT_BRUSH_DATABASE_PATH,
@@ -18,24 +19,27 @@ class RuntimeDefaultsTests(unittest.TestCase):
         self.assertEqual(DEFAULT_SETTINGS_PATH, DEFAULT_DATA_PATH / "web_settings.json")
         self.assertEqual(DEFAULT_BRUSH_DATABASE_PATH, DEFAULT_DATA_PATH / "brush_state.sqlite3")
 
+    def test_web_host_defaults_to_all_interfaces(self) -> None:
+        self.assertEqual(DEFAULT_SETTINGS["web_host"], os.environ.get("WEB_HOST", "0.0.0.0"))
+
     def test_brush_numeric_defaults_are_explicit(self) -> None:
         expected = {
-            "brush_interval_seconds": 120,
+            "brush_interval_seconds": 240,
             "brush_min_torrent_size_gb": 0.1,
-            "brush_max_torrent_size_gb": 150.0,
+            "brush_max_torrent_size_gb": 50.0,
             "brush_seed_free_time_hours": 8,
             "brush_seed_publish_before_hours": 24,
             "brush_incomplete_timeout_hours": 8,
             "brush_downloaders_to_seeders_ratio": 1.0,
-            "brush_disk_space_limit_gb": 0.0,
+            "brush_disk_space_limit_gb": 60.0,
             "brush_max_space_gb": 100.0,
-            "brush_max_unfinished_downloads": 500,
-            "brush_api_request_delay_min": 3.0,
-            "brush_api_request_delay_max": 5.0,
-            "brush_retention_downloaders_to_seeders_ratio": 0.0,
-            "brush_retention_upload_mb_per_hour": 0.0,
+            "brush_max_unfinished_downloads": 50,
+            "brush_api_request_delay_min": 5.0,
+            "brush_api_request_delay_max": 10.0,
+            "brush_retention_downloaders_to_seeders_ratio": 0.01,
+            "brush_retention_upload_mb_per_hour": 1.0,
             "brush_retention_min_seeding_hours": 0,
-            "brush_retention_stall_dl_minutes": 0,
+            "brush_retention_stall_dl_minutes": 10,
             "brush_retention_stall_dl_cooldown_hours": 8,
             "brush_score_min": 0.0,
             "brush_score_min_minutes": 30,

@@ -27,199 +27,228 @@
       <div class="section-heading">
         <div>
           <h2>任务管理</h2>
-          <p>刷流任务优先显示，其他任务收起后仍可管理。</p>
         </div>
         <div class="actions">
           <button class="button start" id="start-brush">开始刷流</button>
           <button class="button stop" id="stop-brush">停止刷流</button>
-          <button class="button secondary" id="refresh-tasks">刷新任务</button>
+          <button class="button magic-start" id="start-magic">开始刷魔</button>
+          <button class="button magic-stop" id="stop-magic">停止刷魔</button>
+          <button class="button secondary" id="refresh-tasks">刷新</button>
         </div>
       </div>
       <div class="notice" id="tasks-notice" hidden></div>
-      <div class="brush-status panel" id="brush-status">
-        <div><strong>刷流服务</strong><span id="brush-status-text" class="task-meta">正在读取状态…</span></div>
-        <span id="brush-count" class="task-meta"></span>
-      </div>
-      <section class="magic-dashboard panel" id="magic-dashboard">
-        <div class="section-heading subsection-heading">
-          <div>
-            <h2>刷魔看板</h2>
-            <p>用网站最终值控制补足，用本地公式估算差异。</p>
+
+      <div class="status-summary-grid">
+        <div class="status-card panel" id="brush-status">
+          <div class="status-card-header">
+            <div class="status-title-group">
+              <strong>刷流服务</strong>
+              <span id="brush-status-text" class="task-meta">正在读取状态…</span>
+            </div>
+            <span id="brush-count" class="task-meta"></span>
           </div>
-          <div class="actions">
-            <button class="button magic-start" id="start-magic">开始刷魔</button>
-            <button class="button magic-stop" id="stop-magic">停止刷魔</button>
-            <button class="button secondary" id="refresh-magic">刷新刷魔</button>
-          </div>
-        </div>
-        <div class="magic-state-line"><strong>服务状态</strong><span id="magic-status-text" class="task-meta">正在读取状态…</span></div>
-        <div class="magic-metrics" id="magic-metrics">
-          <div><span>网站最终值</span><strong id="magic-remote-final">—</strong></div>
-          <div><span>本地估算值</span><strong id="magic-local-final">—</strong></div>
-          <div><span>差异</span><strong id="magic-final-delta">—</strong></div>
-          <div><span>网站公式基础值</span><strong id="magic-formula-b">—</strong></div>
-          <div><span>网站做种奖励</span><strong id="magic-count-b">—</strong></div>
-          <div><span>网站 A</span><strong id="magic-site-a">—</strong></div>
-          <div><span>本地 A</span><strong id="magic-local-a">—</strong></div>
-          <div><span>目标 A</span><strong id="magic-target-a">—</strong></div>
-          <div><span>A 缺口</span><strong id="magic-a-gap">—</strong></div>
-          <div><span>网站做种数</span><strong id="magic-site-count">—</strong></div>
-          <div><span>自动任务数</span><strong id="magic-task-count">—</strong></div>
-        </div>
-        <div class="magic-meta-line" id="magic-snapshot-meta">尚未读取网站快照。</div>
-        <div class="magic-replacement-summary" id="magic-replacement-summary" hidden>
-          <span>替换预留：<strong id="magic-replacement-reserve">—</strong></span>
-          <span>可替换空间：<strong id="magic-replacement-capacity">—</strong></span>
-          <span>待验证：<strong id="magic-replacement-pending">0</strong></span>
-        </div>
-        <div class="notice" id="magic-status-notice" hidden></div>
-        <div class="section-heading subsection-heading magic-candidates-heading">
-          <div>
-            <h3>候选任务</h3>
-            <p>仅显示当前可用、按预计 A 排序靠前的 20 个候选，点击表头可排序。</p>
-          </div>
-          <span id="magic-candidate-count" class="task-meta"></span>
-        </div>
-        <div class="magic-candidate-toolbar">
-          <label>手动添加 M-Team 种子 ID
-            <input id="magic-manual-id" type="text" inputmode="numeric" pattern="[0-9]+" placeholder="输入数字 ID">
-          </label>
-          <button class="button secondary" id="add-manual-magic" type="button">添加到刷魔</button>
-          <span class="task-meta">手动添加跳过自动候选过滤，仍受任务数、磁盘安全下限和刷魔空间上限限制。</span>
-        </div>
-        <div class="table-wrap">
-          <table class="magic-candidates-table">
-            <thead data-sort-table="magic-candidates">
-              <tr>
-                <th data-sort-key="name">任务</th>
-                <th data-sort-key="age_weeks">做种时间（周）</th>
-                <th data-sort-key="seeders">做种人数</th>
-                <th data-sort-key="leechers">下载人数</th>
-                <th data-sort-key="candidate_a_estimate">预计 A</th>
-                <th data-sort-key="density">空间效率</th>
-                <th data-sort-key="size_bytes">大小</th>
-                <th data-sort-key="discount_end_at">免费结束</th>
-                <th data-sort-key="status">状态</th>
-              </tr>
-            </thead>
-            <tbody id="magic-candidates-body">
-              <tr><td colspan="9" class="empty">暂无候选。</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="pager magic-candidate-pager">
-          <button class="button secondary" id="magic-candidate-prev" type="button">上一页</button>
-          <span id="magic-candidate-page">第 0 / 0 页</span>
-          <button class="button secondary" id="magic-candidate-next" type="button">下一页</button>
-        </div>
-      </section>
-      <div class="account-info panel" id="account-info" hidden>
-        <span class="account-info-label">账号信息</span>
-        <div class="account-info-values" id="account-info-values"></div>
-      </div>
-      <div class="notice" id="account-info-notice" hidden></div>
-      <section class="examinations-panel" id="examinations-panel" hidden>
-        <div class="section-heading subsection-heading">
-          <div>
-            <h2>新手考核</h2>
-            <p>来自 M-Team 的当前有效考核任务。</p>
+          <div class="status-metrics-grid">
+            <div><span>已追踪任务</span><strong id="brush-count-val">0 个</strong></div>
+            <div><span>磁盘占用</span><strong id="brush-disk-stats">0 B / 0 B</strong></div>
+            <div><span>实时带宽</span><strong id="brush-speed-stats"><span class="speed-arrow up">↑</span>0 B/s <span class="speed-arrow down">↓</span>0 B/s</strong></div>
           </div>
         </div>
-        <div class="notice" id="examinations-notice" hidden></div>
-        <div class="examinations-list" id="examinations-list"></div>
-      </section>
-      <div class="section-heading subsection-heading">
-        <div>
-          <h2>刷流任务</h2>
-          <p>由网页刷流服务记录和维护的任务。</p>
+
+        <div class="status-card panel" id="magic-dashboard">
+          <div class="status-card-header">
+            <div class="status-title-group">
+              <strong>刷魔服务</strong>
+              <span id="magic-status-text" class="task-meta">正在读取状态…</span>
+            </div>
+            <button class="button secondary small" id="refresh-magic" type="button">刷新刷魔</button>
+          </div>
+          <div class="status-metrics-grid">
+            <div><span>网站最终值</span><strong id="magic-remote-final">—</strong></div>
+            <div><span>本地估算值</span><strong id="magic-local-final">—</strong></div>
+            <div><span>差异</span><strong id="magic-final-delta">—</strong></div>
+          </div>
+          <details class="magic-sub-details">
+            <summary class="task-meta">查看详细刷魔指标</summary>
+            <div class="magic-metrics" id="magic-metrics">
+              <div><span>网站公式基础值</span><strong id="magic-formula-b">—</strong></div>
+              <div><span>网站做种奖励</span><strong id="magic-count-b">—</strong></div>
+              <div><span>网站 A</span><strong id="magic-site-a">—</strong></div>
+              <div><span>本地 A</span><strong id="magic-local-a">—</strong></div>
+              <div><span>目标 A</span><strong id="magic-target-a">—</strong></div>
+              <div><span>A 缺口</span><strong id="magic-a-gap">—</strong></div>
+              <div><span>网站做种数</span><strong id="magic-site-count">—</strong></div>
+              <div><span>自动任务数</span><strong id="magic-task-count">—</strong></div>
+            </div>
+            <div class="magic-meta-line" id="magic-snapshot-meta">尚未读取网站快照。</div>
+            <div class="magic-replacement-summary" id="magic-replacement-summary" hidden>
+              <span>替换预留：<strong id="magic-replacement-reserve">—</strong></span>
+              <span>可替换空间：<strong id="magic-replacement-capacity">—</strong></span>
+              <span>待验证：<strong id="magic-replacement-pending">0</strong></span>
+            </div>
+          </details>
         </div>
-        <span id="brush-task-count" class="task-meta"></span>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead data-sort-table="brush">
-            <tr>
-              <th data-sort-key="name">任务</th>
-              <th data-sort-key="score">收益分</th>
-              <th data-sort-key="state">状态</th>
-              <th data-sort-key="progress">进度</th>
-              <th data-sort-key="size">大小</th>
-              <th data-sort-key="upspeed">上传速度</th>
-              <th data-sort-key="dlspeed">下载速度</th>
-              <th data-sort-key="uploaded">累积上传</th>
-              <th data-sort-key="downloaded">累积下载</th>
-              <th data-sort-key="category">分类</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody id="brush-tasks-body">
-            <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="section-heading subsection-heading">
-        <div>
-          <h2>刷魔任务</h2>
-          <p>由刷魔服务记录的任务。</p>
+      <div class="notice" id="magic-status-notice" hidden></div>
+
+      <div class="account-and-exam-area">
+        <div class="account-info panel" id="account-info" hidden>
+          <span class="account-info-label">账号信息</span>
+          <div class="account-info-values" id="account-info-values"></div>
         </div>
-        <span id="magic-task-count-table" class="task-meta"></span>
+        <div class="notice" id="account-info-notice" hidden></div>
+
+        <section class="examinations-panel panel" id="examinations-panel" hidden>
+          <div class="section-heading subsection-heading">
+            <div>
+              <h2>新手考核</h2>
+            </div>
+          </div>
+          <div class="notice" id="examinations-notice" hidden></div>
+          <div class="examinations-list" id="examinations-list"></div>
+        </section>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead data-sort-table="magic">
-            <tr>
-              <th data-sort-key="name">任务</th>
-              <th data-sort-key="score">本地贡献 A</th>
-              <th data-sort-key="state">状态</th>
-              <th data-sort-key="progress">进度</th>
-              <th data-sort-key="size">大小</th>
-              <th data-sort-key="upspeed">上传速度</th>
-              <th data-sort-key="dlspeed">下载速度</th>
-              <th data-sort-key="uploaded">累积上传</th>
-              <th data-sort-key="downloaded">累积下载</th>
-              <th data-sort-key="category">分类</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody id="magic-tasks-body">
-            <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="other-tasks-block">
-        <details id="other-tasks-details">
-          <summary>其他 qBittorrent 任务 <span id="other-task-count" class="task-meta"></span></summary>
+
+      <details class="panel-details task-section" id="magic-candidates-details">
+        <summary>
+          <div class="summary-left">
+            <h2>刷魔候选任务</h2>
+            <span id="magic-candidate-count" class="task-meta"></span>
+          </div>
+        </summary>
+        <div class="magic-candidate-content">
+          <div class="magic-candidate-toolbar">
+            <label>手动添加 M-Team 种子 ID
+              <input id="magic-manual-id" type="text" inputmode="numeric" pattern="[0-9]+" placeholder="输入数字 ID">
+            </label>
+            <button class="button secondary" id="add-manual-magic" type="button">添加到刷魔</button>
+          </div>
           <div class="table-wrap">
-            <table>
-              <thead data-sort-table="other">
+            <table class="magic-candidates-table">
+              <thead data-sort-table="magic-candidates">
                 <tr>
                   <th data-sort-key="name">任务</th>
-                  <th data-sort-key="score">收益分</th>
-                  <th data-sort-key="state">状态</th>
-                  <th data-sort-key="progress">进度</th>
-                  <th data-sort-key="size">大小</th>
-                  <th data-sort-key="upspeed">上传速度</th>
-                  <th data-sort-key="dlspeed">下载速度</th>
-                  <th data-sort-key="uploaded">累积上传</th>
-                  <th data-sort-key="downloaded">累积下载</th>
-                  <th data-sort-key="category">分类</th>
-                  <th>操作</th>
+                  <th data-sort-key="age_weeks">做种时间（周）</th>
+                  <th data-sort-key="seeders">做种人数</th>
+                  <th data-sort-key="leechers">下载人数</th>
+                  <th data-sort-key="candidate_a_estimate">预计 A</th>
+                  <th data-sort-key="density">空间效率</th>
+                  <th data-sort-key="size_bytes">大小</th>
+                  <th data-sort-key="discount_end_at">免费结束</th>
+                  <th data-sort-key="status">状态</th>
                 </tr>
               </thead>
-              <tbody id="other-tasks-body">
-                <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
+              <tbody id="magic-candidates-body">
+                <tr><td colspan="9" class="empty">暂无候选。</td></tr>
               </tbody>
             </table>
           </div>
-        </details>
-      </div>
-      <section class="brush-logs-section">
-        <div class="section-heading subsection-heading">
-          <div>
-            <h2>刷流日志</h2>
-            <p>记录每次刷流周期和任务变更。</p>
+          <div class="pager magic-candidate-pager">
+            <button class="button secondary" id="magic-candidate-prev" type="button">上一页</button>
+            <span id="magic-candidate-page">第 0 / 0 页</span>
+            <button class="button secondary" id="magic-candidate-next" type="button">下一页</button>
           </div>
-          <div class="log-actions">
+        </div>
+      </details>
+
+      <details open class="panel-details task-section">
+        <summary>
+          <div class="summary-left">
+            <h2>刷流任务</h2>
+            <span id="brush-task-count" class="task-meta"></span>
+          </div>
+        </summary>
+        <div class="table-wrap">
+          <table>
+            <thead data-sort-table="brush">
+              <tr>
+                <th data-sort-key="name">任务</th>
+                <th data-sort-key="score">收益分</th>
+                <th data-sort-key="state">状态</th>
+                <th data-sort-key="progress">进度</th>
+                <th data-sort-key="size">大小</th>
+                <th data-sort-key="upspeed">上传速度</th>
+                <th data-sort-key="dlspeed">下载速度</th>
+                <th data-sort-key="uploaded">累积上传</th>
+                <th data-sort-key="downloaded">累积下载</th>
+                <th data-sort-key="category">分类</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="brush-tasks-body">
+              <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      <details open class="panel-details task-section">
+        <summary>
+          <div class="summary-left">
+            <h2>刷魔任务</h2>
+            <span id="magic-task-count-table" class="task-meta"></span>
+          </div>
+        </summary>
+        <div class="table-wrap">
+          <table>
+            <thead data-sort-table="magic">
+              <tr>
+                <th data-sort-key="name">任务</th>
+                <th data-sort-key="score">本地贡献 A</th>
+                <th data-sort-key="state">状态</th>
+                <th data-sort-key="progress">进度</th>
+                <th data-sort-key="size">大小</th>
+                <th data-sort-key="upspeed">上传速度</th>
+                <th data-sort-key="dlspeed">下载速度</th>
+                <th data-sort-key="uploaded">累积上传</th>
+                <th data-sort-key="downloaded">累积下载</th>
+                <th data-sort-key="category">分类</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="magic-tasks-body">
+              <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      <details class="panel-details task-section" id="other-tasks-details">
+        <summary>
+          <div class="summary-left">
+            <h2>其他 qBittorrent 任务</h2>
+            <span id="other-task-count" class="task-meta"></span>
+          </div>
+        </summary>
+        <div class="table-wrap">
+          <table>
+            <thead data-sort-table="other">
+              <tr>
+                <th data-sort-key="name">任务</th>
+                <th data-sort-key="score">收益分</th>
+                <th data-sort-key="state">状态</th>
+                <th data-sort-key="progress">进度</th>
+                <th data-sort-key="size">大小</th>
+                <th data-sort-key="upspeed">上传速度</th>
+                <th data-sort-key="dlspeed">下载速度</th>
+                <th data-sort-key="uploaded">累积上传</th>
+                <th data-sort-key="downloaded">累积下载</th>
+                <th data-sort-key="category">分类</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="other-tasks-body">
+              <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      <details class="panel-details task-section">
+        <summary>
+          <div class="summary-left">
+            <h2>刷流日志</h2>
+          </div>
+          <div class="summary-right log-actions" onclick="event.stopPropagation()">
             <label>显示范围<select id="brush-log-hours">
               <option value="24" selected>最近 24 小时</option>
               <option value="72">最近 3 天</option>
@@ -228,7 +257,7 @@
             </select></label>
             <button class="button secondary" id="refresh-brush-logs" type="button">刷新日志</button>
           </div>
-        </div>
+        </summary>
         <div class="notice" id="brush-logs-notice" hidden></div>
         <div class="table-wrap">
           <table>
@@ -243,20 +272,24 @@
           <span id="brush-log-page">第 0 / 0 页</span>
           <button class="button secondary" id="brush-log-next" type="button">下一页</button>
         </div>
-      </section>
-      <div class="section-heading subsection-heading">
-        <div>
-          <h2>qBittorrent 分类</h2>
-          <p>对应 Telegram 的分类列表功能。</p>
+      </details>
+
+      <details class="panel-details task-section">
+        <summary>
+          <div class="summary-left">
+            <h2>qBittorrent 分类</h2>
+          </div>
+          <div class="summary-right" onclick="event.stopPropagation()">
+            <button class="button secondary" id="refresh-categories" type="button">刷新分类</button>
+          </div>
+        </summary>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>分类名称</th><th>保存路径</th></tr></thead>
+            <tbody id="categories-body"><tr><td colspan="2" class="empty">正在加载分类…</td></tr></tbody>
+          </table>
         </div>
-        <button class="button secondary" id="refresh-categories">刷新分类</button>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>分类名称</th><th>保存路径</th></tr></thead>
-          <tbody id="categories-body"><tr><td colspan="2" class="empty">正在加载分类…</td></tr></tbody>
-        </table>
-      </div>
+      </details>
     </section>
 
     <section class="view" id="view-search" hidden>
@@ -308,10 +341,19 @@
         <fieldset>
           <legend>M-Team 请求</legend>
           <div class="grid two">
+            <label style="grid-column: 1 / -1;">HTTP User-Agent<input name="common_user_agent" type="text" placeholder="Mozilla/5.0 (X11; Linux x86_64; rv:155.0) Gecko/20100101 Firefox/155.0"></label>
             <label>最小请求间隔（秒）<input name="common_api_delay_min_seconds" type="number" min="0" step="any" value="3"></label>
             <label>最大请求间隔（秒）<input name="common_api_delay_max_seconds" type="number" min="0" step="any" value="5"></label>
           </div>
-          <p class="field-help">连续 M-Team 请求之间随机等待设定范围内的时间。</p>
+          <p class="field-help">自定义 HTTP 请求 User-Agent 标头（默认使用 Firefox/155.0），连续 M-Team 请求之间随机等待设定范围内的时间。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>调试日志</legend>
+          <div id="http-log-domains" class="http-log-domains">
+            <p class="empty">尚未记录域名。</p>
+          </div>
+          <p class="field-help">勾选域名后，UrlSession 才记录该域名的逐请求日志。</p>
         </fieldset>
 
         <fieldset>
@@ -343,7 +385,12 @@
             <p>凭据保存在本机运行时文件中，密码字段留空表示保持已有值。</p>
           </div>
         </div>
-        <div class="notice warning">服务默认只监听 127.0.0.1。不要在未加访问控制的情况下暴露到公网。</div>
+        <div class="notice warning">网页监听地址保存后需要重启服务才会生效。服务没有登录验证，请只绑定在可信网络。</div>
+        <fieldset>
+          <legend>网页服务</legend>
+          <label>监听地址<input name="web_host" type="text" placeholder="0.0.0.0"></label>
+          <p class="field-help">默认值为 0.0.0.0，表示监听本机所有网络接口。使用 127.0.0.1 只允许本机访问。</p>
+        </fieldset>
         <fieldset>
           <legend>qBittorrent</legend>
           <div class="grid two">

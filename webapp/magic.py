@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import os
-import random
 import threading
 import time
 from datetime import UTC, datetime
@@ -13,7 +12,13 @@ from uuid import uuid4
 
 from .backend import DEFAULT_BRUSH_DATABASE_PATH, format_bytes, format_discount, make_torrent_name
 from .diagnostics import exception_diagnostics
-from .drivers import MagicDriverFactory, QBitClient
+from .drivers import (
+    MagicDriverFactory,
+    QBitClient,
+    current_request_scope,
+    find_added_task,
+    request_scope,
+)
 from .errors import ApiError, WebAppError
 from .magic_score import (
     BYTES_PER_GIB,
@@ -76,7 +81,6 @@ class MagicService:
         self._run_lock = threading.Lock()
         self._status_lock = threading.RLock()
         self._api_lock = threading.Lock()
-        self._last_api_request_at = 0.0
         self._last_site_fetch_monotonic = 0.0
         self._last_candidate_fetch_monotonic = 0.0
         self._last_candidate_history_monotonic = 0.0
@@ -630,8 +634,14 @@ class MagicService:
         )
         if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
             raise ApiError(f"qBittorrent 添加刷魔任务返回异常：{response}")
-        refreshed = qbit.tasks()
-        matched = next((task for task in refreshed if str(task.get("name", "")) == context["name"]), None)
+        matched = find_added_task(
+            qbit,
+            context["name"],
+            prefix=f"[{torrent_id}]",
+        )
+        refreshed = list(context["tasks"])
+        if matched is not None:
+            refreshed.append(matched)
         qbit_hash = str(matched.get("hash", "")) if matched else ""
         if mode == "expand":
             try:
@@ -734,8 +744,10 @@ class MagicService:
             raise WebAppError("刷魔任务正在运行", 409)
         try:
             values = self.settings.load()
-            snapshot = self._fetch_site_snapshot(values)
-            candidates = self._discover_candidates(values)
+            with request_scope("magic.site_snapshot"):
+                snapshot = self._fetch_site_snapshot(values)
+            with request_scope("magic.candidate_refresh"):
+                candidates = self._discover_candidates(values)
             message = "已刷新魔力快照和候选"
             self._set_status(last_message=message, last_error="", last_error_at="", last_trace_id="", last_error_type="", last_traceback="")
             return {
@@ -752,8 +764,16 @@ class MagicService:
     def _run_loop(self) -> None:
         while not self._stop.is_set():
             values = self.settings.load()
+            mt_ok = bool(str(values.get("mt_api_key", "")).strip())
+            qbit_ok = (
+                bool(str(values.get("qbit_url", "")).strip())
+                and bool(str(values.get("qbit_username", "")).strip())
+                and bool(str(values.get("qbit_password", "")).strip())
+            )
+            config_complete = mt_ok and qbit_ok
             enabled = bool(values.get("magic_enabled", False))
-            if enabled or self.state.count():
+
+            if config_complete and (enabled or self.state.count()):
                 if self._run_lock.acquire(blocking=False):
                     try:
                         self._run_locked_cycle(
@@ -768,7 +788,7 @@ class MagicService:
                     finally:
                         self._run_lock.release()
             wait_seconds = MAGIC_SYNC_INTERVAL_SECONDS
-            if enabled:
+            if enabled and config_complete:
                 site_interval = max(60, int(values.get("magic_snapshot_interval_seconds", DEFAULT_MAGIC_SITE_INTERVAL_SECONDS)))
                 wait_seconds = min(wait_seconds, site_interval)
             self._wake.wait(max(1, wait_seconds))
@@ -791,10 +811,12 @@ class MagicService:
             qbit, tasks = self._sync_qbit(values, enabled=enabled)
             snapshot = self.state.latest_snapshot()
             if enabled and force_site:
-                snapshot = self._fetch_site_snapshot(values)
+                with request_scope("magic.site_snapshot"):
+                    snapshot = self._fetch_site_snapshot(values)
             candidates: list[dict[str, Any]] = []
             if enabled and force_candidates:
-                candidates = self._discover_candidates(values)
+                with request_scope("magic.candidate_refresh"):
+                    candidates = self._discover_candidates(values)
 
             added = 0
             paused = 0
@@ -1381,8 +1403,7 @@ class MagicService:
                 response = qbit.add_torrent_url(url, category, tags, name, save_path)
                 if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
                     raise ApiError(f"qBittorrent 添加刷魔任务返回异常：{response}")
-                refreshed = qbit.tasks()
-                matched = next((task for task in refreshed if str(task.get("name", "")) == name), None)
+                matched = find_added_task(qbit, name, prefix=f"[{torrent_id}]")
                 qbit_hash = str(matched.get("hash", "")) if matched else ""
             except MagicStopped:
                 raise
@@ -1796,8 +1817,7 @@ class MagicService:
             response = qbit.add_torrent_url(url, category, tags, name, save_path)
             if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
                 raise ApiError(f"qBittorrent 添加替换任务返回异常：{response}")
-            refreshed = qbit.tasks()
-            matched = next((task for task in refreshed if str(task.get("name", "")) == name), None)
+            matched = find_added_task(qbit, name, prefix=f"[{torrent_id}]")
             qbit_hash = str(matched.get("hash", "")) if matched else ""
             if not qbit_hash:
                 raise ApiError("qBittorrent 添加替换任务后未找到任务 hash")
@@ -2495,26 +2515,11 @@ class MagicService:
 
     def _api_call(self, values: dict[str, Any], method: Any, *args: Any, **kwargs: Any) -> Any:
         with self._api_lock:
-            minimum = max(0.0, float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0))
-            maximum = max(minimum, float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or minimum))
-            if self._last_api_request_at:
-                delay = random.uniform(minimum, maximum)
-                remaining = delay - (time.monotonic() - self._last_api_request_at)
-                if remaining > 0:
-                    self._wait_or_stop(remaining)
-            try:
+            if current_request_scope():
                 return method(*args, **kwargs)
-            finally:
-                self._last_api_request_at = time.monotonic()
-
-    def _wait_or_stop(self, seconds: float) -> None:
-        end = time.monotonic() + max(0.0, seconds)
-        while True:
-            remaining = end - time.monotonic()
-            if remaining <= 0:
-                return
-            if self._stop.wait(min(0.5, remaining)):
-                raise MagicStopped()
+            method_name = getattr(method, "__name__", "api")
+            with request_scope(f"magic.{method_name}"):
+                return method(*args, **kwargs)
 
     def _check_stopped(self) -> None:
         if self._stop.is_set():

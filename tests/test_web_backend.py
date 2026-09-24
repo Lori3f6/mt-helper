@@ -15,6 +15,7 @@ from webapp.backend import (
     MTeamClient,
     SettingsStore,
     WebBackend,
+    WebAppError,
     format_bytes,
     format_discount,
     make_torrent_name,
@@ -135,6 +136,14 @@ class BrushScoreTests(unittest.TestCase):
 
 
 class WebBackendTests(unittest.TestCase):
+    def test_web_host_is_saved_and_newlines_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = SettingsStore(Path(directory) / "settings.json")
+            store.update({"web_host": "127.0.0.1"})
+            self.assertEqual(store.load()["web_host"], "127.0.0.1")
+            with self.assertRaises(WebAppError):
+                store.update({"web_host": "127.0.0.1\n--bad"})
+
     def test_settings_mask_secrets_and_preserve_blank_updates(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "settings.json"
@@ -757,6 +766,10 @@ class WebBackendTests(unittest.TestCase):
                     "brush_score_min": 10,
                     "brush_score_min_minutes": 30,
                     "brush_max_score_deletes_per_cycle": 2,
+                    "common_stall_dl_timeout_minutes": 0,
+                    "brush_retention_stall_dl_minutes": 0,
+                    "brush_retention_downloaders_to_seeders_ratio": 0.0,
+                    "brush_retention_upload_mb_per_hour": 0.0,
                 })
                 service = BrushService(settings)
                 tasks = []
@@ -1428,6 +1441,28 @@ class WebBackendTests(unittest.TestCase):
 
         self.assertRegex(diagnostics["error_at"], r"^\d{4}-\d{2}-\d{2}T")
         self.assertIn("ValueError: bad input", diagnostics["traceback"])
+
+
+    def test_unconfigured_backend_endpoints_return_safe_defaults_without_network_calls(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            settings_path = Path(directory) / "settings.json"
+            store = SettingsStore(settings_path)
+            store.update({"clear_secrets": ["mt_api_key", "qbit_username", "qbit_password"]})
+            backend = WebBackend(store)
+
+            examinations = backend.active_examinations()
+            self.assertEqual(examinations, {"items": []})
+
+            account = backend.account_info()
+            self.assertEqual(account["username"], "")
+            self.assertFalse(account["configured"])
+
+            tasks = backend.list_tasks()
+            self.assertEqual(tasks["items"], [])
+            self.assertEqual(tasks["total"], 0)
+
+            categories = backend.list_categories()
+            self.assertEqual(categories, [])
 
 
 if __name__ == "__main__":

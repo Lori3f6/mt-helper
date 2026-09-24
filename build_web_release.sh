@@ -22,7 +22,9 @@ trap cleanup EXIT
 mkdir -p "$PACKAGE_PATH/data" "$DIST_PATH"
 cp -R "$PROJECT_ROOT/webapp" "$PACKAGE_PATH/webapp"
 cp "$PROJECT_ROOT/start_web.sh" "$PROJECT_ROOT/README_WEB.md" \
-  "$PROJECT_ROOT/requirements-web.txt" "$PROJECT_ROOT/VERSION" "$PACKAGE_PATH/"
+  "$PROJECT_ROOT/requirements-web.txt" "$PROJECT_ROOT/VERSION" \
+  "$PROJECT_ROOT/Dockerfile" "$PROJECT_ROOT/docker-compose.yml" "$PACKAGE_PATH/"
+cp "$PROJECT_ROOT/Dockerfile" "$PROJECT_ROOT/docker-compose.yml" "$PROJECT_ROOT/deploy_remote.sh" "$DIST_PATH/"
 touch "$PACKAGE_PATH/data/.gitkeep"
 
 find "$PACKAGE_PATH/webapp" -type d -name __pycache__ -prune -exec rm -rf {} +

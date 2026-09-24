@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import random
 import re
 import sqlite3
 import threading
@@ -23,7 +22,7 @@ from .backend import (
     format_discount,
     make_torrent_name,
 )
-from .drivers import MTeamClient, QBitClient
+from .drivers import MTeamClient, QBitClient, find_added_task, request_scope
 from .errors import ApiError, WebAppError
 from .brush_score import (
     efficiency_reference,
@@ -1015,7 +1014,16 @@ class BrushService:
         last_discount_refresh_at = time.monotonic()
         while not self._stop.is_set():
             values = self.settings.load()
-            if not bool(values.get("brush_enabled", False)):
+            mt_ok = bool(str(values.get("mt_api_key", "")).strip())
+            qbit_ok = (
+                bool(str(values.get("qbit_url", "")).strip())
+                and bool(str(values.get("qbit_username", "")).strip())
+                and bool(str(values.get("qbit_password", "")).strip())
+            )
+            rss_ok = bool(str(values.get("mt_rss_url_brush", "")).strip())
+            config_complete = mt_ok and qbit_ok and rss_ok
+
+            if not bool(values.get("brush_enabled", False)) or not config_complete:
                 self._cycle_stop.set()
                 next_brush_at = 0.0
                 last_discount_refresh_at = time.monotonic()
@@ -1054,6 +1062,20 @@ class BrushService:
         last_check_at = 0.0
         while not self._stop.is_set():
             values = self.settings.load()
+            qbit_ok = (
+                bool(str(values.get("qbit_url", "")).strip())
+                and bool(str(values.get("qbit_username", "")).strip())
+                and bool(str(values.get("qbit_password", "")).strip())
+            )
+            mt_ok = bool(str(values.get("mt_api_key", "")).strip())
+            config_complete = qbit_ok and mt_ok
+
+            if not config_complete:
+                last_check_at = 0.0
+                self._retention_wake.wait(30)
+                self._retention_wake.clear()
+                continue
+
             if not bool(values.get("brush_enabled", False)):
                 last_check_at = 0.0
                 self._sync_only()
@@ -1079,31 +1101,29 @@ class BrushService:
             return
         values = self.settings.load()
         mt = MTeamClient(values)
-        delay_min = float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0)
-        delay_max = float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or delay_min)
-        for row in rows:
-            mteam_id = str(row.get("mteam_id", "")).strip()
-            if not mteam_id:
-                continue
-            try:
-                self._delay(delay_min, delay_max)
-                details = mt.detail(mteam_id)
-                self._check_stopped()
-                status = details.get("status") if isinstance(details.get("status"), dict) else {}
-                discount = str(status.get("discount") or details.get("discount") or "").upper()
-                free_end = parse_datetime(status.get("discountEndTime"))
-                # 没有到期时间时写 0 而不是 NULL：0 表示「免费且不会到期」，与「还没查过」
-                # 区分开，否则永久免费的种子每次都会被重新查询。
-                self.state.update_discount(
-                    mteam_id, discount, free_end.timestamp() if free_end else 0.0
-                )
-            except BrushStopped:
-                raise
-            except Exception as exc:  # noqa: BLE001 - 单个任务查不到不该拖住整批
-                # 仍然标记成已查询：这批是按「最久没查过」排序的，失败的任务如果一直
-                # 排在队首，后面的任务就永远轮不到。
-                self.state.mark_discount_checked(mteam_id)
-                self._record_background_error(exc)
+        with request_scope("brush.discount_refresh"):
+            for row in rows:
+                mteam_id = str(row.get("mteam_id", "")).strip()
+                if not mteam_id:
+                    continue
+                try:
+                    details = mt.detail(mteam_id)
+                    self._check_stopped()
+                    status = details.get("status") if isinstance(details.get("status"), dict) else {}
+                    discount = str(status.get("discount") or details.get("discount") or "").upper()
+                    free_end = parse_datetime(status.get("discountEndTime"))
+                    # 没有到期时间时写 0 而不是 NULL：0 表示「免费且不会到期」，与「还没查过」
+                    # 区分开，否则永久免费的种子每次都会被重新查询。
+                    self.state.update_discount(
+                        mteam_id, discount, free_end.timestamp() if free_end else 0.0
+                    )
+                except BrushStopped:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - 单个任务查不到不该拖住整批
+                    # 仍然标记成已查询：这批是按「最久没查过」排序的，失败的任务如果一直
+                    # 排在队首，后面的任务就永远轮不到。
+                    self.state.mark_discount_checked(mteam_id)
+                    self._record_background_error(exc)
 
     def _run_background_cycle(self) -> None:
         if not self._run_lock.acquire(blocking=False):
@@ -1611,7 +1631,8 @@ class BrushService:
         self.state.purge_logs(self._log_retention_days(values))
         run_id = self.state.start_brush_run()
         try:
-            result = self._execute_cycle_body(run_id)
+            with request_scope(f"brush.cycle:{run_id}"):
+                result = self._execute_cycle_body(run_id)
         except BrushStopped:
             self.state.finish_brush_run(
                 run_id,
@@ -1652,10 +1673,6 @@ class BrushService:
         max_size = float(values.get("brush_max_torrent_size_gb", 150))
         if min_size > max_size:
             raise WebAppError("刷流最小种子大小不能大于最大种子大小")
-        delay_min = float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0)
-        delay_max = float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or delay_min)
-        if delay_min > delay_max:
-            raise WebAppError("API 最小请求间隔不能大于最大请求间隔")
 
         qbit = QBitClient(values)
         qbit.login()
@@ -1733,7 +1750,11 @@ class BrushService:
             _status, rss_body = rss_response
         else:
             _status, rss_body = mt.session.request(
-                "GET", rss_url, headers={"x-api-key": mt.api_key}, timeout=45
+                "GET",
+                rss_url,
+                headers={"x-api-key": mt.api_key},
+                timeout=45,
+                operation="mteam:rss:compat",
             )
         items = parse_rss_items(rss_body)
         self._check_stopped()
@@ -1768,7 +1789,6 @@ class BrushService:
             if self._over_space_budget(brush_size, available, values, max(rss_size, 0)):
                 continue
 
-            self._delay(delay_min, delay_max)
             details = mt.detail(torrent_id)
             self._check_stopped()
             status = details.get("status") if isinstance(details.get("status"), dict) else {}
@@ -1820,7 +1840,6 @@ class BrushService:
                 continue
 
             torrent_name = make_torrent_name(torrent_id, details, category)
-            self._delay(delay_min, delay_max)
             download_url = mt.download_url(torrent_id)
             self._check_stopped()
             torrent_file = self._download_torrent(mt, download_url, torrent_dir, torrent_name)
@@ -1828,11 +1847,7 @@ class BrushService:
             response = qbit.add_torrent_file(torrent_file, category, tags, torrent_name, save_path)
             if not self._add_response_ok(response):
                 continue
-            latest_tasks = qbit.tasks()
-            matching = next(
-                (task for task in latest_tasks if str(task.get("name", "")) == torrent_name),
-                None,
-            )
+            matching = find_added_task(qbit, torrent_name, prefix=f"[{torrent_id}]")
             qbit_hash = str(matching.get("hash", "")) if matching else ""
             self.state.record_added(
                 mteam_id=torrent_id,
@@ -1993,12 +2008,6 @@ class BrushService:
         if self._stop.is_set() or self._cycle_stop.is_set():
             raise BrushStopped()
 
-    def _delay(self, minimum: float, maximum: float) -> None:
-        delay = random.uniform(minimum, maximum)
-        if delay > 0:
-            if self._cycle_stop.wait(delay):
-                raise BrushStopped()
-
     @staticmethod
     def _download_torrent(
         mt: MTeamClient,
@@ -2023,6 +2032,7 @@ class BrushService:
                     "Referer": "https://kp.m-team.cc/",
                 },
                 timeout=60,
+                operation="mteam:torrent_file:compat",
             )
         if not content:
             raise ApiError("M-Team 返回了空的种子文件")

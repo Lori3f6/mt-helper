@@ -2,9 +2,17 @@
 
 from .base import BTClient, ClientStatus, MagicDriver, SiteDriver, TorrentCandidate, TorrentTask
 from .factory import ClientFactory, MagicDriverFactory, SiteFactory
-from .http import UrlSession
+from .http import (
+    HttpDomainRegistry,
+    UrlSession,
+    current_request_scope,
+    domain_from_url,
+    get_http_log_domains,
+    request_scope,
+    update_http_log_domains,
+)
 from .mteams import DEFAULT_MTEAM_WEB_ORIGIN, MTEAM_CATEGORY_DATA, MTeamClient, MTeamsDriver
-from .qbittorrent import QBitClient, QBittorrentDriver
+from .qbittorrent import QBitClient, QBittorrentDriver, find_added_task
 
 __all__ = [
     "BTClient",
@@ -18,9 +26,16 @@ __all__ = [
     "MagicDriverFactory",
     "QBitClient",
     "QBittorrentDriver",
+    "find_added_task",
+    "HttpDomainRegistry",
     "SiteDriver",
     "SiteFactory",
     "TorrentCandidate",
     "TorrentTask",
     "UrlSession",
+    "current_request_scope",
+    "domain_from_url",
+    "get_http_log_domains",
+    "request_scope",
+    "update_http_log_domains",
 ]

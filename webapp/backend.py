@@ -24,6 +24,9 @@ from .drivers import (
     QBitClient,
     SiteFactory,
     UrlSession,
+    get_http_log_domains,
+    request_scope,
+    update_http_log_domains,
 )
 from .errors import ApiError, WebAppError
 
@@ -135,8 +138,25 @@ def default_qbit_url() -> str:
     return f"{host.rstrip('/')}:{port}"
 
 
+def is_mt_configured(values: dict[str, Any]) -> bool:
+    return bool(str(values.get("mt_api_key", "")).strip())
+
+
+def is_qbit_configured(values: dict[str, Any]) -> bool:
+    url = str(values.get("qbit_url", "")).strip()
+    user = str(values.get("qbit_username", "")).strip()
+    pwd = str(values.get("qbit_password", "")).strip()
+    return bool(url and user and pwd)
+
+
+
+DEFAULT_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:155.0) Gecko/20100101 Firefox/155.0"
+
+
 DEFAULT_SETTINGS: dict[str, Any] = {
-    "qbit_url": default_qbit_url(),
+    "common_user_agent": os.environ.get("COMMON_USER_AGENT", DEFAULT_USER_AGENT),
+    "web_host": os.environ.get("WEB_HOST", "0.0.0.0"),
+    "qbit_url": os.environ.get("QBIT_URL", default_qbit_url()),
     "qbit_username": os.environ.get("QBIT_USERNAME", ""),
     "qbit_password": os.environ.get("QBIT_PASSWORD", ""),
     "qbit_api_key": os.environ.get("QBIT_API_KEY", ""),
@@ -148,42 +168,42 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "mt_rss_url_brush": os.environ.get("MT_RSS_URL_BRUSH", ""),
     "mt_rss_url_movie": os.environ.get("MT_RSS_URL_MOVIE", ""),
     "use_ipv6_download": os.environ.get("USE_IPV6_DOWNLOAD", "false").lower() == "true",
-    "brush_enabled": os.environ.get("WEB_BRUSH_ENABLED", "false").lower() == "true",
+    "brush_enabled": os.environ.get("WEB_BRUSH_ENABLED", "true").lower() == "true",
     "brush_incomplete_timeout_same_as_free_time": os.environ.get(
         "WEB_BRUSH_INCOMPLETE_TIMEOUT_SAME_AS_FREE_TIME", "true"
     ).lower() == "true",
     "brush_delete_unfinished_not_free": os.environ.get(
         "WEB_BRUSH_DELETE_UNFINISHED_NOT_FREE", "true"
     ).lower() == "true",
-    "brush_interval_seconds": int(os.environ.get("WEB_BRUSH_INTERVAL_SECONDS", "120")),
+    "brush_interval_seconds": int(os.environ.get("WEB_BRUSH_INTERVAL_SECONDS", "240")),
     "brush_category": os.environ.get("QBIT_CATEGORY", "刷流"),
-    "brush_tags": os.environ.get("QBIT_TAGS", "刷流"),
+    "brush_tags": os.environ.get("QBIT_TAGS", "brush"),
     "brush_save_path": os.environ.get("QBIT_SAVE_PATH", "/downloads"),
     "brush_torrent_dir": default_brush_torrent_dir(),
     "brush_min_torrent_size_gb": float(os.environ.get("MIN_TORRENT_SIZE_GB", "0.1")),
-    "brush_max_torrent_size_gb": float(os.environ.get("MAX_TORRENT_SIZE_GB", "150")),
+    "brush_max_torrent_size_gb": float(os.environ.get("MAX_TORRENT_SIZE_GB", "50")),
     "brush_seed_free_time_hours": int(os.environ.get("SEED_FREE_TIME_HOURS", "8")),
     "brush_seed_publish_before_hours": int(os.environ.get("SEED_PUBLISH_BEFORE_HOURS", "24")),
     "brush_incomplete_timeout_hours": int(
         os.environ.get("WEB_BRUSH_INCOMPLETE_TIMEOUT_HOURS", "8")
     ),
     "brush_downloaders_to_seeders_ratio": float(os.environ.get("DOWNLOADERS_TO_SEEDERS_RATIO", "1.0")),
-    "brush_disk_space_limit_gb": float(os.environ.get("DISK_SPACE_LIMIT_GB", "0")),
+    "brush_disk_space_limit_gb": float(os.environ.get("DISK_SPACE_LIMIT_GB", "60")),
     "brush_max_space_gb": float(os.environ.get("WEB_BRUSH_MAX_SPACE_GB", "100")),
-    "brush_max_unfinished_downloads": int(os.environ.get("MAX_UNFINISHED_DOWNLOADS", "500")),
-    "brush_api_request_delay_min": float(os.environ.get("API_REQUEST_DELAY_MIN", "3")),
-    "brush_api_request_delay_max": float(os.environ.get("API_REQUEST_DELAY_MAX", "5")),
+    "brush_max_unfinished_downloads": int(os.environ.get("MAX_UNFINISHED_DOWNLOADS", "50")),
+    "brush_api_request_delay_min": float(os.environ.get("API_REQUEST_DELAY_MIN", "5")),
+    "brush_api_request_delay_max": float(os.environ.get("API_REQUEST_DELAY_MAX", "10")),
     "brush_retention_downloaders_to_seeders_ratio": float(
-        os.environ.get("WEB_BRUSH_RETENTION_LS_RATIO", "0")
+        os.environ.get("WEB_BRUSH_RETENTION_LS_RATIO", "0.01")
     ),
     "brush_retention_upload_mb_per_hour": float(
-        os.environ.get("WEB_BRUSH_RETENTION_UPLOAD_MB_PER_HOUR", "0")
+        os.environ.get("WEB_BRUSH_RETENTION_UPLOAD_MB_PER_HOUR", "1.0")
     ),
     "brush_retention_min_seeding_hours": int(
         os.environ.get("WEB_BRUSH_RETENTION_MIN_SEEDING_HOURS", "0")
     ),
     "brush_retention_stall_dl_minutes": int(
-        os.environ.get("WEB_BRUSH_RETENTION_STALL_DL_MINUTES", "0")
+        os.environ.get("WEB_BRUSH_RETENTION_STALL_DL_MINUTES", "10")
     ),
     "brush_retention_stall_dl_cooldown_hours": int(
         os.environ.get("WEB_BRUSH_STALL_DL_COOLDOWN_HOURS", "8")
@@ -196,13 +216,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "brush_log_retention_days": int(
         os.environ.get("WEB_BRUSH_LOG_RETENTION_DAYS", "30")
     ),
-    "magic_enabled": os.environ.get("WEB_MAGIC_ENABLED", "false").lower() == "true",
+    "magic_enabled": os.environ.get("WEB_MAGIC_ENABLED", "true").lower() == "true",
     "magic_target_bonus": int(os.environ.get("WEB_MAGIC_TARGET_BONUS", "42")),
     "magic_category": os.environ.get("WEB_MAGIC_CATEGORY", "刷魔"),
-    "magic_tags": os.environ.get("WEB_MAGIC_TAGS", "刷魔"),
+    "magic_tags": os.environ.get("WEB_MAGIC_TAGS", "magic"),
     "magic_save_path": os.environ.get("WEB_MAGIC_SAVE_PATH", "/downloads"),
     "magic_min_torrent_size_gb": float(os.environ.get("WEB_MAGIC_MIN_TORRENT_SIZE_GB", "0.01")),
-    "magic_max_torrent_size_gb": float(os.environ.get("WEB_MAGIC_MAX_TORRENT_SIZE_GB", "150")),
+    "magic_max_torrent_size_gb": float(os.environ.get("WEB_MAGIC_MAX_TORRENT_SIZE_GB", "100")),
     "magic_allow_2x_free": os.environ.get("WEB_MAGIC_ALLOW_2X_FREE", "true").lower() != "false",
     "magic_max_add_per_cycle": int(os.environ.get("WEB_MAGIC_MAX_ADD_PER_CYCLE", "10")),
     "magic_max_delete_per_cycle": int(os.environ.get("WEB_MAGIC_MAX_DELETE_PER_CYCLE", "5")),
@@ -216,9 +236,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "magic_snapshot_interval_seconds": int(os.environ.get("WEB_MAGIC_SNAPSHOT_INTERVAL", "300")),
     "magic_candidate_refresh_seconds": int(os.environ.get("WEB_MAGIC_CANDIDATE_INTERVAL", "300")),
     "magic_history_candidate_interval_seconds": int(os.environ.get("WEB_MAGIC_HISTORY_INTERVAL", "900")),
-    "magic_max_space_gb": float(os.environ.get("WEB_MAGIC_MAX_SPACE_GB", "100")),
-    "magic_min_free_space_gb": float(os.environ.get("WEB_MAGIC_MIN_FREE_SPACE_GB", "80")),
-    "magic_replacement_enabled": os.environ.get("WEB_MAGIC_REPLACEMENT_ENABLED", "false").lower() == "true",
+    "magic_max_space_gb": float(os.environ.get("WEB_MAGIC_MAX_SPACE_GB", "150")),
+    "magic_min_free_space_gb": float(os.environ.get("WEB_MAGIC_MIN_FREE_SPACE_GB", "60")),
+    "magic_replacement_enabled": os.environ.get("WEB_MAGIC_REPLACEMENT_ENABLED", "true").lower() == "true",
     "magic_replacement_reserve_gb": float(os.environ.get("WEB_MAGIC_REPLACEMENT_RESERVE_GB", "20")),
     "magic_replacement_min_delta_b": float(os.environ.get("WEB_MAGIC_REPLACEMENT_MIN_DELTA_B", "0.05")),
     "magic_replacement_min_density_gain": float(os.environ.get("WEB_MAGIC_REPLACEMENT_MIN_DENSITY_GAIN", "0.15")),
@@ -229,9 +249,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "magic_replacement_verify_timeout_seconds": int(os.environ.get("WEB_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS", "600")),
     "common_max_total_tasks": int(os.environ.get("WEB_COMMON_MAX_TOTAL_TASKS", "500")),
     "common_qbit_healthy_empty_confirmations": int(os.environ.get("WEB_COMMON_EMPTY_CONFIRMATIONS", "3")),
-    "common_api_delay_min_seconds": float(os.environ.get("WEB_COMMON_API_DELAY_MIN", "3")),
-    "common_api_delay_max_seconds": float(os.environ.get("WEB_COMMON_API_DELAY_MAX", "5")),
-    "common_min_free_space_gb": float(os.environ.get("WEB_COMMON_MIN_FREE_SPACE_GB", "80")),
+    "common_api_delay_min_seconds": float(os.environ.get("WEB_COMMON_API_DELAY_MIN", "5")),
+    "common_api_delay_max_seconds": float(os.environ.get("WEB_COMMON_API_DELAY_MAX", "10")),
+    "common_min_free_space_gb": float(os.environ.get("WEB_COMMON_MIN_FREE_SPACE_GB", "60")),
     "common_save_path": os.environ.get("WEB_COMMON_SAVE_PATH", os.environ.get("QBIT_SAVE_PATH", "/downloads")),
     "common_torrent_dir": os.environ.get("WEB_COMMON_TORRENT_DIR", default_brush_torrent_dir()),
     "common_free_remaining_hours": int(os.environ.get("WEB_COMMON_FREE_REMAINING_HOURS", "8")),
@@ -242,7 +262,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "common_delete_unfinished_not_free": os.environ.get(
         "WEB_COMMON_DELETE_UNFINISHED_NOT_FREE", "true"
     ).lower() == "true",
-    "common_stall_dl_timeout_minutes": int(os.environ.get("WEB_COMMON_STALL_DL_TIMEOUT_MINUTES", "0")),
+    "common_stall_dl_timeout_minutes": int(os.environ.get("WEB_COMMON_STALL_DL_TIMEOUT_MINUTES", "10")),
     "common_stall_dl_cooldown_hours": int(os.environ.get("WEB_COMMON_STALL_DL_COOLDOWN_HOURS", "8")),
     "common_log_retention_days": int(os.environ.get("WEB_COMMON_LOG_RETENTION_DAYS", "30")),
 }
@@ -363,6 +383,13 @@ class SettingsStore:
             if key in SECRET_KEYS:
                 values[key] = ""
 
+        web_host = str(values.get("web_host", "")).strip()
+        if not web_host:
+            raise WebAppError("网页监听地址不能为空")
+        if any(char in web_host for char in "\r\n"):
+            raise WebAppError("网页监听地址不能包含换行")
+        values["web_host"] = web_host
+
         for common_key, legacy_keys in COMMON_LEGACY_KEYS.items():
             if common_key in payload:
                 for legacy_key in legacy_keys:
@@ -473,10 +500,21 @@ class WebBackend:
         self.magic.stop()
 
     def public_settings(self) -> dict[str, Any]:
-        return self.settings.public()
+        result = self.settings.public()
+        result["common_http_log_domains"] = get_http_log_domains()
+        return result
 
     def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
-        result = self.settings.update(payload)
+        values = dict(payload)
+        domains = values.pop("common_http_log_domains", None)
+        if domains is not None and not isinstance(domains, dict):
+            raise WebAppError("调试日志域名设置必须是对象")
+        result = self.settings.update(values)
+        if domains is not None:
+            merged_domains = get_http_log_domains()
+            merged_domains.update(domains)
+            update_http_log_domains(merged_domains)
+        result["common_http_log_domains"] = get_http_log_domains()
         if result.get("brush_enabled"):
             self.brush.set_enabled(True)
         else:
@@ -488,6 +526,9 @@ class WebBackend:
             self.magic.set_enabled(False)
         self.magic.wake()
         return result
+
+    def http_log_domains(self) -> dict[str, dict[str, bool]]:
+        return {"domains": get_http_log_domains()}
 
     def _bt_client(self, values: dict[str, Any] | None = None):
         return ClientFactory.create(values or self.settings.load(), "qbittorrent")
@@ -556,23 +597,42 @@ class WebBackend:
 
     def test_service(self, service: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         values = self.settings.resolve_request(payload)
-        if service == "qbit":
-            client = self._bt_client(values)
-            status = client.test_connection()
-            return {"message": "qBittorrent 连接成功", "version": status.version}
-        if service == "mteam":
-            return self._site_driver(values).test_connection()
-        if service == "rss":
-            url = str(values.get("mt_rss_url_movie") or values.get("mt_rss_url_brush") or "")
-            return MTeamClient.test_rss(url)
+        with request_scope(f"web.test:{service}"):
+            if service == "qbit":
+                client = self._bt_client(values)
+                status = client.test_connection()
+                return {"message": "qBittorrent 连接成功", "version": status.version}
+            if service == "mteam":
+                return self._site_driver(values).test_connection()
+            if service == "rss":
+                url = str(values.get("mt_rss_url_movie") or values.get("mt_rss_url_brush") or "")
+                return MTeamClient.test_rss(url)
         raise WebAppError("未知测试类型")
 
     def list_tasks(self, page: int = 1, page_size: int = 20, group: str | None = None) -> dict[str, Any]:
         page = max(1, int(page))
         page_size = min(100, max(1, int(page_size)))
-        client = self._bt_client()
-        client.test_connection()
-        tasks = sorted(client.list_tasks(), key=lambda item: item.get("added_on", 0), reverse=True)
+        values = self.settings.load()
+        if not is_qbit_configured(values):
+            group_name = str(group or "").strip().lower()
+            return {
+                "items": [],
+                "brush_items": [],
+                "magic_items": [],
+                "other_items": [],
+                "brush_total": 0,
+                "magic_total": 0,
+                "other_total": 0,
+                "page": page,
+                "page_size": page_size,
+                "total": 0,
+                "total_pages": 0,
+                "group": group_name or "all",
+            }
+        client = self._bt_client(values)
+        with request_scope("web.tasks"):
+            client.test_connection()
+            tasks = sorted(client.list_tasks(), key=lambda item: item.get("added_on", 0), reverse=True)
         brush_hashes = self.brush.tracked_hashes(tasks)
         magic_sync = self.magic.state.reconcile(tasks, healthy=True)
         for removed in magic_sync["removed"]:
@@ -637,9 +697,13 @@ class WebBackend:
         }
 
     def list_categories(self) -> list[dict[str, Any]]:
-        client = self._bt_client()
-        client.test_connection()
-        categories = client.list_categories()
+        values = self.settings.load()
+        if not is_qbit_configured(values):
+            return []
+        client = self._bt_client(values)
+        with request_scope("web.categories"):
+            client.test_connection()
+            categories = client.list_categories()
         return [
             {"name": name, "save_path": value.get("savePath", "") if isinstance(value, dict) else ""}
             for name, value in sorted(categories.items())
@@ -649,17 +713,41 @@ class WebBackend:
         keyword = keyword.strip()
         if not keyword:
             raise WebAppError("搜索关键词不能为空")
-        result = self._site_driver().search(keyword, max(1, int(page)))
+        with request_scope("web.search"):
+            result = self._site_driver().search(keyword, max(1, int(page)))
         for item in result["items"]:
             item["size_display"] = format_bytes(item.get("size"))
             item["discount_display"] = format_discount(item.get("discount"))
         return result
 
     def active_examinations(self) -> dict[str, Any]:
-        return {"items": self._site_driver().get_active_examinations()}
+        values = self.settings.load()
+        if not is_mt_configured(values):
+            return {"items": []}
+        with request_scope("web.examinations"):
+            return {"items": self._site_driver(values).get_active_examinations()}
 
     def account_info(self) -> dict[str, Any]:
-        return self._site_driver().get_account_status()
+        values = self.settings.load()
+        magic_status = self.magic.status()
+        snapshot = magic_status.get("snapshot") or {}
+        hourly = snapshot.get("site_final_bs") if snapshot.get("site_final_bs") is not None else 0.0
+        if not is_mt_configured(values):
+            return {
+                "username": "",
+                "user_id": "",
+                "share_ratio": 0.0,
+                "uploaded_bytes": 0,
+                "downloaded_bytes": 0,
+                "bonus": 0.0,
+                "hourly_bonus": hourly,
+                "configured": False,
+            }
+        with request_scope("web.account"):
+            info = self._site_driver(values).get_account_status()
+        if snapshot.get("site_final_bs") is not None:
+            info["hourly_bonus"] = snapshot.get("site_final_bs")
+        return info
 
     def add_torrent(self, torrent_id: str, category: str | None = None) -> dict[str, Any]:
         torrent_id = torrent_id.strip()
@@ -669,15 +757,20 @@ class WebBackend:
         selected_category = (category if category is not None else values["qbit_default_category"]).strip()
         tags = str(values.get("qbit_default_tags", "")).strip()
         mt = self._site_driver(values)
-        details = mt.get_torrent(torrent_id)
+        with request_scope("web.add_torrent.mteam"):
+            details = mt.get_torrent(torrent_id)
         name = make_torrent_name(torrent_id, details, selected_category)
         qbit = self._bt_client(values)
-        qbit.test_connection()
-        for existing in qbit.list_tasks():
+        with request_scope("web.add_torrent.qbit"):
+            qbit.test_connection()
+            existing_tasks = qbit.list_tasks()
+        for existing in existing_tasks:
             if str(existing.get("name", "")).startswith(f"[{torrent_id}]"):
                 return {"already_exists": True, "name": existing.get("name", name), "hash": existing.get("hash", "")}
-        url = mt.get_download_url(torrent_id)
-        response = qbit.add_torrent_url(url, selected_category, tags, name)
+        with request_scope("web.add_torrent.mteam"):
+            url = mt.get_download_url(torrent_id)
+        with request_scope("web.add_torrent.qbit"):
+            response = qbit.add_torrent_url(url, selected_category, tags, name)
         if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
             raise ApiError(f"qBittorrent 添加任务返回异常：{response}")
         return {
@@ -693,8 +786,9 @@ class WebBackend:
         if not torrent_hash.strip():
             raise WebAppError("任务 hash 不能为空")
         client = self._bt_client()
-        client.test_connection()
-        client.set_category(torrent_hash.strip(), category.strip())
+        with request_scope("web.task_category"):
+            client.test_connection()
+            client.set_category(torrent_hash.strip(), category.strip())
         self.brush.update_category(torrent_hash.strip(), category.strip())
         self.magic.state.update_category(torrent_hash.strip(), category.strip())
         return {"message": "分类更新成功", "hash": torrent_hash, "category": category.strip()}
@@ -703,8 +797,9 @@ class WebBackend:
         if not torrent_hash.strip():
             raise WebAppError("任务 hash 不能为空")
         client = self._bt_client()
-        client.test_connection()
-        client.delete_torrent(torrent_hash.strip(), bool(delete_files))
+        with request_scope("web.task_delete"):
+            client.test_connection()
+            client.delete_torrent(torrent_hash.strip(), bool(delete_files))
         self.brush.remove_hash(torrent_hash.strip())
         self.magic.state.remove_hash(torrent_hash.strip())
         self.magic.note_removed_hash(torrent_hash.strip())

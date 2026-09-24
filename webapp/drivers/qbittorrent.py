@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,8 @@ class QBittorrentDriver(BTClient):
         self.username = str(settings.get("qbit_username", ""))
         self.password = str(settings.get("qbit_password", ""))
         self.api_key = str(settings.get("qbit_api_key", ""))
-        self.session = UrlSession(bool(settings.get("qbit_verify_cert", True)), cookies=True)
+        user_agent = str(settings.get("common_user_agent") or settings.get("user_agent") or "").strip()
+        self.session = UrlSession(bool(settings.get("qbit_verify_cert", True)), cookies=True, user_agent=user_agent)
 
     def _url(self, endpoint: str, query: dict[str, Any] | None = None) -> str:
         result = f"{self.base_url}/api/v2/{endpoint.lstrip('/')}"
@@ -57,6 +59,7 @@ class QBittorrentDriver(BTClient):
             self._url(endpoint, query),
             form=form,
             headers=self._headers(),
+            operation=f"qbit:{endpoint.lstrip('/')}",
         )
         return body
 
@@ -88,6 +91,40 @@ class QBittorrentDriver(BTClient):
 
     def list_tasks(self) -> list[dict[str, Any]]:
         return self.tasks()
+
+    def find_task(
+        self,
+        name: str,
+        *,
+        prefix: str = "",
+        attempts: int = 8,
+        interval_seconds: float = 0.5,
+    ) -> dict[str, Any] | None:
+        """Wait for qBittorrent to expose a newly added task.
+
+        The add endpoint returns only a status string. qBittorrent may expose
+        the task a short time later, so callers must not identify it from one
+        immediate task-list request.
+        """
+
+        expected_name = str(name)
+        expected_prefix = str(prefix)
+        total_attempts = max(1, int(attempts))
+        for attempt in range(total_attempts):
+            tasks = self.tasks()
+            exact = [task for task in tasks if str(task.get("name", "")) == expected_name]
+            if len(exact) == 1:
+                return exact[0]
+            if not exact and expected_prefix:
+                prefixed = [
+                    task for task in tasks
+                    if str(task.get("name", "")).startswith(expected_prefix)
+                ]
+                if len(prefixed) == 1:
+                    return prefixed[0]
+            if attempt + 1 < total_attempts:
+                time.sleep(max(0.0, float(interval_seconds)))
+        return None
 
     def categories(self) -> dict[str, Any]:
         data = self._json(self._request("GET", "torrents/categories"))
@@ -195,6 +232,7 @@ class QBittorrentDriver(BTClient):
                 **self._headers(),
                 "Content-Type": f"multipart/form-data; boundary={boundary.decode('ascii')}",
             },
+            operation="qbit:torrents/add:file",
         )
         return response.decode("utf-8", errors="replace").strip()
 
@@ -262,6 +300,35 @@ class QBittorrentDriver(BTClient):
             return json.loads(body)
         except json.JSONDecodeError as exc:
             raise ApiError("qBittorrent 返回了无法解析的 JSON") from exc
+
+
+def find_added_task(
+    client: Any,
+    name: str,
+    *,
+    prefix: str = "",
+) -> dict[str, Any] | None:
+    """Find a task after an add operation, with a test-double fallback.
+
+    The fallback keeps callers compatible with small fake BT clients used by
+    tests and by integrations that only implement the normalized task API.
+    The qBittorrent driver uses its delayed polling implementation above.
+    """
+
+    if isinstance(client, QBittorrentDriver):
+        return client.find_task(name, prefix=prefix)
+    tasks = client.tasks()
+    exact = [task for task in tasks if str(task.get("name", "")) == str(name)]
+    if len(exact) == 1:
+        return exact[0]
+    if not exact and prefix:
+        prefixed = [
+            task for task in tasks
+            if str(task.get("name", "")).startswith(str(prefix))
+        ]
+        if len(prefixed) == 1:
+            return prefixed[0]
+    return None
 
 
 # Keep a short spelling available to code that does not need the vendor name.

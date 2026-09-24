@@ -102,16 +102,68 @@ tr:last-child td { border-bottom: 0; }
 .progress { width: 110px; height: 6px; margin-top: 4px; background: #e8edf3; border-radius: 99px; overflow: hidden; }
 .progress > span { display: block; height: 100%; background: var(--primary); }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.brush-status { display: flex; justify-content: space-between; gap: 16px; padding: 12px 14px; }
-.brush-status strong { margin-right: 12px; }
-.brush-status #brush-status-text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.status-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; align-items: stretch; }
+.status-card { display: flex; flex-direction: column; justify-content: space-between; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.status-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin-bottom: 10px; }
+.status-title-group { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.status-title-group strong { color: var(--text); font-size: 14px; }
+.status-title-group .task-meta { margin: 0; }
+.status-metrics-grid { display: grid; grid-template-columns: 0.7fr 1.1fr 1.4fr; gap: 8px; }
+#magic-dashboard .status-metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.status-metrics-grid > div { padding: 9px 10px; background: #f0f4fa; border: 1px solid #d4e0f0; border-radius: 5px; min-width: 0; }
+.status-metrics-grid > div > span:first-child { display: block; color: var(--muted); font-size: 12px; }
+.status-metrics-grid strong { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 700; color: var(--text); white-space: nowrap; letter-spacing: -0.2px; }
+.speed-arrow { display: inline-block; font-weight: 700; margin-right: 2px; }
+.speed-arrow.up { color: #16a34a; }
+.speed-arrow.down { color: #dc2626; }
+
+.account-and-exam-area { margin-top: 14px; display: grid; gap: 12px; }
+.account-info { display: flex; align-items: center; gap: 18px; padding: 12px 14px; margin-top: 0; }
+.account-info-label { color: var(--text); font-weight: 600; white-space: nowrap; }
+.account-info-values { display: flex; align-items: center; gap: 18px; min-width: 0; overflow-x: auto; white-space: nowrap; }
+.account-info-values span { color: var(--text); }
+.account-info-values .account-value { color: var(--primary); font-weight: 600; }
+.examinations-panel { margin-top: 0; padding: 14px; }
+.examinations-panel .subsection-heading { margin: 0 0 10px; }
+.examinations-list { display: grid; gap: 10px; }
+.examination-card { padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.examination-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.examination-heading h3 { margin: 0; font-size: 15px; }
+.examination-status { color: #356b4d; white-space: nowrap; }
+.examination-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 4px; color: var(--muted); font-size: 13px; }
+.examination-description { margin: 8px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.examination-goals { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 10px; }
+.examination-goal-item { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--text); }
+.examination-goal-label { color: var(--muted); }
+.examination-goal-percent { color: var(--primary); font-weight: 600; }
+
+.panel-details { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; margin-top: 16px; }
+.panel-details > summary { padding: 14px 16px; cursor: pointer; user-select: none; list-style: none; display: flex; align-items: center; gap: 10px; }
+.panel-details > summary::-webkit-details-marker { display: none; }
+.panel-details > summary::before { content: "▶"; font-size: 11px; color: var(--muted); flex-shrink: 0; transition: transform 0.15s ease; }
+.panel-details[open] > summary::before { transform: rotate(90deg); }
+.panel-details[open] > summary { border-bottom: 1px solid var(--border); }
+.panel-details .table-wrap { border: 0; border-radius: 0 0 6px 6px; }
+
+.summary-left { display: flex; align-items: center; gap: 10px; }
+.summary-left h2 { font-size: 16px; margin: 0; font-weight: 600; color: var(--text); }
+.summary-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+
+.magic-dashboard-content, .magic-candidate-content { padding: 16px; }
+.magic-metrics-core { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.magic-metrics-core > div { padding: 12px 14px; background: #f0f4fa; border: 1px solid #d4e0f0; border-radius: 6px; }
+.magic-metrics-core span { display: block; color: var(--muted); font-size: 12px; }
+.magic-metrics-core strong { display: block; margin-top: 4px; font-size: 18px; font-weight: 700; color: var(--primary-dark); }
+.magic-sub-details { margin-top: 12px; background: #fafbfc; border: 1px solid var(--border); border-radius: 5px; padding: 10px 12px; }
+.magic-sub-details summary { cursor: pointer; color: var(--primary); font-size: 13px; font-weight: 500; }
+
 .magic-dashboard { margin-top: 12px; padding: 14px; }
 .magic-state-line { display: flex; gap: 12px; align-items: baseline; }
 .magic-state-line span { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.magic-metrics { display: grid; grid-template-columns: repeat(5, minmax(110px, 1fr)); gap: 10px; margin-top: 14px; }
-.magic-metrics > div { padding: 10px; background: #fafbfc; border: 1px solid var(--border); border-radius: 5px; }
+.magic-metrics { display: grid; grid-template-columns: repeat(4, minmax(110px, 1fr)); gap: 10px; margin-top: 10px; }
+.magic-metrics > div { padding: 10px; background: #fff; border: 1px solid var(--border); border-radius: 5px; }
 .magic-metrics span { display: block; color: var(--muted); font-size: 12px; }
-.magic-metrics strong { display: block; margin-top: 3px; font-size: 16px; font-weight: 600; }
+.magic-metrics strong { display: block; margin-top: 3px; font-size: 15px; font-weight: 600; }
 .magic-meta-line { margin-top: 12px; color: var(--muted); font-size: 12px; user-select: text; }
 .magic-replacement-summary { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 10px; color: var(--muted); font-size: 12px; }
 .magic-replacement-summary strong { color: var(--text); font-weight: 600; }
@@ -132,12 +184,6 @@ tr:last-child td { border-bottom: 0; }
 .button.magic-start:disabled:hover, .button.magic-stop:disabled:hover {
   color: var(--muted); background: var(--surface); border-color: var(--border); opacity: 1; cursor: not-allowed;
 }
-.account-info { display: flex; align-items: center; gap: 18px; margin-top: 10px; padding: 12px 14px; }
-.account-info-label { color: var(--text); font-weight: 600; white-space: nowrap; }
-.account-info-values { display: flex; align-items: center; gap: 18px; min-width: 0; overflow-x: auto; white-space: nowrap; }
-.account-info-values span { color: var(--text); }
-.examinations-panel { margin-top: 18px; }
-.examinations-list { display: grid; gap: 10px; }
 .examination-card { padding: 15px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .examination-heading, .examination-goal-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .examination-heading h3 { margin: 0; font-size: 15px; }
@@ -193,6 +239,8 @@ legend { padding: 0 6px; font-size: 15px; font-weight: 600; }
 .brush-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .test-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .field-help { margin-top: 12px; color: var(--muted); font-size: 12px; }
+.http-log-domains { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 14px; }
+.http-log-domains .check { margin-top: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 5px; overflow-wrap: anywhere; }
 .test-result { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .test-result.success { color: #18794e; }
 .test-result.error { color: var(--danger); }
@@ -209,6 +257,7 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
 .toast.show { opacity: 1; pointer-events: auto; user-select: text; }
 
 @media (max-width: 720px) {
+  .status-summary-grid { grid-template-columns: 1fr; }
   .topbar { align-items: flex-start; flex-direction: column; gap: 8px; padding: 16px; }
   .nav { width: 100%; overflow-x: auto; }
   .container { padding: 18px 12px; }

@@ -326,9 +326,9 @@ test("刷魔候选在前端分页并保持排序状态", () => {
     discount_end_at: "2026-09-18 00:00:00",
   }));
   app.renderMagicCandidates(items);
-  assert.equal(magicCandidatePage.textContent, "第 1 / 2 页");
+  assert.equal(magicCandidatePage.textContent, "第 1 / 3 页");
   assert.equal(magicCandidateNext.disabled, false);
-  assert.equal((magicCandidatesBody.innerHTML.match(/任务/g) || []).length, 10);
+  assert.equal((magicCandidatesBody.innerHTML.match(/任务/g) || []).length, 5);
 
   const sizeHeader = candidates.headers.find((item) => item.dataset.sortKey === "size_bytes");
   candidates.thead.dispatch("click", { target: sizeHeader });

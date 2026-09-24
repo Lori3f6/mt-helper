@@ -1,0 +1,17 @@
+services:
+  mt-helper:
+    build: .
+    image: mt-helper-web:latest
+    container_name: mt-helper-web
+    restart: unless-stopped
+    # 若在 Linux 宿主机上遇 [Errno 113] No route to host 网络阻断，
+    # 可解除下行的注释直接使用宿主机网络栈：
+    # network_mode: host
+    ports:
+      - "8765:8765"
+    environment:
+      - WEB_HOST=0.0.0.0
+      - WEB_PORT=8765
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./data:/app/data
