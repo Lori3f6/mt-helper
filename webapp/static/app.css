@@ -403,6 +403,12 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
   body::before, .message-panel { transition-duration: 0.01ms; }
 }
 
+@media (max-width: 1100px) {
+  .topbar { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .topbar-controls { width: 100%; flex-wrap: wrap; }
+  .nav { flex: 1 1 100%; overflow-x: auto; }
+}
+
 @media (max-width: 720px) {
   .status-summary-grid { grid-template-columns: 1fr; }
   .topbar { align-items: flex-start; flex-direction: column; gap: 8px; padding: 16px; }
@@ -431,8 +437,7 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
   .passkey-action { align-items: stretch; flex-direction: column; }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-theme="dark"] {
     color-scheme: dark;
     --bg: #10151d;
     --surface: #19222e;
@@ -471,9 +476,9 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
     --focus-ring: #527dc7;
     --toast-bg: #2a3849;
     --toast-text: #f4f7fb;
-  }
-
-  .button.primary, .message-bell { color: #111827; }
-  .message-unread { color: #281312; }
-  .button.danger { background: var(--surface); }
 }
+
+:root[data-theme="dark"] .button.primary,
+:root[data-theme="dark"] .message-bell { color: #111827; }
+:root[data-theme="dark"] .message-unread { color: #281312; }
+:root[data-theme="dark"] .button.danger { background: var(--surface); }

@@ -5,6 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>M-Team / qBittorrent 管理</title>
+  <script>
+    (() => {
+      let theme;
+      try { theme = localStorage.getItem("mt-helper-theme"); } catch (_error) {}
+      if (theme !== "light" && theme !== "dark") {
+        theme = window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light";
+      }
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -23,6 +33,7 @@
         <button class="nav-button" data-view="connection-settings">连接设置</button>
         <button class="nav-button" data-view="auth-settings">登录安全</button>
       </nav>
+      <button class="button secondary small" id="theme-toggle" type="button" aria-label="切换到夜间模式">🌙 夜间模式</button>
       <button class="button secondary small" id="logout-button" type="button" hidden>退出登录</button>
     </div>
   </header>
