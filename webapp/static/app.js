@@ -601,7 +601,7 @@ async function loadBrushStatus() {
     const data = await requestJson("/api/brush/status");
     renderBrushStatus(data);
   } catch (error) {
-    $("#brush-status-text").textContent = errorText(error);
+    $("#brush-status-text").textContent = "状态读取失败，请查看通知中心。";
   } finally {
     state.brushStatusLoading = false;
   }
@@ -611,7 +611,7 @@ function renderBrushStatus(data) {
   const qbitError = String(data.qbit_connection_error || "").trim();
   const qbitBanner = $("#qbit-connection-banner");
   if (qbitBanner) {
-    qbitBanner.textContent = qbitError;
+    qbitBanner.textContent = qbitError ? "qBittorrent 连接失败，详情请查看通知中心。" : "";
     qbitBanner.hidden = !qbitError;
   }
   const missingConfiguration = Array.isArray(data.missing_required_configuration)
@@ -627,21 +627,14 @@ function renderBrushStatus(data) {
   let status;
   if (data.running) {
     status = !data.enabled ? "正在停止" : data.progress_activity === "retention" ? "正在保种检查" : "正在刷流";
+  } else if (data.last_error) {
+    status = "上轮刷流失败，详情请查看通知中心";
   } else if (!data.enabled) {
     status = "已关闭";
   } else {
     status = data.scheduler_ready ? "已启用，等待下一轮" : "已启用，等待配置";
   }
   let detail = !data.running && data.last_message ? `；${data.last_message}` : "";
-  if (data.last_error) {
-    detail += `\n${errorText({
-      message: data.last_error,
-      errorAt: data.last_error_at,
-      traceId: data.last_trace_id,
-      errorType: data.last_error_type,
-      traceback: data.last_traceback,
-    })}`;
-  }
   $("#brush-status-text").textContent = `${status}${detail}`;
   $("#brush-count").textContent = `已追踪 ${data.tracked_count || 0} 个任务`;
   if ($("#brush-count-val")) $("#brush-count-val").textContent = `${data.tracked_count || 0} 个`;

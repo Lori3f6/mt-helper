@@ -645,7 +645,7 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             message,
             diagnostic["traceback"],
         )
-        message_id = None
+        message_id = getattr(exc, "message_id", None)
         if status >= 400 and urlsplit(self.path).path != "/api/brush/run":
             try:
                 message_id = self.backend.record_message(

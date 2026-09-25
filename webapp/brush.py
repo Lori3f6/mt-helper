@@ -645,7 +645,7 @@ class BrushStateStore:
         error_type: str = "",
         traceback_text: str = "",
         now_unix: float | None = None,
-    ) -> None:
+    ) -> int | None:
         if now_unix is None:
             now_unix = time.time()
         finished_unix = float(now_unix)
@@ -675,7 +675,8 @@ class BrushStateStore:
             )
             row = connection.execute("SELECT * FROM brush_logs WHERE id = ?", (int(run_id),)).fetchone()
             if row:
-                self._mirror_brush_log(connection, dict(row))
+                return self._mirror_brush_log(connection, dict(row))
+            return None
 
     def record_log_event(
         self,
@@ -1327,7 +1328,21 @@ class BrushService:
 
     def trigger(self) -> dict[str, Any]:
         if not self._run_lock.acquire(blocking=False):
-            raise WebAppError("刷流任务正在运行", 409)
+            error = WebAppError("刷流任务正在运行", 409)
+            try:
+                message_id = self.state.record_message(
+                    source="刷流",
+                    event_type="cycle_rejected",
+                    severity="error",
+                    title="无法启动刷流",
+                    message=error.message,
+                    details="收到手动刷流请求时，已有一个刷流周期正在运行。",
+                    error_type="WebAppError",
+                )
+                setattr(error, "message_id", message_id)
+            except Exception:
+                pass
+            raise error
         self._set_activity_active("cycle", True)
         try:
             self._cycle_stop.clear()
@@ -2163,7 +2178,7 @@ class BrushService:
             raise
         except Exception as exc:
             diagnostic = exception_diagnostics(exc)
-            self.state.finish_brush_run(
+            message_id = self.state.finish_brush_run(
                 run_id,
                 status="error",
                 message=diagnostic["message"],
@@ -2171,6 +2186,8 @@ class BrushService:
                 error_type=diagnostic["error_type"],
                 traceback_text=diagnostic["traceback"],
             )
+            if message_id:
+                setattr(exc, "message_id", message_id)
             raise
         self.state.finish_brush_run(
             run_id,
