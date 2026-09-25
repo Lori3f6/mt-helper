@@ -208,18 +208,24 @@
                 <th data-sort-key="state">状态</th>
                 <th data-sort-key="progress">进度</th>
                 <th data-sort-key="size">大小</th>
-                <th data-sort-key="upspeed">上传速度</th>
-                <th data-sort-key="dlspeed">下载速度</th>
-                <th data-sort-key="uploaded">累积上传</th>
-                <th data-sort-key="downloaded">累积下载</th>
+                <th data-sort-key="upspeed">上传速度（总量）</th>
+                <th data-sort-key="dlspeed">下载速度（总量）</th>
                 <th data-sort-key="category">分类</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody id="brush-tasks-body">
-              <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
+              <tr><td colspan="9" class="empty">正在加载任务…</td></tr>
             </tbody>
           </table>
+        </div>
+        <div class="brush-task-pager" id="brush-task-pager" hidden>
+          <label>每页<select id="brush-task-page-size"><option value="5">5 条</option><option value="10" selected>10 条</option><option value="20">20 条</option></select></label>
+          <span id="brush-task-page-info" class="task-meta"></span>
+          <div class="pager-actions">
+            <button class="button secondary small" id="brush-task-prev" type="button">上一页</button>
+            <button class="button secondary small" id="brush-task-next" type="button">下一页</button>
+          </div>
         </div>
       </details>
 

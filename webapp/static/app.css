@@ -287,6 +287,10 @@ tr:last-child td { border-bottom: 0; }
 .other-tasks-block .table-wrap { border: 0; border-radius: 0 0 6px 6px; }
 
 .pager { display: flex; justify-content: center; align-items: center; gap: 14px; padding: 18px 0 4px; color: var(--muted); }
+.brush-task-pager { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; padding: 12px 0 2px; color: var(--muted); }
+.brush-task-pager > label { display: flex; align-items: center; gap: 8px; }
+.brush-task-pager select { width: auto; min-width: 78px; margin: 0; }
+.brush-task-pager .pager-actions { display: flex; gap: 8px; }
 .empty { color: var(--muted); text-align: center; padding: 30px; }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 

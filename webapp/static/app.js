@@ -20,6 +20,8 @@ const state = {
   tasksLoaded: false,
   tasksLoading: false,
   taskItems: { brush: [], magic: [], other: [] },
+  brushTaskPage: 1,
+  brushTaskPageSize: 10,
   taskSort: {
     brush: { key: null, order: null },
     magic: { key: null, order: null },
@@ -340,21 +342,32 @@ function taskRow(task, table = "brush") {
     const hash = escapeHtml(task.hash);
     const progress = Math.max(0, Math.min(100, Number(task.progress || 0)));
     const isMagic = table === "magic" || task.is_magic === true;
-    const stateLabel = table === "brush" && task.state === "uploading"
-      ? "📤 上传中"
-      : TaskSort.stateLabel(task.state);
+    const stateEmojis = {
+      error: "❌", missingFiles: "📂", uploading: "📤", pausedUP: "⏸️", queuedUP: "⏳",
+      stalledUP: "🌱", checkingUP: "🔍", forcedUP: "⚡", allocating: "💽", downloading: "⬇️",
+      metaDL: "ℹ️", pausedDL: "⏸️", queuedDL: "⏳", stalledDL: "🐢", checkingDL: "🔍",
+      forcedDL: "⚡", checkingResumeData: "🔍", moving: "📦", unknown: "❔",
+    };
+    const plainStateLabel = TaskSort.stateLabel(task.state);
+    const stateLabel = table === "brush"
+      ? `${stateEmojis[task.state] || "🔹"} ${plainStateLabel}`
+      : plainStateLabel;
     const score = isMagic ? task.local_a ?? task.magic_a_estimate : task.score;
     const scoreTitle = isMagic ? "按本地公式估算的单任务 A 贡献" : "与保种清理判定同一套算法，可据此设置最低收益分";
+    const trafficCells = table === "brush"
+      ? `<td>${escapeHtml(formatSpeed(task.upspeed))} (${escapeHtml(formatBytes(task.uploaded))})</td>
+      <td>${escapeHtml(formatSpeed(task.dlspeed))} (${escapeHtml(formatBytes(task.downloaded))})</td>`
+      : `<td>${escapeHtml(formatSpeed(task.upspeed))}</td>
+      <td>${escapeHtml(formatSpeed(task.dlspeed))}</td>
+      <td>${escapeHtml(formatBytes(task.uploaded))}</td>
+      <td>${escapeHtml(formatBytes(task.downloaded))}</td>`;
     return `<tr>
       <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}</div><div class="task-meta">${hash}</div>${replacementMeta(task)}</td>
       <td class="task-score" title="${escapeHtml(scoreTitle)}">${escapeHtml(scoreText(score))}</td>
       <td>${escapeHtml(stateLabel)}</td>
       <td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>
       <td>${escapeHtml(task.size_display)}</td>
-      <td>${escapeHtml(formatSpeed(task.upspeed))}</td>
-      <td>${escapeHtml(formatSpeed(task.dlspeed))}</td>
-      <td>${escapeHtml(formatBytes(task.uploaded))}</td>
-      <td>${escapeHtml(formatBytes(task.downloaded))}</td>
+      ${trafficCells}
       <td><select class="task-category" data-hash="${hash}">${categoryOptions(task.category || "")}</select></td>
       <td><div class="actions">
         <button class="button secondary small save-category" data-hash="${hash}">保存分类</button>
@@ -367,11 +380,28 @@ function renderTaskGroup(bodySelector, items, sortState, table = "brush") {
   const body = $(bodySelector);
   if (!body) return;
   const ordered = TaskSort.sortTasks(items || [], sortState);
+  let visible = ordered;
+  if (table === "brush") {
+    const pageSize = state.brushTaskPageSize;
+    const pages = Math.max(1, Math.ceil(ordered.length / pageSize));
+    state.brushTaskPage = Math.min(Math.max(1, state.brushTaskPage), pages);
+    visible = ordered.slice((state.brushTaskPage - 1) * pageSize, state.brushTaskPage * pageSize);
+    const pager = $("#brush-task-pager");
+    if (pager) {
+      pager.hidden = ordered.length === 0;
+      $("#brush-task-page-info").textContent = ordered.length
+        ? `${state.brushTaskPage}/${pages} · ${ordered.length} 个任务`
+        : "暂无任务";
+      $("#brush-task-prev").disabled = state.brushTaskPage <= 1;
+      $("#brush-task-next").disabled = state.brushTaskPage >= pages;
+      $("#brush-task-page-size").value = String(pageSize);
+    }
+  }
   if (!ordered.length) {
-    body.innerHTML = '<tr><td colspan="11" class="empty">暂无任务。</td></tr>';
+    body.innerHTML = `<tr><td colspan="${table === "brush" ? 9 : 11}" class="empty">暂无任务。</td></tr>`;
     return;
   }
-  body.innerHTML = ordered.map((task) => taskRow(task, table)).join("");
+  body.innerHTML = visible.map((task) => taskRow(task, table)).join("");
 }
 
 function renderTasks(data) {
@@ -408,7 +438,7 @@ function renderTasks(data) {
 function refreshTaskGroup(table) {
   const group = TASK_GROUPS.find((item) => item.table === table);
   if (!group) return;
-  renderTaskGroup(group.bodySelector, state.taskItems[table], state.taskSort[table]);
+  renderTaskGroup(group.bodySelector, state.taskItems[table], state.taskSort[table], table);
 }
 
 function updateSortIndicators(table) {
@@ -1072,7 +1102,7 @@ async function loadTasks({ refreshMTeam = false } = {}) {
     showNotice("tasks-notice", "");
   } catch (error) {
     showNotice("tasks-notice", errorText(error), true);
-    $("#brush-tasks-body").innerHTML = '<tr><td colspan="11" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
+    $("#brush-tasks-body").innerHTML = '<tr><td colspan="9" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
     $("#magic-tasks-body").innerHTML = '<tr><td colspan="11" class="empty">无法加载刷魔任务。</td></tr>';
     $("#other-tasks-body").innerHTML = '<tr><td colspan="11" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
   } finally {
@@ -1793,14 +1823,33 @@ async function addSearchResult(button) {
 }
 
 function bindEvents() {
-  $("#account-client-items").addEventListener("click", (event) => {
-    const button = event.target.closest(".masked-address");
+  $("#account-info").addEventListener("click", (event) => {
+    const button = event.target.closest(".masked-address, .privacy-reveal");
     if (!button) return;
     const revealed = button.classList.toggle("is-revealed");
+    if (button.matches(".privacy-reveal")) {
+      button.setAttribute("aria-expanded", String(revealed));
+      button.setAttribute("aria-label", `${revealed ? "隐藏" : "显示"} UID`);
+      button.title = revealed ? "点击隐藏 UID" : "点击显示 UID";
+      return;
+    }
     const family = button.dataset.family;
     button.setAttribute("aria-expanded", String(revealed));
     button.setAttribute("aria-label", `${revealed ? "隐藏" : "显示"}完整 ${family} 地址`);
     button.title = revealed ? "点击隐藏地址" : "点击显示完整地址";
+  });
+  $("#brush-task-prev").addEventListener("click", () => {
+    state.brushTaskPage = Math.max(1, state.brushTaskPage - 1);
+    refreshTaskGroup("brush");
+  });
+  $("#brush-task-next").addEventListener("click", () => {
+    state.brushTaskPage += 1;
+    refreshTaskGroup("brush");
+  });
+  $("#brush-task-page-size").addEventListener("change", (event) => {
+    state.brushTaskPageSize = Number(event.target.value) || 10;
+    state.brushTaskPage = 1;
+    refreshTaskGroup("brush");
   });
   $("#brush-candidate-trigger").addEventListener("click", openBrushCandidateDialog);
   $("#brush-candidate-close").addEventListener("click", closeBrushCandidateDialog);
