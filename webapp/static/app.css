@@ -373,6 +373,7 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
 .message-item { display: block; width: 100%; padding: 12px 14px; color: var(--text); text-align: left; background: var(--surface); border: 0; border-bottom: 1px solid var(--border); }
 .message-item:hover { background: var(--surface-hover); }
 .message-item.error { border-left: 3px solid var(--danger); }
+.message-item.warning { border-left: 3px solid var(--warning-border); }
 .message-item.info { border-left: 3px solid var(--primary); }
 .message-item-heading { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
 .message-item-heading strong { font-size: 13px; }
@@ -381,6 +382,7 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
 .message-item-meta { margin-top: 4px; color: var(--muted); font-size: 11px; }
 .message-level { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 3px; font-size: 10px; }
 .message-level.error { color: var(--danger); background: var(--danger-bg); }
+.message-level.warning { color: var(--warning-text); background: var(--warning-bg); }
 .message-level.info { color: var(--primary-dark); background: var(--info-bg); }
 .message-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); font-size: 12px; }
 .message-detail-dialog { width: min(760px, calc(100vw - 28px)); max-height: min(85vh, 900px); padding: 20px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 12px 36px rgba(23, 32, 42, .2); }

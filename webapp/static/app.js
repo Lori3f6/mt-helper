@@ -1229,7 +1229,8 @@ function renderMessages(data) {
     return;
   }
   list.innerHTML = data.items.map((item) => {
-    const severity = item.severity === "error" ? "error" : "info";
+    const severity = ["error", "warning"].includes(item.severity) ? item.severity : "info";
+    const severityLabel = severity === "error" ? "错误" : severity === "warning" ? "警告" : "通知";
     const date = new Date(item.occurred_at);
     const validDate = !Number.isNaN(date.getTime());
     const fullTime = formatMessageTime(item.occurred_at);
@@ -1238,7 +1239,7 @@ function renderMessages(data) {
       ? `datetime="${escapeHtml(date.toISOString())}" data-message-time="${date.getTime()}"`
       : "";
     return `<button class="message-item ${severity}" type="button" data-message-id="${Number(item.id) || 0}">
-      <div class="message-item-heading"><strong><span class="message-level ${severity}">${severity === "error" ? "错误" : "通知"}</span>${escapeHtml(item.title || "消息")}</strong><time ${timeAttributes} title="${escapeHtml(fullTime)}">${escapeHtml(relativeTime)}</time></div>
+      <div class="message-item-heading"><strong><span class="message-level ${severity}">${severityLabel}</span>${escapeHtml(item.title || "消息")}</strong><time ${timeAttributes} title="${escapeHtml(fullTime)}">${escapeHtml(relativeTime)}</time></div>
       <p>${escapeHtml(item.message || "")}</p>
       <div class="message-item-meta">${escapeHtml(item.source || "系统")}${item.error_type ? ` · ${escapeHtml(item.error_type)}` : ""}${item.trace_id ? ` · 追踪 ${escapeHtml(item.trace_id)}` : ""}</div>
     </button>`;

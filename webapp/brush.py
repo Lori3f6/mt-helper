@@ -818,7 +818,9 @@ class BrushStateStore:
         occurred_unix: float | None = None,
     ) -> int:
         """Persist a message or error in the shared message center."""
-        level = "error" if str(severity).lower() == "error" else "info"
+        level = str(severity).lower()
+        if level not in {"info", "warning", "error"}:
+            level = "info"
         with self._lock, self._connection() as connection:
             return self._insert_message(
                 connection,
@@ -865,7 +867,7 @@ class BrushStateStore:
         page = max(1, int(page))
         page_size = min(100, max(1, int(page_size)))
         level = str(severity or "all").lower()
-        if level not in {"all", "info", "error"}:
+        if level not in {"all", "info", "warning", "error"}:
             level = "all"
         where = "" if level == "all" else "WHERE severity = ?"
         params: tuple[Any, ...] = () if level == "all" else (level,)
@@ -1646,7 +1648,29 @@ class BrushService:
                 # 仍然标记成已查询：这批是按「最久没查过」排序的，失败的任务如果一直
                 # 排在队首，后面的任务就永远轮不到。
                 self.state.mark_discount_checked(mteam_id)
-                self._record_background_error(exc, activity="discount")
+                if isinstance(exc, ApiError) and self._is_torrent_not_found_error(exc):
+                    self._record_discount_warning(mteam_id, exc)
+                else:
+                    self._record_background_error(exc, activity="discount")
+
+    @staticmethod
+    def _is_torrent_not_found_error(exc: ApiError) -> bool:
+        message = str(getattr(exc, "message", exc)).replace("種", "种")
+        return "种子未找到" in message
+
+    def _record_discount_warning(self, mteam_id: str, exc: ApiError) -> None:
+        try:
+            self.state.record_message(
+                source="刷流",
+                event_type="background_warning",
+                severity="warning",
+                title="优惠状态复查警告",
+                message=f"M-Team 中找不到种子 {mteam_id}，已跳过本次优惠状态复查。",
+                details="刷流后台任务：discount",
+                payload={"mteam_id": mteam_id, "upstream_message": str(exc)},
+            )
+        except Exception:
+            pass  # Warnings must not interrupt the background refresh loop.
 
     def _run_background_cycle(self) -> None:
         if not self._run_lock.acquire(blocking=False):
