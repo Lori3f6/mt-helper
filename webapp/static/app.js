@@ -7,6 +7,7 @@ const state = {
   messagesLoading: false,
   messagesRefreshPending: false,
   messagePanelOpen: false,
+  messagePanelTransitionTimer: 0,
   messageUnread: 0,
   seenErrorTraceIds: new Set(),
   currentView: "tasks",
@@ -947,6 +948,22 @@ function formatMessageTime(value) {
   return Number.isNaN(date.getTime()) ? String(value || "—") : date.toLocaleString("zh-CN", { hour12: false });
 }
 
+function formatRelativeMessageTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value || "—");
+  const seconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (seconds < 60) return `${seconds}秒前`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}分钟前`;
+  return `${Math.floor(minutes / 60)}小时前`;
+}
+
+function updateRelativeMessageTimes() {
+  document.querySelectorAll("#message-list time[data-message-time]").forEach((element) => {
+    element.textContent = formatRelativeMessageTime(Number(element.dataset.messageTime));
+  });
+}
+
 function renderMessages(data) {
   state.messagePage = Number(data.page || 1);
   state.messagePages = Number(data.total_pages || 0);
@@ -962,8 +979,15 @@ function renderMessages(data) {
   }
   list.innerHTML = data.items.map((item) => {
     const severity = item.severity === "error" ? "error" : "info";
+    const date = new Date(item.occurred_at);
+    const validDate = !Number.isNaN(date.getTime());
+    const fullTime = formatMessageTime(item.occurred_at);
+    const relativeTime = formatRelativeMessageTime(item.occurred_at);
+    const timeAttributes = validDate
+      ? `datetime="${escapeHtml(date.toISOString())}" data-message-time="${date.getTime()}"`
+      : "";
     return `<button class="message-item ${severity}" type="button" data-message-id="${Number(item.id) || 0}">
-      <div class="message-item-heading"><strong><span class="message-level ${severity}">${severity === "error" ? "错误" : "通知"}</span>${escapeHtml(item.title || "消息")}</strong><time>${escapeHtml(formatMessageTime(item.occurred_at))}</time></div>
+      <div class="message-item-heading"><strong><span class="message-level ${severity}">${severity === "error" ? "错误" : "通知"}</span>${escapeHtml(item.title || "消息")}</strong><time ${timeAttributes} title="${escapeHtml(fullTime)}">${escapeHtml(relativeTime)}</time></div>
       <p>${escapeHtml(item.message || "")}</p>
       <div class="message-item-meta">${escapeHtml(item.source || "系统")}${item.error_type ? ` · ${escapeHtml(item.error_type)}` : ""}${item.trace_id ? ` · 追踪 ${escapeHtml(item.trace_id)}` : ""}</div>
     </button>`;
@@ -1010,12 +1034,29 @@ function updateMessageUnread() {
 function setMessagePanelOpen(open) {
   state.messagePanelOpen = Boolean(open);
   const panel = $("#message-panel");
-  panel.hidden = !state.messagePanelOpen;
-  $("#message-bell").setAttribute("aria-expanded", String(state.messagePanelOpen));
+  window.clearTimeout(state.messagePanelTransitionTimer);
+  const bell = $("#message-bell");
+  bell.setAttribute("aria-expanded", String(state.messagePanelOpen));
+  bell.setAttribute("aria-label", state.messagePanelOpen ? "关闭消息中心" : "打开消息中心");
   if (state.messagePanelOpen) {
+    panel.hidden = false;
+    panel.inert = false;
+    panel.removeAttribute("aria-hidden");
+    document.body.classList.add("message-center-open");
+    window.requestAnimationFrame(() => {
+      if (state.messagePanelOpen) panel.classList.add("is-open");
+    });
     state.messageUnread = 0;
     updateMessageUnread();
     loadMessages(1);
+  } else {
+    panel.classList.remove("is-open");
+    panel.inert = true;
+    panel.setAttribute("aria-hidden", "true");
+    document.body.classList.remove("message-center-open");
+    state.messagePanelTransitionTimer = window.setTimeout(() => {
+      if (!state.messagePanelOpen) panel.hidden = true;
+    }, 240);
   }
 }
 
@@ -1588,6 +1629,7 @@ function bindEvents() {
     const item = event.target.closest(".message-item");
     if (item) openMessageDetail(item.dataset.messageId);
   });
+  window.setInterval(updateRelativeMessageTimes, 30_000);
   $("#message-detail-close").addEventListener("click", closeMessageDetail);
   $("#message-detail-done").addEventListener("click", closeMessageDetail);
   $("#message-copy-stack").addEventListener("click", copyMessageStack);
