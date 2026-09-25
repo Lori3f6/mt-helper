@@ -181,7 +181,8 @@ tr:last-child td { border-bottom: 0; }
 .speed-arrow.down { color: var(--danger); }
 
 .account-and-exam-area { margin-top: 14px; display: grid; gap: 12px; }
-.account-info { display: flex; align-items: center; gap: 18px; padding: 12px 14px; margin-top: 0; }
+.account-info { display: grid; gap: 8px; padding: 12px 14px; margin-top: 0; }
+.account-info-main { display: flex; align-items: center; gap: 18px; min-width: 0; }
 .account-info-label { color: var(--text); font-weight: 600; white-space: nowrap; }
 .account-refresh { display: inline-grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 50%; color: var(--muted); background: var(--surface); cursor: pointer; }
 .account-refresh::before { content: "↻"; font-size: 17px; line-height: 1; }
@@ -192,6 +193,11 @@ tr:last-child td { border-bottom: 0; }
 .account-info-values { display: flex; align-items: center; gap: 18px; min-width: 0; overflow-x: auto; white-space: nowrap; }
 .account-info-values span { color: var(--text); }
 .account-info-values .account-value { color: var(--primary); font-weight: 600; }
+.account-client-list { padding-top: 10px; border-top: 1px solid var(--border); }
+.account-client-list h3 { margin: 0; color: var(--text); font-size: 13px; }
+.account-client-items { display: grid; gap: 6px; margin-top: 7px; }
+.account-client-item { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 18px; padding: 8px 10px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 5px; }
+.account-client-item > span { color: var(--muted); overflow-wrap: anywhere; }
 .examinations-panel { margin-top: 0; padding: 14px; }
 .examinations-panel .subsection-heading { margin: 0 0 10px; }
 .examinations-list { display: grid; gap: 10px; }
@@ -421,7 +427,9 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
   .inline-form .button { width: 100%; }
   .brush-status { align-items: flex-start; flex-direction: column; gap: 4px; }
   .account-info { align-items: flex-start; flex-direction: column; gap: 6px; }
+  .account-info-main { width: 100%; align-items: flex-start; flex-direction: column; gap: 6px; }
   .account-info-values { width: 100%; }
+  .account-client-item { align-items: flex-start; flex-direction: column; gap: 3px; }
   .magic-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .magic-candidate-toolbar { align-items: stretch; flex-direction: column; }
   .magic-candidate-toolbar label { width: auto; }

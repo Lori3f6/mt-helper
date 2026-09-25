@@ -549,6 +549,8 @@ function renderAccountInfo(data) {
   const panel = $("#account-info");
   const notice = $("#account-info-notice");
   const values = $("#account-info-values");
+  const clientsPanel = $("#account-client-list");
+  const clientsOutput = $("#account-client-items");
   panel.hidden = false;
   notice.hidden = true;
   notice.classList.remove("error");
@@ -567,6 +569,27 @@ function renderAccountInfo(data) {
     `<span>下载量：<strong class="account-value">${escapeHtml(formatAccountBytes(data.downloaded))}</strong></span>`,
     `<span>当前活动：上传 <strong class="account-value">↑${escapeHtml(formatAccountNumber(data.uploading))}</strong> 下载 <strong class="account-value">↓${escapeHtml(formatAccountNumber(data.downloading))}</strong></span>`,
   ].filter(Boolean).join("");
+
+  const clients = (Array.isArray(data.active_clients) ? data.active_clients : [])
+    .map((client, index) => {
+      const ipv4 = String(client?.ip || "").trim();
+      const ipv6 = String(client?.ipv6 || "").trim();
+      if (!ipv4 && !ipv6) return "";
+      const agent = String(client?.agent || `客户端 ${index + 1}`).trim();
+      const seedbox = Boolean(client?.ip_seedbox || client?.ipv6_seedbox);
+      const addresses = [
+        ipv4 ? `<span>IPv4：<strong class="account-value">${escapeHtml(ipv4)}</strong></span>` : "",
+        ipv6 ? `<span>IPv6：<strong class="account-value">${escapeHtml(ipv6)}</strong></span>` : "",
+      ].filter(Boolean).join("");
+      return `<div class="account-client-item">
+        <span>客户端：<strong class="account-value">${escapeHtml(agent)}</strong></span>
+        ${addresses}
+        <span>Seedbox 标识：<strong class="account-value">${seedbox ? "有" : "无"}</strong></span>
+      </div>`;
+    })
+    .filter(Boolean);
+  clientsOutput.innerHTML = clients.join("");
+  clientsPanel.hidden = clients.length === 0;
 }
 
 async function loadAccountInfo({ forceRefresh = false } = {}) {
@@ -588,6 +611,8 @@ async function loadAccountInfo({ forceRefresh = false } = {}) {
     notice.textContent = errorText(error);
     notice.classList.add("error");
     $("#account-info-values").innerHTML = "";
+    $("#account-client-items").innerHTML = "";
+    $("#account-client-list").hidden = true;
   } finally {
     state.accountLoading = false;
     if (refreshButton) {

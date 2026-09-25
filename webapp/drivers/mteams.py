@@ -342,6 +342,64 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             },
         )
 
+    def get_active_clients(self, uid: int | str) -> list[dict[str, Any]]:
+        """Return the current peer clients and their addresses for a member."""
+
+        member_id = str(uid).strip()
+        if not member_id:
+            raise ApiError("M-Team 活动客户端查询缺少用户 ID")
+
+        boundary = "----WebKitFormBoundary" + os.urandom(12).hex()
+        fields = (
+            ("uid", member_id),
+            ("_timestamp", str(int(time.time() * 1000))),
+        )
+        body = "".join(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+            for name, value in fields
+        ) + f"--{boundary}--\r\n"
+
+        self.throttle(self.session.cancellation)
+        _status, response_body = self.session.request_bytes(
+            "POST",
+            "https://api.m-team.io/api/tracker/clientList",
+            body=body.encode("utf-8"),
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "x-api-key": self.api_key,
+                "Origin": self.web_origin,
+                "Referer": f"{self.web_origin}/",
+            },
+            timeout=15,
+        )
+        try:
+            response = json.loads(response_body.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError as exc:
+            raise ApiError("M-Team 活动客户端列表返回了无法解析的 JSON") from exc
+        if not isinstance(response, dict) or str(response.get("message", "")).upper() != "SUCCESS":
+            raise ApiError("M-Team 活动客户端列表查询失败")
+        rows = response.get("data")
+        if not isinstance(rows, list):
+            raise ApiError("M-Team 活动客户端列表返回格式无效")
+
+        return [
+            {
+                "agent": str(row.get("agent") or ""),
+                "ip": str(row.get("ip") or ""),
+                "ipv6": str(row.get("ipv6") or ""),
+                "ip_seedbox": self._flag_value(row.get("ipSeedbox")),
+                "ipv6_seedbox": self._flag_value(row.get("ipv6Seedbox")),
+            }
+            for row in rows
+            if isinstance(row, dict)
+        ]
+
+    @staticmethod
+    def _flag_value(value: Any) -> bool:
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "y"}
+        return bool(value)
+
     def _profile_data(self) -> dict[str, Any]:
         profile = self._request("api/member/profile", {}).get("data")
         if not isinstance(profile, dict):
@@ -372,6 +430,16 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         if not isinstance(peer_status, dict):
             raise ApiError("M-Team 当前活动返回格式无效")
 
+        member_id = profile.get("id") or profile.get("userId") or profile.get("userid")
+        active_clients: list[dict[str, Any]] | None = None
+        if member_id:
+            try:
+                active_clients = self.get_active_clients(member_id)
+            except Exception:
+                # This optional endpoint should not hide the basic account metrics
+                # when the tracker client list is temporarily unavailable.
+                active_clients = None
+
         uploaded = self._number_value(member_count, "uploaded")
         downloaded = self._number_value(member_count, "downloaded")
         share_rate = member_count.get("shareRate")
@@ -380,7 +448,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         elif share_rate is not None:
             share_rate = str(share_rate)
 
-        return {
+        result = {
             "username": str(profile.get("username") or ""),
             "bonus": self._number_value(member_count, "bonus"),
             "share_rate": share_rate,
@@ -389,6 +457,9 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             "uploading": self._number_value(peer_status, "seeder", "seeders", "uploading"),
             "downloading": self._number_value(peer_status, "leecher", "leechers", "downloading"),
         }
+        if active_clients is not None:
+            result["active_clients"] = active_clients
+        return result
 
     def get_account_status(self) -> dict[str, Any]:
         return self.account_info()
