@@ -441,9 +441,18 @@ class MTeamsDriver(SiteDriver, MagicDriver):
 
     @staticmethod
     def _flag_value(value: Any) -> bool:
+        if value is None:
+            return False
+        if isinstance(value, bool):
+            return value
         if isinstance(value, str):
-            return value.strip().lower() in {"1", "true", "yes", "y"}
-        return bool(value)
+            value = value.strip().lower()
+            if value in {"true", "yes", "y"}:
+                return True
+        try:
+            return float(value) != 0
+        except (TypeError, ValueError):
+            return False
 
     def _profile_data(self) -> dict[str, Any]:
         profile = self._request("api/member/profile", {}).get("data")

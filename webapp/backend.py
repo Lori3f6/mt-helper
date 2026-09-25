@@ -50,6 +50,7 @@ BOOLEAN_SETTINGS = frozenset({
     "magic_allow_2x_free",
     "common_incomplete_timeout_same_as_free_time",
     "common_delete_unfinished_not_free",
+    "seedbox_auto_pause_tasks",
     "brush_incomplete_timeout_same_as_free_time",
     "brush_delete_unfinished_not_free",
 })
@@ -154,6 +155,7 @@ DEFAULT_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:155.0) Gecko/20100101 F
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "common_user_agent": os.environ.get("COMMON_USER_AGENT", DEFAULT_USER_AGENT),
+    "seedbox_auto_pause_tasks": False,
     "web_host": os.environ.get("WEB_HOST", "0.0.0.0"),
     "qbit_url": os.environ.get("QBIT_URL", default_qbit_url()),
     "qbit_username": os.environ.get("QBIT_USERNAME", ""),
@@ -499,6 +501,7 @@ class WebBackend:
         self._account_cache_attempted_at = 0.0
         self._account_cache_error: str | None = None
         self._account_cache_error_key: tuple[str, str] | None = None
+        self._seedbox_detected: bool | None = None
 
     def start(self) -> None:
         self.brush.start()
@@ -586,6 +589,7 @@ class WebBackend:
                 result = self._empty_account_info()
             else:
                 result = self._site_driver(values).get_account_status()
+            self._handle_seedbox_detection(result, values)
             with self._account_cache_lock:
                 self._account_cache = dict(result)
                 self._account_cache_key = key
@@ -594,11 +598,66 @@ class WebBackend:
                 self._account_cache_error_key = None
             return dict(result)
 
+    def _handle_seedbox_detection(
+        self,
+        account: dict[str, Any],
+        values: dict[str, Any],
+        *,
+        force_pause: bool = False,
+    ) -> None:
+        clients = account.get("active_clients")
+        if not isinstance(clients, list):
+            return
+        detected = any(
+            bool(client.get("ip_seedbox") or client.get("ipv6_seedbox"))
+            for client in clients
+            if isinstance(client, dict)
+        )
+        previous = self._seedbox_detected
+        self._seedbox_detected = detected
+        if detected and values.get("seedbox_auto_pause_tasks") and (previous is not True or force_pause):
+            self._pause_all_tasks_for_seedbox(values)
+
+    def _pause_all_tasks_for_seedbox(self, values: dict[str, Any]) -> None:
+        try:
+            qbit = self._bt_client(values)
+            tasks = qbit.list_tasks()
+            hashes = [str(task.get("hash") or "").strip() for task in tasks]
+            hashes = [torrent_hash for torrent_hash in hashes if torrent_hash]
+            if not hashes:
+                return
+            qbit.pause_torrents(hashes)
+            self.record_message(
+                source="Seedbox 检测",
+                event_type="seedbox_auto_pause",
+                severity="warning",
+                title="检测到 Seedbox，已暂停全部任务",
+                message="为避免下载流量被错误统计，已暂停 qBittorrent 中的全部任务。",
+                payload={"paused_task_count": len(hashes)},
+            )
+        except Exception as exc:
+            try:
+                self.record_message(
+                    source="Seedbox 检测",
+                    event_type="seedbox_auto_pause_failed",
+                    severity="error",
+                    title="Seedbox 自动暂停任务失败",
+                    message=str(exc) or type(exc).__name__,
+                    error_type=type(exc).__name__,
+                )
+            except Exception:
+                pass
+
     def public_settings(self) -> dict[str, Any]:
         return self.settings.public()
 
     def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
         result = self.settings.update(payload)
+        if result.get("seedbox_auto_pause_tasks") and "seedbox_auto_pause_tasks" in payload:
+            with self._account_cache_lock:
+                cached_account = dict(self._account_cache) if self._account_cache else None
+            if cached_account is not None:
+                self._handle_seedbox_detection(cached_account, result, force_pause=True)
         if result.get("brush_enabled"):
             self.brush.set_enabled(True)
         else:

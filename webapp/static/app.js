@@ -552,6 +552,7 @@ function renderAccountInfo(data) {
   const profileDetails = $("#account-profile-details");
   const clientsPanel = $("#account-client-list");
   const clientsOutput = $("#account-client-items");
+  const seedboxBanner = $("#seedbox-banner");
   panel.hidden = false;
   notice.hidden = true;
   notice.classList.remove("error");
@@ -606,6 +607,15 @@ function renderAccountInfo(data) {
     .filter(Boolean);
   clientsOutput.innerHTML = clients.join("");
   clientsPanel.hidden = clients.length === 0;
+
+  if (Array.isArray(data.active_clients)) {
+    const seedboxDetected = data.active_clients.some((client) =>
+      Boolean(client?.ip_seedbox || client?.ipv6_seedbox));
+    seedboxBanner.hidden = !seedboxDetected;
+    seedboxBanner.textContent = seedboxDetected
+      ? "⚠️ 检测到活动客户端存在 Seedbox 标识。下载流量可能被错误统计，请检查客户端；可在通用设置中启用自动暂停。"
+      : "";
+  }
 }
 
 async function loadAccountInfo({ forceRefresh = false } = {}) {
@@ -1324,7 +1334,8 @@ const BRUSH_SETTING_FIELDS = [
 ];
 
 const COMMON_SETTING_FIELDS = [
-  "common_user_agent", "common_max_total_tasks", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
+    "common_user_agent", "common_max_total_tasks", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
+  "seedbox_auto_pause_tasks",
   "common_qbit_healthy_empty_confirmations", "common_api_delay_min_seconds", "common_api_delay_max_seconds",
   "common_free_remaining_hours", "common_incomplete_timeout_hours",
   "common_incomplete_timeout_same_as_free_time", "common_delete_unfinished_not_free",

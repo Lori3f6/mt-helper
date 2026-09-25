@@ -42,6 +42,7 @@
     <section class="view active" id="view-tasks">
       <div class="notice error qbit-connection-banner" id="qbit-connection-banner" role="alert" aria-live="assertive" hidden></div>
       <div class="notice warning brush-config-banner" id="brush-config-banner" role="status" aria-live="polite" hidden></div>
+      <div class="notice warning seedbox-banner" id="seedbox-banner" role="alert" aria-live="assertive" hidden></div>
       <div class="section-heading">
         <div>
           <h2>任务管理</h2>
@@ -352,6 +353,12 @@
             <label>空任务列表确认次数<input name="common_qbit_healthy_empty_confirmations" type="number" min="1" max="10" step="1" value="3"></label>
           </div>
           <p class="field-help">全部任务数包含用户手动添加的任务。刷流和刷魔只管理各自记录在 SQLite 中的自动任务。剩余空间下限保护 qBittorrent 所在磁盘，刷流和刷魔的任务空间上限仍分别设置。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>Seedbox 检测</legend>
+          <label class="check"><input name="seedbox_auto_pause_tasks" type="checkbox"> 检测到 Seedbox 后自动暂停全部任务</label>
+          <p class="field-help">此设置用于避免下载流量被错误统计。检测到任意活动客户端带有 Seedbox 标识时，会暂停 qBittorrent 中的全部任务。</p>
         </fieldset>
 
         <fieldset>
