@@ -577,14 +577,14 @@ function formatAccountNumber(value) {
 }
 
 function maskedAddressMarkup(address, family) {
-  const separator = family === "IPv4" ? "." : ":";
-  const segments = String(address).split(separator).map((segment, index, all) => {
-    const isEdge = index === 0 || index === all.length - 1;
-    return isEdge || !segment
-      ? escapeHtml(segment)
-      : `<span class="masked-address-segment">${escapeHtml(segment)}</span>`;
-  });
-  return `<button class="masked-address" type="button" data-family="${family}" aria-expanded="false" aria-label="显示完整 ${family} 地址" title="点击显示完整地址"><span>${segments.join(separator)}</span></button>`;
+  const value = String(address);
+  const firstSeparator = value.search(/[.:]/);
+  const lastSeparator = Math.max(value.lastIndexOf("."), value.lastIndexOf(":"));
+  let formatted = escapeHtml(value);
+  if (firstSeparator >= 0 && lastSeparator > firstSeparator) {
+    formatted = `${escapeHtml(value.slice(0, firstSeparator))}<span class="masked-address-segment">${escapeHtml(value.slice(firstSeparator, lastSeparator + 1))}</span>${escapeHtml(value.slice(lastSeparator + 1))}`;
+  }
+  return `<button class="masked-address" type="button" data-family="${family}" aria-expanded="false" aria-label="显示完整 ${family} 地址" title="点击显示完整地址"><span>${formatted}</span></button>`;
 }
 
 function renderAccountInfo(data) {
@@ -604,21 +604,18 @@ function renderAccountInfo(data) {
   const hourlyBonus = data.hourly_bonus !== null && data.hourly_bonus !== undefined
     ? `<span>时魔：<strong class="account-value">${escapeHtml(magicNumber(data.hourly_bonus))}/h</strong></span>`
     : "";
+  const uid = String(data.uid ?? "").trim();
   values.innerHTML = [
     `<span>用户名：<strong class="account-value">${escapeHtml(data.username || "—")}</strong></span>`,
-    `<span>UID：<strong class="account-value">${escapeHtml(data.uid || "—")}</strong></span>`,
+    `<span>UID：${uid ? `<button class="privacy-reveal" type="button" aria-expanded="false" aria-label="显示 UID" title="点击显示 UID"><span class="privacy-hidden-value">${escapeHtml(uid)}</span></button>` : `<strong class="account-value">—</strong>`}</span>`,
     `<span>魔力值：<strong class="account-value">${escapeHtml(formatAccountNumber(data.bonus))}</strong></span>`,
     hourlyBonus,
-    `<span>分享率：<strong class="account-value">${escapeHtml(shareRate)}</strong></span>`,
-    `<span>上传量：<strong class="account-value">${escapeHtml(formatAccountBytes(data.uploaded))}</strong></span>`,
-    `<span>下载量：<strong class="account-value">${escapeHtml(formatAccountBytes(data.downloaded))}</strong></span>`,
-    `<span>当前活动：上传 <strong class="account-value">↑${escapeHtml(formatAccountNumber(data.uploading))}</strong> 下载 <strong class="account-value">↓${escapeHtml(formatAccountNumber(data.downloading))}</strong></span>`,
+    `<span>分享率 / 上传 / 下载：<strong class="account-value">${escapeHtml(shareRate)} / ${escapeHtml(formatAccountBytes(data.uploaded))} / ${escapeHtml(formatAccountBytes(data.downloaded))}</strong></span>`,
+    `<span>当前活动：<strong class="account-value">↑${escapeHtml(formatAccountNumber(data.uploading))} / ↓${escapeHtml(formatAccountNumber(data.downloading))}</strong></span>`,
   ].filter(Boolean).join("");
 
   const profileLabels = {
-    created_at: "注册时间",
     member_title: "用户等级",
-    country: "地区",
     last_login: "最近登录",
   };
   const details = data.profile_details && typeof data.profile_details === "object"
