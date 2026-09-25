@@ -339,12 +339,15 @@ function taskRow(task, table = "brush") {
     const hash = escapeHtml(task.hash);
     const progress = Math.max(0, Math.min(100, Number(task.progress || 0)));
     const isMagic = table === "magic" || task.is_magic === true;
+    const stateLabel = table === "brush" && task.state === "uploading"
+      ? "📤 上传中"
+      : TaskSort.stateLabel(task.state);
     const score = isMagic ? task.local_a ?? task.magic_a_estimate : task.score;
     const scoreTitle = isMagic ? "按本地公式估算的单任务 A 贡献" : "与保种清理判定同一套算法，可据此设置最低收益分";
     return `<tr>
       <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}</div><div class="task-meta">${hash}</div>${replacementMeta(task)}</td>
       <td class="task-score" title="${escapeHtml(scoreTitle)}">${escapeHtml(scoreText(score))}</td>
-      <td>${escapeHtml(TaskSort.stateLabel(task.state))}</td>
+      <td>${escapeHtml(stateLabel)}</td>
       <td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>
       <td>${escapeHtml(task.size_display)}</td>
       <td>${escapeHtml(formatSpeed(task.upspeed))}</td>
