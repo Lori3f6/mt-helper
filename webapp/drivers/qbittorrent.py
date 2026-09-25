@@ -113,6 +113,14 @@ class QBittorrentDriver(BTClient):
     def list_tasks(self) -> list[dict[str, Any]]:
         return self.tasks()
 
+    def torrent_trackers(self, torrent_hash: str) -> list[dict[str, Any]]:
+        data = self._json(
+            self._request("GET", "torrents/trackers", query={"hash": torrent_hash})
+        )
+        if not isinstance(data, list):
+            raise ApiError("qBittorrent 返回的 tracker 列表格式无效")
+        return [item for item in data if isinstance(item, dict)]
+
     def find_task(
         self,
         name: str,

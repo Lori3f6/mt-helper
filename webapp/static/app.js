@@ -733,9 +733,15 @@ function renderBrushStatus(data) {
     ? Math.max(0, cycleEta)
     : null;
   state.brushCycleEtaReceivedAt = Date.now();
-  state.currentBrushCandidate = data.current_candidate && typeof data.current_candidate === "object"
+  const currentCandidate = data.current_candidate && typeof data.current_candidate === "object"
     ? data.current_candidate
     : null;
+  const previousCandidate = data.previous_candidate && typeof data.previous_candidate === "object"
+    ? data.previous_candidate
+    : null;
+  state.currentBrushCandidate = currentCandidate?.result === "checking"
+    ? previousCandidate || currentCandidate
+    : currentCandidate || previousCandidate;
   renderBrushCandidateDialog();
 
   state.brushNextRunSeconds = data.next_run_in_seconds !== null
@@ -1342,6 +1348,7 @@ const CONNECTION_SETTING_FIELDS = [
 
 const BRUSH_SETTING_FIELDS = [
   "brush_enabled", "brush_interval_seconds", "brush_category", "brush_tags",
+  "brush_candidate_reject_cache_minutes", "brush_check_tracker_status",
   "brush_min_torrent_size_gb", "brush_max_torrent_size_gb",
   "brush_seed_publish_before_hours",
   "brush_downloaders_to_seeders_ratio",

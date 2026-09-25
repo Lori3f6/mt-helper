@@ -498,8 +498,9 @@
             <label>发布时间范围（小时）<input name="brush_seed_publish_before_hours" type="number" min="1" step="1" value="24"></label>
             <label>下载者/做种者最低比例<input name="brush_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="1"></label>
             <label>刷流未完成任务数上限<input name="brush_max_unfinished_downloads" type="number" min="0" step="1" value="500"></label>
+            <label>不符合候选缓存时间（分钟）<input name="brush_candidate_reject_cache_minutes" type="number" min="0" max="525600" step="1" value="480"></label>
           </div>
-          <p class="field-help">未完成任务的免费时间、超时和 stallDL 条件在通用设置中配置。</p>
+          <p class="field-help">已在 qBittorrent 中的 RSS 种子会直接跳过。按发布时间、大小、免费时间和下载者/做种者比例判定不符合的种子会缓存并在过期前跳过详情检查；设为 0 可关闭缓存。随运行状态变化的空间条件不缓存。未完成任务的免费时间、超时和 stallDL 条件在通用设置中配置。</p>
         </fieldset>
 
         <fieldset>
@@ -514,6 +515,7 @@
           </div>
           <p class="field-help">完成任务达到最小保种时间后，检查人数比例和上传增量。stallDL 条件和删除冷却在通用设置中配置。</p>
           <p class="field-help">候选种子的收益分由做种人数、下载人数和体积预测，用于决定优先添加哪些。已加入的任务另有实测口径：拿它最近一小时的上传量除以体积，得到「每小时每 GB 磁盘产出多少上传」，再比上有产出任务的中位效率。100 分表示中位水平，200 分表示两倍，产出为零就是 0 分。填了「最低收益分」才会启用淘汰：收益分连续低于该值达到「持续」时长后才删除，删除后进入再次收录冷却。数据不足一小时、或者有产出的任务少于 3 个时不打分，这类任务既不显示数字也不会被淘汰。swarm 数据由站点定期刷新，建议持续时长不要低于 30 分钟，并保留每轮删除上限。</p>
+          <label class="check"><input name="brush_check_tracker_status" type="checkbox"> 检查 tracker 状态，Not registered 时自动删除任务</label>
 
           <div class="test-line"><span id="brush-settings-status" class="test-result"></span></div>
         </fieldset>

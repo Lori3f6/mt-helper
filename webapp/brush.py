@@ -237,6 +237,16 @@ class BrushStateStore:
                 )
                 connection.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS brush_rss_rejections (
+                        mteam_id TEXT PRIMARY KEY,
+                        reason TEXT NOT NULL,
+                        updated_at_unix REAL NOT NULL,
+                        expires_at_unix REAL NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS brush_logs (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         run_id INTEGER,
@@ -484,6 +494,66 @@ class BrushStateStore:
             return connection.execute(
                 "SELECT 1 FROM brush_torrents WHERE mteam_id = ?", (str(mteam_id),)
             ).fetchone() is not None
+
+    def cached_rejection(self, mteam_id: str, now_unix: float | None = None) -> str | None:
+        if now_unix is None:
+            now_unix = time.time()
+        key = str(mteam_id).strip()
+        if not key:
+            return None
+        with self._lock, self._connection() as connection:
+            row = connection.execute(
+                "SELECT reason, expires_at_unix FROM brush_rss_rejections WHERE mteam_id = ?",
+                (key,),
+            ).fetchone()
+            if row is None:
+                return None
+            if float(row["expires_at_unix"] or 0) <= float(now_unix):
+                connection.execute("DELETE FROM brush_rss_rejections WHERE mteam_id = ?", (key,))
+                return None
+            return str(row["reason"] or "")
+
+    def cache_rejection(
+        self,
+        mteam_id: str,
+        reason: str,
+        ttl_minutes: int | float,
+        now_unix: float | None = None,
+    ) -> None:
+        key = str(mteam_id).strip()
+        if not key:
+            return
+        if now_unix is None:
+            now_unix = time.time()
+        try:
+            ttl = max(0.0, float(ttl_minutes))
+        except (TypeError, ValueError):
+            ttl = 0.0
+        with self._lock, self._connection() as connection:
+            if ttl <= 0:
+                connection.execute("DELETE FROM brush_rss_rejections WHERE mteam_id = ?", (key,))
+                return
+            connection.execute(
+                """
+                INSERT INTO brush_rss_rejections (mteam_id, reason, updated_at_unix, expires_at_unix)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(mteam_id) DO UPDATE SET
+                    reason = excluded.reason,
+                    updated_at_unix = excluded.updated_at_unix,
+                    expires_at_unix = excluded.expires_at_unix
+                """,
+                (key, str(reason), float(now_unix), float(now_unix) + ttl * 60),
+            )
+
+    def purge_expired_rejections(self, now_unix: float | None = None) -> int:
+        if now_unix is None:
+            now_unix = time.time()
+        with self._lock, self._connection() as connection:
+            cursor = connection.execute(
+                "DELETE FROM brush_rss_rejections WHERE expires_at_unix <= ?",
+                (float(now_unix),),
+            )
+            return max(0, int(cursor.rowcount))
 
     def is_in_cooldown(
         self,
@@ -1111,6 +1181,7 @@ class BrushService:
             "progress_activity": "idle",
             "cycle_eta_seconds": None,
             "current_candidate": None,
+            "previous_candidate": None,
             "last_error": "",
             "last_error_at": "",
             "last_trace_id": "",
@@ -1127,6 +1198,7 @@ class BrushService:
                 "progress_label": "尚未运行",
                 "cycle_eta_seconds": None,
                 "current_candidate": None,
+                "previous_candidate": None,
             },
             "retention": {"progress_percent": 0, "progress_label": "等待保种检查"},
         }
@@ -1361,6 +1433,7 @@ class BrushService:
                 progress_activity="cycle",
                 cycle_eta_seconds=None,
                 current_candidate=None,
+                previous_candidate=None,
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -1592,6 +1665,7 @@ class BrushService:
                 progress_activity="cycle",
                 cycle_eta_seconds=None,
                 current_candidate=None,
+                previous_candidate=None,
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -1825,6 +1899,7 @@ class BrushService:
         deleted = 0
         retention_total = len(tracked_rows)
         self._set_progress(60, f"检查保种条件（{retention_total} 个任务）", "retention")
+        check_tracker_status = bool(values.get("brush_check_tracker_status", False))
         for index, (torrent_hash, record) in enumerate(tracked_rows.items()):
             self._check_stopped()
             self._set_progress(
@@ -1836,7 +1911,13 @@ class BrushService:
             if not task:
                 continue
             history = histories.get(torrent_hash) or self.state.metrics(torrent_hash, now - history_window)
-            reason = self._retention_reason(task, record, history, values, now)
+            reason = ""
+            if check_tracker_status:
+                trackers = qbit.torrent_trackers(str(task.get("hash", torrent_hash)))
+                if any("not registered" in str(tracker.get("msg", "")).casefold() for tracker in trackers):
+                    reason = "Tracker 报告 Not registered"
+            if not reason:
+                reason = self._retention_reason(task, record, history, values, now)
             if not reason:
                 continue
             is_score_delete = reason.startswith(SCORE_REASON_PREFIX)
@@ -1845,7 +1926,10 @@ class BrushService:
                     continue
                 score_deleted += 1
             self._check_stopped()
-            qbit.delete(str(task.get("hash", "")), delete_files=True)
+            qbit.delete(
+                str(task.get("hash", "")),
+                delete_files=reason != "Tracker 报告 Not registered",
+            )
             self.state.record_log_event(
                 "deleted",
                 source="保种检查",
@@ -1856,7 +1940,11 @@ class BrushService:
                 size_bytes=task.get("size", record.get("size_bytes", 0)),
                 discount=str(record.get("discount", "")),
                 reason=reason,
-                message="删除刷流任务",
+                message=(
+                    "Tracker 报告 Not registered，已删除任务并保留文件"
+                    if reason == "Tracker 报告 Not registered"
+                    else "删除刷流任务"
+                ),
                 occurred_unix=now,
             )
             # 两种自动删除都要写冷却，否则同一个种子下一轮会被 RSS 重新收录进来，
@@ -1875,6 +1963,13 @@ class BrushService:
                     "score",
                     now,
                 )
+            elif reason == "Tracker 报告 Not registered":
+                self.state.cache_rejection(
+                    str(record.get("mteam_id", "")),
+                    reason,
+                    int(values.get("brush_candidate_reject_cache_minutes", 480) or 0),
+                    now,
+                )
             self.state.remove_hash(str(task.get("hash", "")))
             deleted += 1
 
@@ -1884,6 +1979,7 @@ class BrushService:
     def _retention_configured(cls, values: dict[str, Any]) -> bool:
         timeout_hours = cls._incomplete_timeout_hours(values)
         return any((
+            bool(values.get("brush_check_tracker_status", False)),
             timeout_hours > 0,
             float(values.get("brush_retention_downloaders_to_seeders_ratio", 0) or 0) > 0,
             float(values.get("brush_retention_upload_mb_per_hour", 0) or 0) > 0,
@@ -2168,13 +2264,15 @@ class BrushService:
             activity = updates.get("progress_activity")
             if activity in self._activity_progress and any(
                 key in updates for key in (
-                    "progress_percent", "progress_label", "cycle_eta_seconds", "current_candidate"
+                    "progress_percent", "progress_label", "cycle_eta_seconds", "current_candidate",
+                    "previous_candidate",
                 )
             ):
                 self._activity_progress[activity].update({
                     key: updates[key]
                     for key in (
-                        "progress_percent", "progress_label", "cycle_eta_seconds", "current_candidate"
+                        "progress_percent", "progress_label", "cycle_eta_seconds", "current_candidate",
+                        "previous_candidate",
                     )
                     if key in updates
                 })
@@ -2257,8 +2355,14 @@ class BrushService:
             for row in self.state.rows()
             if row.get("qbit_hash")
         }
+        queued_torrent_ids = {
+            torrent_id
+            for task in tasks
+            for torrent_id in ID_IN_NAME.findall(str(task.get("name", "")))
+        }
         cooldown_hours = self._stall_dl_cooldown_hours(values)
         self.state.purge_expired_cooldowns(cooldown_hours=cooldown_hours)
+        self.state.purge_expired_rejections()
         unfinished = sum(
             1
             for task in tasks
@@ -2339,6 +2443,7 @@ class BrushService:
         publish_before = int(values.get("brush_seed_publish_before_hours", 24)) * 3600
         free_time_hours = int(values.get("common_free_remaining_hours", values.get("brush_seed_free_time_hours", 8)) or 0)
         ratio_limit = float(values.get("brush_downloaders_to_seeders_ratio", 1.0))
+        rejection_cache_minutes = int(values.get("brush_candidate_reject_cache_minutes", 480) or 0)
         category = str(values.get("brush_category", "刷流")).strip() or "刷流"
         tags = str(values.get("brush_tags", "刷流")).strip()
         save_path = str(values.get("common_save_path", values.get("brush_save_path", "/downloads"))).strip()
@@ -2366,43 +2471,58 @@ class BrushService:
             if reason is None:
                 reason = judgment.split("：", 1)[1] if "：" in judgment else judgment
             remaining = len(items) - item_index - (0 if result == "checking" else 1)
-            self._set_status(
-                progress_percent=max(0, min(100, round(33 + 36 * item_index / max(1, len(items))))),
-                progress_label=(
+            candidate = {
+                "torrent_id": str(items[item_index].get("id", "")),
+                "name": name,
+                "position": item_index + 1,
+                "total": len(items),
+                "result": result,
+                "reason": reason,
+                "retry_count": max(0, int(retry_count)),
+                "retry_total": DETAIL_RETRY_COUNT,
+            }
+            updates: dict[str, Any] = {
+                "progress_percent": max(0, min(100, round(33 + 36 * item_index / max(1, len(items))))),
+                "progress_label": (
                     f"筛选 RSS 候选（{item_index + 1}/{len(items)}）：{name} · {judgment}"
                 ),
-                progress_activity="cycle",
-                cycle_eta_seconds=round(average_wait_seconds * max(0, remaining), 1),
-                current_candidate={
-                    "torrent_id": str(items[item_index].get("id", "")),
-                    "name": name,
-                    "position": item_index + 1,
-                    "total": len(items),
-                    "result": result,
-                    "reason": reason,
-                    "retry_count": max(0, int(retry_count)),
-                    "retry_total": DETAIL_RETRY_COUNT,
-                },
-            )
+                "progress_activity": "cycle",
+                "cycle_eta_seconds": round(average_wait_seconds * max(0, remaining), 1),
+                "current_candidate": candidate,
+            }
+            if result != "checking":
+                updates["previous_candidate"] = candidate
+            self._set_status(**updates)
 
         for item_index, item in enumerate(items):
             self._check_stopped()
             torrent_id = str(item["id"])
             rss_name = str(item.get("title") or f"种子 {torrent_id}").strip()
             set_candidate_progress(item_index, rss_name, "判断中")
+            if torrent_id in queued_torrent_ids:
+                set_candidate_progress(item_index, rss_name, "不符合：已经在 qBittorrent 任务列表")
+                continue
             if self.state.is_in_cooldown(torrent_id, cooldown_hours=cooldown_hours):
                 set_candidate_progress(item_index, rss_name, "不符合：仍在冷却期")
                 continue
             if self.state.has_id(torrent_id):
                 set_candidate_progress(item_index, rss_name, "不符合：已经加入刷流")
                 continue
+            cached_reason = self.state.cached_rejection(torrent_id)
+            if cached_reason:
+                set_candidate_progress(item_index, rss_name, f"不符合：缓存判定（{cached_reason}）")
+                continue
             published = item.get("publish_time")
             if published and (now - published).total_seconds() > publish_before:
-                set_candidate_progress(item_index, rss_name, "不符合：发布时间超出限制")
+                reason = "发布时间超出限制"
+                self.state.cache_rejection(torrent_id, reason, rejection_cache_minutes)
+                set_candidate_progress(item_index, rss_name, f"不符合：{reason}")
                 continue
             rss_size = int(item.get("size", -1) or -1)
             if rss_size > 0 and not min_size_bytes <= rss_size <= max_size_bytes:
-                set_candidate_progress(item_index, rss_name, "不符合：种子大小超出限制")
+                reason = "种子大小超出限制"
+                self.state.cache_rejection(torrent_id, reason, rejection_cache_minutes)
+                set_candidate_progress(item_index, rss_name, f"不符合：{reason}")
                 continue
             if self._over_space_budget(brush_size, available, values, max(rss_size, 0)):
                 set_candidate_progress(item_index, rss_name, "不符合：刷流空间不足")
@@ -2468,10 +2588,13 @@ class BrushService:
 
             if reasons:
                 reason_text = "、".join(reasons)
+                self.state.cache_rejection(torrent_id, reason_text, rejection_cache_minutes)
                 set_candidate_progress(
                     item_index, name, "不符合：" + reason_text, result="not_qualified", reason=reason_text
                 )
                 continue
+
+            self.state.cache_rejection(torrent_id, "", 0)
 
             set_candidate_progress(
                 item_index,

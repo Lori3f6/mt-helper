@@ -59,10 +59,12 @@ BOOLEAN_SETTINGS = frozenset({
     "bark_download_complete_enabled",
     "brush_incomplete_timeout_same_as_free_time",
     "brush_delete_unfinished_not_free",
+    "brush_check_tracker_status",
 })
 
 INTEGER_SETTINGS = {
     "brush_interval_seconds": (30, 86400),
+    "brush_candidate_reject_cache_minutes": (0, 525600),
     "brush_max_unfinished_downloads": (0, 1000000),
     "brush_seed_free_time_hours": (0, 720),
     "brush_seed_publish_before_hours": (1, 720),
@@ -181,6 +183,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "mt_rss_url_movie": os.environ.get("MT_RSS_URL_MOVIE", ""),
     "use_ipv6_download": os.environ.get("USE_IPV6_DOWNLOAD", "false").lower() == "true",
     "brush_enabled": os.environ.get("WEB_BRUSH_ENABLED", "true").lower() == "true",
+    "brush_check_tracker_status": os.environ.get("WEB_BRUSH_CHECK_TRACKER_STATUS", "false").lower() == "true",
+    "brush_candidate_reject_cache_minutes": int(
+        os.environ.get("WEB_BRUSH_CANDIDATE_REJECT_CACHE_MINUTES", "480")
+    ),
     "brush_incomplete_timeout_same_as_free_time": os.environ.get(
         "WEB_BRUSH_INCOMPLETE_TIMEOUT_SAME_AS_FREE_TIME", "true"
     ).lower() == "true",
