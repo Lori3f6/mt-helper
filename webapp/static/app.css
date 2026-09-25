@@ -41,6 +41,13 @@
 
 * { box-sizing: border-box; }
 
+:root.theme-transition,
+:root.theme-transition * {
+  transition-property: color, background-color, border-color, box-shadow, fill, stroke;
+  transition-duration: 260ms;
+  transition-timing-function: ease;
+}
+
 body {
   margin: 0;
   background: var(--bg);
@@ -419,7 +426,7 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
 @keyframes toast-enter { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
 
 @media (prefers-reduced-motion: reduce) {
-  body::before, .message-panel { transition-duration: 0.01ms; }
+  body::before, .message-panel, :root.theme-transition, :root.theme-transition * { transition-duration: 0.01ms; }
 }
 
 @media (max-width: 1100px) {

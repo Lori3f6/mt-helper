@@ -16,6 +16,7 @@ const state = {
   searchPages: 0,
   searchKeyword: "",
   settings: {},
+  themeTransitionTimer: 0,
   tasksLoaded: false,
   tasksLoading: false,
   taskItems: { brush: [], magic: [], other: [] },
@@ -1974,7 +1975,16 @@ async function ensureAppStarted() {
 
 function setTheme(theme, persist = true) {
   const selected = theme === "dark" ? "dark" : "light";
-  document.documentElement.dataset.theme = selected;
+  const root = document.documentElement;
+  if (root.dataset.theme !== selected) {
+    root.classList.add("theme-transition");
+    window.clearTimeout(state.themeTransitionTimer);
+    state.themeTransitionTimer = window.setTimeout(() => {
+      root.classList.remove("theme-transition");
+      state.themeTransitionTimer = 0;
+    }, 320);
+  }
+  root.dataset.theme = selected;
   if (persist) {
     try { localStorage.setItem("mt-helper-theme", selected); } catch (_error) {}
   }
