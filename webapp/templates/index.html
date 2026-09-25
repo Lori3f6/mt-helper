@@ -53,12 +53,16 @@
             <span id="brush-count" class="task-meta"></span>
           </div>
           <div class="brush-cycle-progress">
-            <div class="brush-cycle-progress-header">
+            <button class="brush-cycle-progress-header brush-candidate-trigger" id="brush-candidate-trigger" type="button" aria-haspopup="dialog" aria-controls="brush-candidate-dialog" title="查看当前 RSS 候选的筛选详情">
               <span id="brush-progress-label">等待读取进度…</span>
               <span id="brush-progress-percent">0%</span>
-            </div>
+            </button>
             <div id="brush-progress-track" class="brush-progress-track" role="progressbar" aria-label="刷流进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
               <span id="brush-progress-bar"></span>
+            </div>
+            <div class="brush-cycle-next">
+              <span>本次刷流预计剩余</span>
+              <strong id="brush-cycle-eta">—</strong>
             </div>
             <div class="brush-cycle-next">
               <span>距离下次刷流</span>
@@ -620,6 +624,22 @@
       <button class="button primary" id="magic-manual-confirm" type="button" hidden>确认添加</button>
       <button class="button secondary" id="magic-manual-cleanup" type="button" hidden>删除预计任务并添加</button>
       <button class="button primary" id="magic-manual-expand" type="button" hidden>提高上限并添加</button>
+    </div>
+  </dialog>
+
+  <dialog id="brush-candidate-dialog" class="brush-candidate-dialog" aria-labelledby="brush-candidate-dialog-title">
+    <div class="message-detail-header">
+      <div><p id="brush-candidate-position" class="task-meta">候选筛选</p><h2 id="brush-candidate-dialog-title">RSS 候选详情</h2></div>
+      <button class="button secondary small" id="brush-candidate-close" type="button" aria-label="关闭候选详情">关闭</button>
+    </div>
+    <dl class="brush-candidate-facts">
+      <div><dt>种子</dt><dd id="brush-candidate-name">尚未开始候选筛选</dd></div>
+      <div><dt>判定</dt><dd id="brush-candidate-result">等待筛选</dd></div>
+      <div><dt>原因</dt><dd id="brush-candidate-reason">刷流运行后，这里会显示当前或最近一个候选的判定原因。</dd></div>
+      <div id="brush-candidate-retry-row" hidden><dt>请求重试</dt><dd id="brush-candidate-retry">—</dd></div>
+    </dl>
+    <div class="dialog-actions">
+      <button class="button primary" id="brush-candidate-done" type="button">完成</button>
     </div>
   </dialog>
 

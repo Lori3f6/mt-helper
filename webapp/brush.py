@@ -1109,6 +1109,8 @@ class BrushService:
             "progress_percent": 0,
             "progress_label": "尚未运行",
             "progress_activity": "idle",
+            "cycle_eta_seconds": None,
+            "current_candidate": None,
             "last_error": "",
             "last_error_at": "",
             "last_trace_id": "",
@@ -1120,7 +1122,12 @@ class BrushService:
         self._cycle_active = False
         self._retention_active = False
         self._activity_progress: dict[str, dict[str, Any]] = {
-            "cycle": {"progress_percent": 0, "progress_label": "尚未运行"},
+            "cycle": {
+                "progress_percent": 0,
+                "progress_label": "尚未运行",
+                "cycle_eta_seconds": None,
+                "current_candidate": None,
+            },
             "retention": {"progress_percent": 0, "progress_label": "等待保种检查"},
         }
         self._next_brush_at: float | None = None
@@ -1352,6 +1359,8 @@ class BrushService:
                 progress_percent=0,
                 progress_label="准备刷流",
                 progress_activity="cycle",
+                cycle_eta_seconds=None,
+                current_candidate=None,
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -1367,6 +1376,7 @@ class BrushService:
                 progress_percent=100,
                 progress_label="本轮刷流完成",
                 progress_activity="cycle",
+                cycle_eta_seconds=None,
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -1384,6 +1394,7 @@ class BrushService:
                     last_message=result["message"],
                     progress_label="刷流已停止",
                     progress_activity="cycle",
+                    cycle_eta_seconds=None,
                     last_error="",
                     last_error_at="",
                     last_trace_id="",
@@ -1398,6 +1409,7 @@ class BrushService:
                 last_added=0,
                 progress_label="本轮刷流失败",
                 progress_activity="cycle",
+                cycle_eta_seconds=None,
                 last_error=diagnostic["message"],
                 last_error_at=diagnostic["error_at"],
                 last_trace_id=diagnostic["trace_id"],
@@ -1578,6 +1590,8 @@ class BrushService:
                 progress_percent=0,
                 progress_label="准备刷流",
                 progress_activity="cycle",
+                cycle_eta_seconds=None,
+                current_candidate=None,
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -1593,6 +1607,7 @@ class BrushService:
                 progress_percent=100,
                 progress_label="本轮刷流完成",
                 progress_activity="cycle",
+                cycle_eta_seconds=None,
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -1607,6 +1622,7 @@ class BrushService:
                 last_message="刷流已停止",
                 progress_label="刷流已停止",
                 progress_activity="cycle",
+                cycle_eta_seconds=None,
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -2151,11 +2167,15 @@ class BrushService:
             self._status.update(updates)
             activity = updates.get("progress_activity")
             if activity in self._activity_progress and any(
-                key in updates for key in ("progress_percent", "progress_label")
+                key in updates for key in (
+                    "progress_percent", "progress_label", "cycle_eta_seconds", "current_candidate"
+                )
             ):
                 self._activity_progress[activity].update({
                     key: updates[key]
-                    for key in ("progress_percent", "progress_label")
+                    for key in (
+                        "progress_percent", "progress_label", "cycle_eta_seconds", "current_candidate"
+                    )
                     if key in updates
                 })
 
@@ -2326,11 +2346,43 @@ class BrushService:
         torrent_dir.mkdir(parents=True, exist_ok=True)
         candidates: list[dict[str, Any]] = []
         failed_seeds: list[dict[str, str]] = []
+        average_wait_seconds = max(0.0, (delay_min + delay_max) / 2)
 
-        def set_candidate_progress(item_index: int, name: str, judgment: str) -> None:
-            self._set_progress(
-                33 + 36 * item_index / max(1, len(items)),
-                f"筛选 RSS 候选（{item_index + 1}/{len(items)}）：{name} · {judgment}",
+        def set_candidate_progress(
+            item_index: int,
+            name: str,
+            judgment: str,
+            *,
+            retry_count: int = 0,
+            result: str | None = None,
+            reason: str | None = None,
+        ) -> None:
+            if result is None:
+                result = (
+                    "qualified" if judgment.startswith("符合")
+                    else "not_qualified" if judgment.startswith("不符合")
+                    else "checking"
+                )
+            if reason is None:
+                reason = judgment.split("：", 1)[1] if "：" in judgment else judgment
+            remaining = len(items) - item_index - (0 if result == "checking" else 1)
+            self._set_status(
+                progress_percent=max(0, min(100, round(33 + 36 * item_index / max(1, len(items))))),
+                progress_label=(
+                    f"筛选 RSS 候选（{item_index + 1}/{len(items)}）：{name} · {judgment}"
+                ),
+                progress_activity="cycle",
+                cycle_eta_seconds=round(average_wait_seconds * max(0, remaining), 1),
+                current_candidate={
+                    "torrent_id": str(items[item_index].get("id", "")),
+                    "name": name,
+                    "position": item_index + 1,
+                    "total": len(items),
+                    "result": result,
+                    "reason": reason,
+                    "retry_count": max(0, int(retry_count)),
+                    "retry_total": DETAIL_RETRY_COUNT,
+                },
             )
 
         for item_index, item in enumerate(items):
@@ -2361,11 +2413,9 @@ class BrushService:
             attempts = DETAIL_RETRY_COUNT + 1
             for attempt in range(attempts):
                 self._check_stopped()
-                set_candidate_progress(
-                    item_index,
-                    rss_name,
-                    f"获取详情（第 {attempt + 1}/{attempts} 次）",
-                )
+                retry_count = attempt
+                request_label = "获取详情" if attempt == 0 else f"重试 {attempt}/{DETAIL_RETRY_COUNT}"
+                set_candidate_progress(item_index, rss_name, request_label, retry_count=retry_count)
                 self._delay(delay_min, delay_max)
                 try:
                     details = mt.detail(torrent_id)
@@ -2386,7 +2436,14 @@ class BrushService:
                     "trace_id": diagnostic["trace_id"],
                     "traceback": diagnostic["traceback"],
                 })
-                set_candidate_progress(item_index, rss_name, "不符合：已跳过")
+                set_candidate_progress(
+                    item_index,
+                    rss_name,
+                    "获取失败：已跳过",
+                    retry_count=DETAIL_RETRY_COUNT,
+                    result="failed",
+                    reason=diagnostic["message"],
+                )
                 continue
 
             self._check_stopped()
@@ -2410,10 +2467,19 @@ class BrushService:
                 reasons.append("刷流空间不足")
 
             if reasons:
-                set_candidate_progress(item_index, name, "不符合：" + "、".join(reasons))
+                reason_text = "、".join(reasons)
+                set_candidate_progress(
+                    item_index, name, "不符合：" + reason_text, result="not_qualified", reason=reason_text
+                )
                 continue
 
-            set_candidate_progress(item_index, name, "符合：已通过筛选条件")
+            set_candidate_progress(
+                item_index,
+                name,
+                "符合：已通过筛选条件",
+                result="qualified",
+                reason="已通过筛选条件",
+            )
 
             candidates.append({
                 "item_index": item_index,
@@ -2435,6 +2501,7 @@ class BrushService:
             candidate["item_index"],
         ))
         self._set_progress(72, f"候选筛选完成（{len(candidates)} 个），准备添加")
+        self._set_status(progress_activity="cycle", cycle_eta_seconds=None)
         added = 0
         for candidate_index, candidate in enumerate(candidates):
             self._check_stopped()
