@@ -362,6 +362,21 @@
         </fieldset>
 
         <fieldset>
+          <legend>Bark 推送</legend>
+          <label class="check"><input name="bark_enabled" type="checkbox"> 启用 Bark 推送</label>
+          <label>Bark API Key
+            <input name="bark_api_key" type="password" autocomplete="new-password" placeholder="尚未设置">
+            <small class="field-help field-help-inline" id="bark-api-key-status">留空会保留已保存的 Key。</small>
+          </label>
+          <label class="check"><input name="clear_bark_api_key" type="checkbox"> 清除已保存的 Bark API Key</label>
+          <div class="settings-suboptions">
+            <label class="check"><input name="bark_seedbox_enabled" type="checkbox"> Seedbox 检测</label>
+            <label class="check"><input name="bark_brush_failure_enabled" type="checkbox" disabled> 刷流失败检测 <span class="field-help-inline">（未完成）</span></label>
+            <label class="check"><input name="bark_download_complete_enabled" type="checkbox" disabled> 种子下载完成检测 <span class="field-help-inline">（未完成）</span></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
           <legend>M-Team 请求</legend>
           <div class="grid two">
             <label style="grid-column: 1 / -1;">HTTP User-Agent<input name="common_user_agent" type="text" placeholder="Mozilla/5.0 (X11; Linux x86_64; rv:155.0) Gecko/20100101 Firefox/155.0"></label>

@@ -301,6 +301,8 @@ legend { padding: 0 6px; font-size: 15px; font-weight: 600; }
 .grid.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .check { display: flex; align-items: center; gap: 7px; margin-top: 14px; }
 .check input { width: auto; margin: 0; }
+.settings-suboptions { display: grid; gap: 2px; margin: 8px 0 0 14px; padding-left: 14px; border-left: 2px solid var(--border); }
+.settings-suboptions .check { margin-top: 6px; }
 .secret-actions { display: flex; flex-wrap: wrap; gap: 14px; }
 .brush-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .test-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }

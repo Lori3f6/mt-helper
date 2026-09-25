@@ -12,6 +12,7 @@ import os
 import threading
 import time
 import urllib.parse
+import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ SECRET_KEYS = frozenset({
     "qbit_password",
     "qbit_api_key",
     "mt_api_key",
+    "bark_api_key",
 })
 
 BOOLEAN_SETTINGS = frozenset({
@@ -51,6 +53,10 @@ BOOLEAN_SETTINGS = frozenset({
     "common_incomplete_timeout_same_as_free_time",
     "common_delete_unfinished_not_free",
     "seedbox_auto_pause_tasks",
+    "bark_enabled",
+    "bark_seedbox_enabled",
+    "bark_brush_failure_enabled",
+    "bark_download_complete_enabled",
     "brush_incomplete_timeout_same_as_free_time",
     "brush_delete_unfinished_not_free",
 })
@@ -156,6 +162,11 @@ DEFAULT_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:155.0) Gecko/20100101 F
 DEFAULT_SETTINGS: dict[str, Any] = {
     "common_user_agent": os.environ.get("COMMON_USER_AGENT", DEFAULT_USER_AGENT),
     "seedbox_auto_pause_tasks": False,
+    "bark_enabled": False,
+    "bark_api_key": os.environ.get("BARK_API_KEY", ""),
+    "bark_seedbox_enabled": False,
+    "bark_brush_failure_enabled": False,
+    "bark_download_complete_enabled": False,
     "web_host": os.environ.get("WEB_HOST", "0.0.0.0"),
     "qbit_url": os.environ.get("QBIT_URL", default_qbit_url()),
     "qbit_username": os.environ.get("QBIT_USERNAME", ""),
@@ -615,8 +626,51 @@ class WebBackend:
         )
         previous = self._seedbox_detected
         self._seedbox_detected = detected
+        if detected and previous is not True:
+            self._notify_bark_seedbox(values)
         if detected and values.get("seedbox_auto_pause_tasks") and (previous is not True or force_pause):
             self._pause_all_tasks_for_seedbox(values)
+
+    def _notify_bark_seedbox(self, values: dict[str, Any]) -> None:
+        if not (
+            values.get("bark_enabled")
+            and values.get("bark_seedbox_enabled")
+            and str(values.get("bark_api_key", "")).strip()
+        ):
+            return
+        try:
+            api_key = str(values["bark_api_key"]).strip()
+            endpoint = f"https://api.day.app/{urllib.parse.quote(api_key, safe='')}"
+            body = urllib.parse.urlencode({
+                "title": "检测到 Seedbox",
+                "body": "活动客户端存在 Seedbox 标识，请检查流量统计。",
+            }).encode("utf-8")
+            request = urllib.request.Request(
+                endpoint,
+                data=body,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=10) as response:
+                response_body = response.read(4096)
+            try:
+                result = json.loads(response_body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                result = None
+            if isinstance(result, dict) and "code" in result and str(result["code"]) != "200":
+                raise WebAppError("Bark 返回了失败状态")
+        except Exception as exc:
+            try:
+                self.record_message(
+                    source="Bark 推送",
+                    event_type="bark_seedbox_failed",
+                    severity="error",
+                    title="Seedbox Bark 推送失败",
+                    message=str(exc) or type(exc).__name__,
+                    error_type=type(exc).__name__,
+                )
+            except Exception:
+                pass
 
     def _pause_all_tasks_for_seedbox(self, values: dict[str, Any]) -> None:
         try:

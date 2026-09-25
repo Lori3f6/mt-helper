@@ -1334,8 +1334,10 @@ const BRUSH_SETTING_FIELDS = [
 ];
 
 const COMMON_SETTING_FIELDS = [
-    "common_user_agent", "common_max_total_tasks", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
+  "common_user_agent", "common_max_total_tasks", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
   "seedbox_auto_pause_tasks",
+  "bark_enabled", "bark_api_key", "bark_seedbox_enabled",
+  "bark_brush_failure_enabled", "bark_download_complete_enabled",
   "common_qbit_healthy_empty_confirmations", "common_api_delay_min_seconds", "common_api_delay_max_seconds",
   "common_free_remaining_hours", "common_incomplete_timeout_hours",
   "common_incomplete_timeout_same_as_free_time", "common_delete_unfinished_not_free",
@@ -1384,6 +1386,10 @@ function readSettingsForm(formId) {
     if (form.elements.namedItem("clear_qbit_api_key").checked) clearSecrets.push("qbit_api_key");
     if (form.elements.namedItem("clear_mt_api_key").checked) clearSecrets.push("mt_api_key");
     values.clear_secrets = clearSecrets;
+  } else if (formId === "common-settings-form") {
+    values.clear_secrets = form.elements.namedItem("clear_bark_api_key").checked
+      ? ["bark_api_key"]
+      : [];
   }
   return values;
 }
@@ -1428,6 +1434,12 @@ function fillSettings(data) {
   connectionForm.elements.namedItem("qbit_password").placeholder = status.qbit_password ? "已保存，留空保持不变" : "尚未设置";
   connectionForm.elements.namedItem("qbit_api_key").placeholder = status.qbit_api_key ? "已保存，留空保持不变" : "尚未设置";
   connectionForm.elements.namedItem("mt_api_key").placeholder = status.mt_api_key ? "已保存，留空保持不变" : "尚未设置";
+  commonForm.elements.namedItem("bark_api_key").placeholder = status.bark_api_key
+    ? "已保存，留空保持不变"
+    : "尚未设置";
+  $("#bark-api-key-status").textContent = status.bark_api_key
+    ? "已保存 API Key；留空会保留，勾选下方选项可清除。"
+    : "留空会保留已保存的 Key。";
 }
 
 function syncIncompleteTimeoutField() {
@@ -1454,6 +1466,9 @@ async function saveSettings(event) {
       form.elements.namedItem("qbit_password").value = "";
       form.elements.namedItem("qbit_api_key").value = "";
       form.elements.namedItem("mt_api_key").value = "";
+    } else if (form.id === "common-settings-form") {
+      form.elements.namedItem("bark_api_key").value = "";
+      form.elements.namedItem("clear_bark_api_key").checked = false;
     }
     status.textContent = "设置已保存";
     status.className = "settings-status test-result success";
