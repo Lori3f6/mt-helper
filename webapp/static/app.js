@@ -12,6 +12,10 @@ const state = {
   seenErrorTraceIds: new Set(),
   currentView: "tasks",
   examinationsLoading: false,
+  examinationUid: "",
+  completedExaminationUids: new Set(),
+  accountUid: "",
+  accountLoadPromise: null,
   searchPage: 1,
   searchPages: 0,
   searchKeyword: "",
@@ -505,6 +509,38 @@ function examinationGoal(label, current, target, formatter) {
   </span>`;
 }
 
+function examinationWasCompleted(uid) {
+  if (!uid) return state.examinationUid === "completed-without-uid";
+  if (state.completedExaminationUids.has(uid)) return true;
+  try {
+    return localStorage.getItem(`mt-helper:examination-completed:${uid}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function rememberCompletedExamination(uid) {
+  state.examinationUid = uid || "completed-without-uid";
+  if (!uid) return;
+  state.completedExaminationUids.add(uid);
+  try {
+    localStorage.setItem(`mt-helper:examination-completed:${uid}`, "1");
+  } catch {
+    // Keep the completed state for this page session if storage is unavailable.
+  }
+}
+
+function hideExaminations() {
+  $("#examinations-panel").hidden = true;
+  $("#examinations-notice").hidden = true;
+  $("#examinations-list").innerHTML = "";
+}
+
+function examinationIsCompleted(item) {
+  const status = String(item?.status || "").trim().toUpperCase();
+  return ["COMPLETED", "COMPLETE", "PASSED", "PASS"].includes(status) || status.includes("已通过");
+}
+
 function renderExaminations(data) {
   const panel = $("#examinations-panel");
   const notice = $("#examinations-notice");
@@ -535,13 +571,25 @@ function renderExaminations(data) {
   }).join("");
 }
 
-async function loadExaminations() {
+async function loadExaminations(uid = state.accountUid) {
+  const accountUid = String(uid || "").trim();
+  if (examinationWasCompleted(accountUid)) {
+    hideExaminations();
+    return;
+  }
   if (state.examinationsLoading) return;
   state.examinationsLoading = true;
   const panel = $("#examinations-panel");
   const notice = $("#examinations-notice");
   try {
     const data = await requestJson("/api/examinations");
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (!items.length || items.some(examinationIsCompleted)) {
+      // The endpoint lists active exams; an empty successful result means there is no exam to track.
+      rememberCompletedExamination(accountUid);
+      hideExaminations();
+      return;
+    }
     renderExaminations(data);
   } catch (error) {
     panel.hidden = false;
@@ -595,6 +643,7 @@ function renderAccountInfo(data) {
   const clientsPanel = $("#account-client-list");
   const clientsOutput = $("#account-client-items");
   const seedboxBanner = $("#seedbox-banner");
+  state.accountUid = String(data.uid ?? "").trim();
   panel.hidden = false;
   notice.hidden = true;
   notice.classList.remove("error");
@@ -663,8 +712,8 @@ function renderAccountInfo(data) {
   }
 }
 
-async function loadAccountInfo({ forceRefresh = false } = {}) {
-  if (state.accountLoading) return;
+function loadAccountInfo({ forceRefresh = false } = {}) {
+  if (state.accountLoading) return state.accountLoadPromise || Promise.resolve(null);
   state.accountLoading = true;
   const refreshButton = $("#refresh-account-info");
   if (refreshButton) {
@@ -673,30 +722,37 @@ async function loadAccountInfo({ forceRefresh = false } = {}) {
   }
   const panel = $("#account-info");
   const notice = $("#account-info-notice");
-  try {
-    const data = await requestJson(`/api/account${forceRefresh ? "?refresh=1" : ""}`);
-    renderAccountInfo(data);
-  } catch (error) {
-    panel.hidden = true;
-    notice.hidden = false;
-    notice.textContent = errorText(error);
-    notice.classList.add("error");
-    $("#account-info-values").innerHTML = "";
-    $("#account-profile-details").innerHTML = "";
-    $("#account-profile-details").hidden = true;
-    $("#account-client-items").innerHTML = "";
-    $("#account-client-list").hidden = true;
-  } finally {
-    state.accountLoading = false;
-    if (refreshButton) {
-      refreshButton.disabled = false;
-      refreshButton.classList.remove("is-refreshing");
+  state.accountLoadPromise = (async () => {
+    try {
+      const data = await requestJson(`/api/account${forceRefresh ? "?refresh=1" : ""}`);
+      renderAccountInfo(data);
+      return data;
+    } catch (error) {
+      state.accountUid = "";
+      panel.hidden = true;
+      notice.hidden = false;
+      notice.textContent = errorText(error);
+      notice.classList.add("error");
+      $("#account-info-values").innerHTML = "";
+      $("#account-profile-details").innerHTML = "";
+      $("#account-profile-details").hidden = true;
+      $("#account-client-items").innerHTML = "";
+      $("#account-client-list").hidden = true;
+      return null;
+    } finally {
+      state.accountLoading = false;
+      state.accountLoadPromise = null;
+      if (refreshButton) {
+        refreshButton.disabled = false;
+        refreshButton.classList.remove("is-refreshing");
+      }
     }
-  }
+  })();
+  return state.accountLoadPromise;
 }
 
 function loadMTeamInfo() {
-  return Promise.all([loadExaminations(), loadAccountInfo()]);
+  return loadAccountInfo().then((data) => loadExaminations(data?.uid || state.accountUid));
 }
 
 async function loadBrushStatus() {
