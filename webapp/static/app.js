@@ -545,6 +545,17 @@ function formatAccountNumber(value) {
   return Number.isInteger(amount) ? String(amount) : amount.toFixed(1);
 }
 
+function maskedAddressMarkup(address, family) {
+  const separator = family === "IPv4" ? "." : ":";
+  const segments = String(address).split(separator).map((segment, index, all) => {
+    const isEdge = index === 0 || index === all.length - 1;
+    return isEdge || !segment
+      ? escapeHtml(segment)
+      : `<span class="masked-address-segment">${escapeHtml(segment)}</span>`;
+  });
+  return `<button class="masked-address" type="button" data-family="${family}" aria-expanded="false" aria-label="显示完整 ${family} 地址" title="点击显示完整地址"><span>${segments.join(separator)}</span></button>`;
+}
+
 function renderAccountInfo(data) {
   const panel = $("#account-info");
   const notice = $("#account-info-notice");
@@ -587,16 +598,19 @@ function renderAccountInfo(data) {
   profileDetails.innerHTML = details.join("");
   profileDetails.hidden = details.length === 0;
 
-  const clients = (Array.isArray(data.active_clients) ? data.active_clients : [])
+  const activeClients = Array.isArray(data.active_clients) ? data.active_clients : [];
+  const seedboxDetected = activeClients.some((client) =>
+    Boolean(client?.ip_seedbox || client?.ipv6_seedbox));
+  const clients = activeClients
     .map((client, index) => {
       const ipv4 = String(client?.ip || "").trim();
       const ipv6 = String(client?.ipv6 || "").trim();
-      if (!ipv4 && !ipv6) return "";
-      const agent = String(client?.agent || `客户端 ${index + 1}`).trim();
       const seedbox = Boolean(client?.ip_seedbox || client?.ipv6_seedbox);
+      if (!ipv4 && !ipv6 && !seedbox) return "";
+      const agent = String(client?.agent || `客户端 ${index + 1}`).trim();
       const addresses = [
-        ipv4 ? `<span>IPv4：<strong class="account-value">${escapeHtml(ipv4)}</strong></span>` : "",
-        ipv6 ? `<span>IPv6：<strong class="account-value">${escapeHtml(ipv6)}</strong></span>` : "",
+        ipv4 ? `<span>IPv4：<strong class="account-value">${maskedAddressMarkup(ipv4, "IPv4")}</strong></span>` : "",
+        ipv6 ? `<span>IPv6：<strong class="account-value">${maskedAddressMarkup(ipv6, "IPv6")}</strong></span>` : "",
       ].filter(Boolean).join("");
       return `<div class="account-client-item">
         <span>客户端：<strong class="account-value">${escapeHtml(agent)}</strong></span>
@@ -607,10 +621,13 @@ function renderAccountInfo(data) {
     .filter(Boolean);
   clientsOutput.innerHTML = clients.join("");
   clientsPanel.hidden = clients.length === 0;
+  $("#account-client-count").textContent = clients.length ? `（${clients.length}）` : "";
 
   if (Array.isArray(data.active_clients)) {
-    const seedboxDetected = data.active_clients.some((client) =>
-      Boolean(client?.ip_seedbox || client?.ipv6_seedbox));
+    const previouslyDetected = clientsPanel.dataset.seedboxDetected === "true";
+    if (seedboxDetected && !previouslyDetected) clientsPanel.open = true;
+    else if (!seedboxDetected && previouslyDetected) clientsPanel.open = false;
+    clientsPanel.dataset.seedboxDetected = String(seedboxDetected);
     seedboxBanner.hidden = !seedboxDetected;
     seedboxBanner.textContent = seedboxDetected
       ? "⚠️ 检测到活动客户端存在 Seedbox 标识。下载流量可能被错误统计，请检查客户端；可在通用设置中启用自动暂停。"
@@ -1768,6 +1785,15 @@ async function addSearchResult(button) {
 }
 
 function bindEvents() {
+  $("#account-client-items").addEventListener("click", (event) => {
+    const button = event.target.closest(".masked-address");
+    if (!button) return;
+    const revealed = button.classList.toggle("is-revealed");
+    const family = button.dataset.family;
+    button.setAttribute("aria-expanded", String(revealed));
+    button.setAttribute("aria-label", `${revealed ? "隐藏" : "显示"}完整 ${family} 地址`);
+    button.title = revealed ? "点击隐藏地址" : "点击显示完整地址";
+  });
   $("#brush-candidate-trigger").addEventListener("click", openBrushCandidateDialog);
   $("#brush-candidate-close").addEventListener("click", closeBrushCandidateDialog);
   $("#brush-candidate-done").addEventListener("click", closeBrushCandidateDialog);

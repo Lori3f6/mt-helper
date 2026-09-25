@@ -196,10 +196,19 @@ tr:last-child td { border-bottom: 0; }
 .account-profile-details { display: flex; flex-wrap: wrap; gap: 5px 18px; color: var(--muted); }
 .account-profile-details .account-value { color: var(--primary); font-weight: 600; }
 .account-client-list { padding-top: 10px; border-top: 1px solid var(--border); }
-.account-client-list h3 { margin: 0; color: var(--text); font-size: 13px; }
+.account-client-list > summary { color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; list-style: none; user-select: none; }
+.account-client-list > summary::-webkit-details-marker { display: none; }
+.account-client-list > summary::before { content: "▸"; display: inline-block; margin-right: 8px; transition: transform 140ms ease; }
+.account-client-list[open] > summary::before { transform: rotate(90deg); }
+.account-client-list > summary:hover { color: var(--primary); }
+.account-client-count { color: var(--muted); font-weight: 400; }
 .account-client-items { display: grid; gap: 6px; margin-top: 7px; }
 .account-client-item { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 18px; padding: 8px 10px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 5px; }
 .account-client-item > span { color: var(--muted); overflow-wrap: anywhere; }
+.masked-address { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-weight: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.masked-address-segment { display: inline-block; filter: blur(4px); user-select: none; transition: filter 140ms ease; }
+.masked-address.is-revealed .masked-address-segment { filter: none; user-select: text; }
+.masked-address:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 2px; }
 .examinations-panel { margin-top: 0; padding: 14px; }
 .examinations-panel .subsection-heading { margin: 0 0 10px; }
 .examinations-list { display: grid; gap: 10px; }
