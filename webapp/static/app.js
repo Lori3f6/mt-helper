@@ -549,6 +549,7 @@ function renderAccountInfo(data) {
   const panel = $("#account-info");
   const notice = $("#account-info-notice");
   const values = $("#account-info-values");
+  const profileDetails = $("#account-profile-details");
   const clientsPanel = $("#account-client-list");
   const clientsOutput = $("#account-client-items");
   panel.hidden = false;
@@ -570,6 +571,20 @@ function renderAccountInfo(data) {
     `<span>下载量：<strong class="account-value">${escapeHtml(formatAccountBytes(data.downloaded))}</strong></span>`,
     `<span>当前活动：上传 <strong class="account-value">↑${escapeHtml(formatAccountNumber(data.uploading))}</strong> 下载 <strong class="account-value">↓${escapeHtml(formatAccountNumber(data.downloading))}</strong></span>`,
   ].filter(Boolean).join("");
+
+  const profileLabels = {
+    created_at: "注册时间",
+    member_title: "用户等级",
+    country: "地区",
+    last_login: "最近登录",
+  };
+  const details = data.profile_details && typeof data.profile_details === "object"
+    ? Object.entries(profileLabels)
+      .filter(([key]) => data.profile_details[key] !== undefined && data.profile_details[key] !== null && String(data.profile_details[key]).trim())
+      .map(([key, label]) => `<span>${label}：<strong class="account-value">${escapeHtml(data.profile_details[key])}</strong></span>`)
+    : [];
+  profileDetails.innerHTML = details.join("");
+  profileDetails.hidden = details.length === 0;
 
   const clients = (Array.isArray(data.active_clients) ? data.active_clients : [])
     .map((client, index) => {
@@ -612,6 +627,8 @@ async function loadAccountInfo({ forceRefresh = false } = {}) {
     notice.textContent = errorText(error);
     notice.classList.add("error");
     $("#account-info-values").innerHTML = "";
+    $("#account-profile-details").innerHTML = "";
+    $("#account-profile-details").hidden = true;
     $("#account-client-items").innerHTML = "";
     $("#account-client-list").hidden = true;
   } finally {
