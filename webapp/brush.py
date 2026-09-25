@@ -59,6 +59,8 @@ UPLOAD_RATE_WINDOW_SECONDS = 3600
 EFFICIENCY_MIN_SAMPLE_TASKS = 3
 # 磁盘超限淘汰的删除原因前缀。
 EVICT_REASON_PREFIX = "磁盘超限淘汰 "
+# Retry the original request three more times before skipping an RSS item.
+DETAIL_RETRY_COUNT = 3
 
 
 def utc_now() -> str:
@@ -2306,28 +2308,70 @@ class BrushService:
         torrent_dir = Path(str(values.get("common_torrent_dir", values.get("brush_torrent_dir", "")))).expanduser()
         torrent_dir.mkdir(parents=True, exist_ok=True)
         candidates: list[dict[str, Any]] = []
-        for item_index, item in enumerate(items):
-            self._check_stopped()
+        failed_seeds: list[dict[str, str]] = []
+
+        def set_candidate_progress(item_index: int, name: str, judgment: str) -> None:
             self._set_progress(
                 33 + 36 * item_index / max(1, len(items)),
-                f"筛选 RSS 候选（{item_index + 1}/{len(items)}）",
+                f"筛选 RSS 候选（{item_index + 1}/{len(items)}）：{name} · {judgment}",
             )
+
+        for item_index, item in enumerate(items):
+            self._check_stopped()
             torrent_id = str(item["id"])
+            rss_name = str(item.get("title") or f"种子 {torrent_id}").strip()
+            set_candidate_progress(item_index, rss_name, "判断中")
             if self.state.is_in_cooldown(torrent_id, cooldown_hours=cooldown_hours):
+                set_candidate_progress(item_index, rss_name, "不符合：仍在冷却期")
                 continue
             if self.state.has_id(torrent_id):
+                set_candidate_progress(item_index, rss_name, "不符合：已经加入刷流")
                 continue
             published = item.get("publish_time")
             if published and (now - published).total_seconds() > publish_before:
+                set_candidate_progress(item_index, rss_name, "不符合：发布时间超出限制")
                 continue
             rss_size = int(item.get("size", -1) or -1)
             if rss_size > 0 and not min_size_bytes <= rss_size <= max_size_bytes:
+                set_candidate_progress(item_index, rss_name, "不符合：种子大小超出限制")
                 continue
             if self._over_space_budget(brush_size, available, values, max(rss_size, 0)):
+                set_candidate_progress(item_index, rss_name, "不符合：刷流空间不足")
                 continue
 
-            self._delay(delay_min, delay_max)
-            details = mt.detail(torrent_id)
+            details = None
+            last_detail_error: Exception | None = None
+            attempts = DETAIL_RETRY_COUNT + 1
+            for attempt in range(attempts):
+                self._check_stopped()
+                set_candidate_progress(
+                    item_index,
+                    rss_name,
+                    f"获取详情（第 {attempt + 1}/{attempts} 次）",
+                )
+                self._delay(delay_min, delay_max)
+                try:
+                    details = mt.detail(torrent_id)
+                    break
+                except BrushStopped:
+                    raise
+                except Exception as exc:
+                    last_detail_error = exc
+            if details is None:
+                diagnostic = exception_diagnostics(
+                    last_detail_error or RuntimeError("获取种子详情失败")
+                )
+                failed_seeds.append({
+                    "id": torrent_id,
+                    "name": rss_name,
+                    "error": diagnostic["message"],
+                    "error_type": diagnostic["error_type"],
+                    "trace_id": diagnostic["trace_id"],
+                    "traceback": diagnostic["traceback"],
+                })
+                set_candidate_progress(item_index, rss_name, "不符合：已跳过")
+                continue
+
             self._check_stopped()
             status = details.get("status") if isinstance(details.get("status"), dict) else {}
             name = str(details.get("name") or details.get("smallDescr") or "未知名称")
@@ -2335,17 +2379,24 @@ class BrushService:
             discount = str(status.get("discount") or details.get("discount") or "").upper()
             seeders = int(status.get("seeders", details.get("seeders", 0)) or 0)
             leechers = int(status.get("leechers", details.get("leechers", 0)) or 0)
+            reasons: list[str] = []
             if size <= 0 or not min_size_bytes <= size <= max_size_bytes:
-                continue
+                reasons.append("种子大小超出限制")
             if discount not in FREE_DISCOUNTS:
-                continue
+                reasons.append("当前不是免费或 2X 免费")
             free_end = parse_datetime(status.get("discountEndTime"))
             if free_end and (free_end - now).total_seconds() < free_time_hours * 3600:
-                continue
+                reasons.append("剩余免费时间不足")
             if leechers and leechers / max(seeders, 1) < ratio_limit:
-                continue
+                reasons.append("下载人数与做种人数比例不足")
             if self._over_space_budget(brush_size, available, values, size):
+                reasons.append("刷流空间不足")
+
+            if reasons:
+                set_candidate_progress(item_index, name, "不符合：" + "、".join(reasons))
                 continue
+
+            set_candidate_progress(item_index, name, "符合：已通过筛选条件")
 
             candidates.append({
                 "item_index": item_index,
@@ -2422,7 +2473,42 @@ class BrushService:
                 break
 
         self._set_progress(99, "整理本轮结果")
-        return {"added": added, "message": f"本轮添加 {added} 个刷流任务"}
+        result_message = f"本轮添加 {added} 个刷流任务"
+        if failed_seeds:
+            failure_lines = [
+                f"- {seed['name']}（ID {seed['id']}）：{seed['error']}"
+                for seed in failed_seeds
+            ]
+            traceback_text = "\n\n".join(
+                f"{seed['name']}（ID {seed['id']}）\n{seed['traceback']}"
+                for seed in failed_seeds if seed.get("traceback")
+            )
+            try:
+                self.state.record_message(
+                    source="刷流",
+                    event_type="candidate_fetch_failures",
+                    severity="error",
+                    title=f"刷流完成：{len(failed_seeds)} 个候选获取失败",
+                    message=(
+                        f"{result_message}；{len(failed_seeds)} 个种子详情获取失败并已跳过，其余候选继续执行。\n"
+                        "错误种子项：\n" + "\n".join(failure_lines)
+                    ),
+                    details=(
+                        f"本次刷流结果：{result_message}；{len(failed_seeds)} 个种子详情获取失败并已跳过。\n\n错误种子项：\n"
+                        + "\n".join(failure_lines)
+                    ),
+                    error_type="RSS 候选详情获取失败",
+                    traceback_text=traceback_text,
+                    payload={
+                        "result": result_message,
+                        "added": added,
+                        "failed_seeds": failed_seeds,
+                    },
+                )
+            except Exception:
+                # A notification write must not invalidate a completed brush cycle.
+                pass
+        return {"added": added, "message": result_message, "failed_count": len(failed_seeds)}
 
     @staticmethod
     def _over_space_budget(
