@@ -562,6 +562,7 @@ function renderAccountInfo(data) {
     : "";
   values.innerHTML = [
     `<span>用户名：<strong class="account-value">${escapeHtml(data.username || "—")}</strong></span>`,
+    `<span>UID：<strong class="account-value">${escapeHtml(data.uid || "—")}</strong></span>`,
     `<span>魔力值：<strong class="account-value">${escapeHtml(formatAccountNumber(data.bonus))}</strong></span>`,
     hourlyBonus,
     `<span>分享率：<strong class="account-value">${escapeHtml(shareRate)}</strong></span>`,

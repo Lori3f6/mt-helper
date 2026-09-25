@@ -342,12 +342,10 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             },
         )
 
-    def get_active_clients(self, uid: int | str) -> list[dict[str, Any]]:
-        """Return the current peer clients and their addresses for a member."""
-
+    def _mteam_io_member_post(self, endpoint: str, uid: int | str) -> dict[str, Any]:
         member_id = str(uid).strip()
         if not member_id:
-            raise ApiError("M-Team 活动客户端查询缺少用户 ID")
+            raise ApiError("M-Team 账号查询缺少用户 ID")
 
         boundary = "----WebKitFormBoundary" + os.urandom(12).hex()
         fields = (
@@ -362,7 +360,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         self.throttle(self.session.cancellation)
         _status, response_body = self.session.request_bytes(
             "POST",
-            "https://api.m-team.io/api/tracker/clientList",
+            f"https://api.m-team.io/api/{endpoint.lstrip('/')}",
             body=body.encode("utf-8"),
             headers={
                 "Content-Type": f"multipart/form-data; boundary={boundary}",
@@ -375,9 +373,27 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         try:
             response = json.loads(response_body.decode("utf-8", errors="replace"))
         except json.JSONDecodeError as exc:
-            raise ApiError("M-Team 活动客户端列表返回了无法解析的 JSON") from exc
+            raise ApiError("M-Team 账号接口返回了无法解析的 JSON") from exc
         if not isinstance(response, dict) or str(response.get("message", "")).upper() != "SUCCESS":
-            raise ApiError("M-Team 活动客户端列表查询失败")
+            raise ApiError("M-Team 账号接口查询失败")
+        return response
+
+    def get_member_profile_uid(self, uid: int | str) -> str:
+        """Fetch the member profile through the M-Team API host and return its UID."""
+
+        response = self._mteam_io_member_post("member/profile", uid)
+        profile = response.get("data")
+        if not isinstance(profile, dict):
+            raise ApiError("M-Team 账号资料返回格式无效")
+        member_id = profile.get("id") or profile.get("userId") or profile.get("userid")
+        if not member_id:
+            raise ApiError("M-Team 账号资料缺少用户 ID")
+        return str(member_id)
+
+    def get_active_clients(self, uid: int | str) -> list[dict[str, Any]]:
+        """Return the current peer clients and their addresses for a member."""
+
+        response = self._mteam_io_member_post("tracker/clientList", uid)
         rows = response.get("data")
         if not isinstance(rows, list):
             raise ApiError("M-Team 活动客户端列表返回格式无效")
@@ -431,13 +447,17 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             raise ApiError("M-Team 当前活动返回格式无效")
 
         member_id = profile.get("id") or profile.get("userId") or profile.get("userid")
+        profile_uid: str | None = None
         active_clients: list[dict[str, Any]] | None = None
         if member_id:
             try:
-                active_clients = self.get_active_clients(member_id)
+                profile_uid = self.get_member_profile_uid(member_id)
             except Exception:
-                # This optional endpoint should not hide the basic account metrics
-                # when the tracker client list is temporarily unavailable.
+                profile_uid = None
+            try:
+                active_clients = self.get_active_clients(profile_uid or member_id)
+            except Exception:
+                # Optional endpoints should not hide basic metrics when unavailable.
                 active_clients = None
 
         uploaded = self._number_value(member_count, "uploaded")
@@ -450,6 +470,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
 
         result = {
             "username": str(profile.get("username") or ""),
+            "uid": str(profile_uid or member_id or ""),
             "bonus": self._number_value(member_count, "bonus"),
             "share_rate": share_rate,
             "uploaded": uploaded,
