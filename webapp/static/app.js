@@ -235,6 +235,7 @@ function switchView(viewName) {
     section.classList.toggle("active", active);
   });
   if (viewName === "tasks") loadTasks({ refreshMTeam: true });
+  if (viewName === "common-settings") loadQbitFreeSpace();
   if (viewName === "connection-settings") loadAuthSettings();
 }
 
@@ -464,6 +465,56 @@ function renderTasks(data) {
   renderTaskGroup("#brush-tasks-body", state.taskItems.brush, state.taskSort.brush, "brush");
   renderTaskGroup("#magic-tasks-body", state.taskItems.magic, state.taskSort.magic, "magic");
   renderTaskGroup("#other-tasks-body", state.taskItems.other, state.taskSort.other, "other");
+  renderQbitStatus(data.qbit_status);
+}
+
+function renderQbitStatus(data) {
+  const status = data || {};
+  const label = $("#qbit-status-text");
+  if (!label) return;
+  label.classList.remove("connected", "disconnected");
+  if (!status.configured) {
+    label.textContent = "未配置";
+    label.classList.add("disconnected");
+  } else if (!status.connected) {
+    label.textContent = "连接失败";
+    label.classList.add("disconnected");
+  } else {
+    const peerState = {
+      connected: "P2P 已连接",
+      firewalled: "P2P 受限",
+      disconnected: "P2P 未连接",
+    }[status.connection_status] || "P2P 状态未知";
+    label.textContent = `WebUI 已连接${status.version ? ` · ${status.version}` : ""} · ${peerState}`;
+    label.classList.add("connected");
+  }
+  const values = {
+    "#qbit-upload-speed": status.stats_available ? formatSpeed(status.upload_speed) : "—",
+    "#qbit-download-speed": status.stats_available ? formatSpeed(status.download_speed) : "—",
+    "#qbit-uploaded": status.stats_available ? formatBytes(status.uploaded) : "—",
+    "#qbit-downloaded": status.stats_available ? formatBytes(status.downloaded) : "—",
+    "#qbit-seeds": status.connected && status.task_counts_available ? formatMagicCount(status.seeds) : "—",
+    "#qbit-peers": status.connected && status.task_counts_available ? formatMagicCount(status.peers) : "—",
+  };
+  for (const [selector, value] of Object.entries(values)) {
+    const element = $(selector);
+    if (element) element.textContent = value;
+  }
+}
+
+async function loadQbitFreeSpace() {
+  const display = $("#qbit-free-space-display");
+  const value = $("#qbit-free-space-value");
+  if (!display || !value) return;
+  display.hidden = true;
+  try {
+    const status = await requestJson("/api/qbit/free-space");
+    if (!status.available) return;
+    value.textContent = formatBytes(status.free_space_bytes);
+    display.hidden = false;
+  } catch (_error) {
+    display.hidden = true;
+  }
 }
 
 function refreshTaskGroup(table) {
@@ -1182,6 +1233,11 @@ async function loadTasks({ refreshMTeam = false } = {}) {
     showNotice("tasks-notice", "");
   } catch (error) {
     showNotice("tasks-notice", errorText(error), true);
+    renderQbitStatus({
+      configured: Boolean(String(state.settings?.qbit_url || "").trim()),
+      connected: false,
+      stats_available: false,
+    });
     $("#brush-tasks-body").innerHTML = '<tr><td colspan="9" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
     $("#magic-tasks-body").innerHTML = '<tr><td colspan="11" class="empty">无法加载刷魔任务。</td></tr>';
     $("#other-tasks-body").innerHTML = '<tr><td colspan="11" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
@@ -2199,7 +2255,9 @@ async function ensureAppStarted() {
   }
   await loadTasks({ refreshMTeam: true });
   window.setInterval(() => {
-    if (appAccessGranted() && state.currentView === "tasks") loadTasks();
+    if (!appAccessGranted()) return;
+    if (state.currentView === "tasks") loadTasks();
+    else if (!document.hidden && state.currentView === "common-settings") loadQbitFreeSpace();
   }, 15000);
   window.setInterval(() => {
     if (appAccessGranted() && !state.eventsConnected) {

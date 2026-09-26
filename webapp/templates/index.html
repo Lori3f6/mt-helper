@@ -120,6 +120,23 @@
             </div>
           </details>
         </div>
+
+        <div class="status-card panel" id="qbit-dashboard">
+          <div class="status-card-header">
+            <div class="status-title-group">
+              <strong>qBittorrent</strong>
+              <span id="qbit-status-text" class="task-meta">正在读取状态…</span>
+            </div>
+          </div>
+          <div class="status-metrics-grid qbit-metrics-grid">
+            <div><span>↑ 上传速度</span><strong id="qbit-upload-speed">—</strong></div>
+            <div><span>↓ 下载速度</span><strong id="qbit-download-speed">—</strong></div>
+            <div><span>上传总量（会话）</span><strong id="qbit-uploaded">—</strong></div>
+            <div><span>下载总量（会话）</span><strong id="qbit-downloaded">—</strong></div>
+            <div><span>当前 Seeds</span><strong id="qbit-seeds">—</strong></div>
+            <div><span>当前 Peers</span><strong id="qbit-peers">—</strong></div>
+          </div>
+        </div>
       </div>
       <div class="notice" id="magic-status-notice" hidden></div>
 
@@ -355,6 +372,10 @@
               <input name="common_torrent_dir" type="text">
             </label>
             <label>空任务列表确认次数<input name="common_qbit_healthy_empty_confirmations" type="number" min="1" max="10" step="1" value="3"></label>
+          </div>
+          <div id="qbit-free-space-display" class="qbit-free-space" hidden>
+            <span>qBittorrent 当前可用空间</span>
+            <strong id="qbit-free-space-value">—</strong>
           </div>
         </fieldset>
 

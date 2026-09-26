@@ -167,6 +167,7 @@ tr:last-child td { border-bottom: 0; }
 .brush-task-selection { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 12px 0; }
 .brush-task-selection .task-meta { margin: 0 auto 0 0; }
 .status-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; align-items: stretch; }
+#qbit-dashboard { grid-column: 1 / -1; }
 .status-card { display: flex; flex-direction: column; justify-content: space-between; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .status-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin-bottom: 10px; }
 .status-title-group { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -187,12 +188,17 @@ tr:last-child td { border-bottom: 0; }
 .brush-cycle-next strong { color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
 .status-metrics-grid { display: grid; grid-template-columns: 0.7fr 1.1fr 1.4fr; gap: 8px; }
 #magic-dashboard .status-metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.qbit-metrics-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .status-metrics-grid > div { padding: 9px 10px; background: var(--surface-muted); border: 1px solid var(--metric-border); border-radius: 5px; min-width: 0; }
 .status-metrics-grid > div > span:first-child { display: block; color: var(--muted); font-size: 12px; }
 .status-metrics-grid strong { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 700; color: var(--text); white-space: nowrap; letter-spacing: -0.2px; }
 .speed-arrow { display: inline-block; font-weight: 700; margin-right: 2px; }
 .speed-arrow.up { color: var(--success-text); }
 .speed-arrow.down { color: var(--danger); }
+.qbit-connection-state.connected { color: var(--success-text); }
+.qbit-connection-state.disconnected { color: var(--danger); }
+.qbit-free-space { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 10px 12px; background: var(--surface-muted); border: 1px solid var(--metric-border); border-radius: 5px; }
+.qbit-free-space strong { color: var(--text); font-variant-numeric: tabular-nums; }
 
 .account-and-exam-area { margin-top: 14px; display: grid; gap: 12px; }
 .account-info { display: grid; gap: 8px; padding: 12px 14px; margin-top: 0; }
@@ -510,10 +516,12 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
   .topbar { align-items: flex-start; flex-direction: column; gap: 8px; }
   .topbar-controls { width: 100%; flex-wrap: wrap; }
   .nav { flex: 1 1 100%; overflow-x: auto; }
+  .qbit-metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (max-width: 720px) {
   .status-summary-grid { grid-template-columns: 1fr; }
+  .qbit-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .topbar { align-items: flex-start; flex-direction: column; gap: 8px; padding: 16px; }
   .topbar-controls { width: 100%; align-items: flex-start; flex-direction: column; }
   .nav { width: 100%; overflow-x: auto; }
