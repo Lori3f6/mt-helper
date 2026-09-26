@@ -103,6 +103,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 name = parse_qs(parsed.query).get("name", [""])[0]
                 self._send_json(self.backend.setting_secret(name))
                 return
+            if route == "/api/qbit/free-space":
+                self._send_json(self.backend.qbit_free_space())
+                return
             if route == "/api/categories":
                 self._send_json({"items": self.backend.list_categories()})
                 return

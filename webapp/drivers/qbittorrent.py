@@ -110,6 +110,12 @@ class QBittorrentDriver(BTClient):
             raise ApiError("qBittorrent 返回的任务列表格式无效")
         return [item for item in data if isinstance(item, dict)]
 
+    def transfer_info(self) -> dict[str, Any]:
+        data = self._json(self._request("GET", "transfer/info"))
+        if not isinstance(data, dict):
+            raise ApiError("qBittorrent 返回的全局传输状态格式无效")
+        return data
+
     def list_tasks(self) -> list[dict[str, Any]]:
         return self.tasks()
 

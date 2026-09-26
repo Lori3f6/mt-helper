@@ -754,6 +754,18 @@ class WebBackend:
     def public_settings(self) -> dict[str, Any]:
         return self.settings.public()
 
+    def qbit_free_space(self) -> dict[str, Any]:
+        values = self.settings.load()
+        if not is_qbit_configured(values):
+            return {"available": False}
+        try:
+            client = self._bt_client(values)
+            client.test_connection()
+            free_space = int(client.free_space())
+        except Exception:
+            return {"available": False}
+        return {"available": True, "free_space_bytes": max(0, free_space)}
+
     def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
         result = self.settings.update(payload)
         if result.get("seedbox_auto_pause_tasks") and "seedbox_auto_pause_tasks" in payload:
@@ -972,10 +984,36 @@ class WebBackend:
                 "total": 0,
                 "total_pages": 0,
                 "group": group_name or "all",
+                "qbit_status": {"configured": False, "connected": False, "stats_available": False},
             }
         client = self._bt_client(values)
-        client.test_connection()
+        connection = client.test_connection()
         tasks = sorted(client.list_tasks(), key=lambda item: item.get("added_on", 0), reverse=True)
+        qbit_status: dict[str, Any] = {
+            "configured": True,
+            "connected": True,
+            "version": str(getattr(connection, "version", "") or ""),
+            "stats_available": False,
+            "task_counts_available": True,
+            "seeds": sum(max(0, to_int(task.get("num_seeds"))) for task in tasks),
+            "peers": sum(max(0, to_int(task.get("num_leechs"))) for task in tasks),
+        }
+        transfer_info = getattr(client, "transfer_info", None)
+        if callable(transfer_info):
+            try:
+                transfer = transfer_info()
+                qbit_status.update({
+                    "stats_available": True,
+                    "connection_status": str(transfer.get("connection_status", "") or ""),
+                    "upload_speed": to_int(transfer.get("up_info_speed")),
+                    "download_speed": to_int(transfer.get("dl_info_speed")),
+                    "uploaded": to_int(transfer.get("up_info_data")),
+                    "downloaded": to_int(transfer.get("dl_info_data")),
+                })
+            except Exception:
+                # Keep task management available if this qBittorrent version or
+                # proxy does not expose global transfer statistics.
+                pass
         brush_hashes = self.brush.tracked_hashes(tasks)
         magic_sync = self.magic.state.reconcile(tasks, healthy=True)
         for removed in magic_sync["removed"]:
@@ -1037,6 +1075,7 @@ class WebBackend:
             "total": total,
             "total_pages": (total + page_size - 1) // page_size if total else 0,
             "group": group_name or "all",
+            "qbit_status": qbit_status,
         }
 
     def list_categories(self) -> list[dict[str, Any]]:
