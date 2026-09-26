@@ -104,11 +104,14 @@ h2 { font-size: 18px; }
   background: transparent;
   color: var(--muted);
   padding: 10px 14px;
+  transition: color 180ms ease, border-color 180ms ease, background-color 180ms ease;
 }
 .nav-button:hover, .nav-button.active { color: var(--primary); border-bottom-color: var(--primary); }
 
 .container { max-width: 1380px; margin: 0 auto; padding: 28px; }
 .view[hidden] { display: none; }
+.view.active { animation: view-enter 180ms ease-out both; }
+@keyframes view-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 .section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .subsection-heading { margin: 28px 0 14px; }
 
@@ -167,7 +170,14 @@ tr:last-child td { border-bottom: 0; }
 .brush-task-selection { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 12px 0; }
 .brush-task-selection .task-meta { margin: 0 auto 0 0; }
 .status-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; align-items: stretch; }
-#qbit-dashboard { grid-column: 1 / -1; }
+.qbit-dashboard { grid-column: 1 / -1; }
+.qbit-dashboard-summary { display: flex; align-items: center; gap: 12px; min-width: 0; cursor: pointer; list-style: none; }
+.qbit-dashboard-summary::-webkit-details-marker { display: none; }
+.qbit-dashboard-summary > strong { flex: 0 0 auto; color: var(--text); font-size: 14px; }
+.qbit-dashboard-summary::after { content: "⌄"; flex: 0 0 auto; color: var(--muted); transition: transform 180ms ease; }
+.qbit-dashboard[open] .qbit-dashboard-summary::after { transform: rotate(180deg); }
+.qbit-summary-line { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.qbit-dashboard-details { margin-top: 12px; }
 .status-card { display: flex; flex-direction: column; justify-content: space-between; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .status-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin-bottom: 10px; }
 .status-title-group { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -188,7 +198,10 @@ tr:last-child td { border-bottom: 0; }
 .brush-cycle-next strong { color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
 .status-metrics-grid { display: grid; grid-template-columns: 0.7fr 1.1fr 1.4fr; gap: 8px; }
 #magic-dashboard .status-metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.qbit-metrics-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.qbit-metrics-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.qbit-traffic { min-width: 0; white-space: nowrap; }
+.qbit-traffic strong, .qbit-traffic small { display: block; }
+.qbit-traffic small { margin-top: 2px; color: var(--muted); font-size: 11px; }
 .status-metrics-grid > div { padding: 9px 10px; background: var(--surface-muted); border: 1px solid var(--metric-border); border-radius: 5px; min-width: 0; }
 .status-metrics-grid > div > span:first-child { display: block; color: var(--muted); font-size: 12px; }
 .status-metrics-grid strong { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 700; color: var(--text); white-space: nowrap; letter-spacing: -0.2px; }
@@ -509,14 +522,15 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
 @keyframes toast-enter { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
 
 @media (prefers-reduced-motion: reduce) {
-  body::before, .message-panel, :root.theme-transition, :root.theme-transition * { transition-duration: 0.01ms; }
+  body::before, .message-panel, .nav-button, .qbit-dashboard-summary::after, :root.theme-transition, :root.theme-transition * { transition-duration: 0.01ms; }
+  .view.active { animation-duration: 0.01ms; }
 }
 
 @media (max-width: 1100px) {
   .topbar { align-items: flex-start; flex-direction: column; gap: 8px; }
   .topbar-controls { width: 100%; flex-wrap: wrap; }
   .nav { flex: 1 1 100%; overflow-x: auto; }
-  .qbit-metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .qbit-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 720px) {

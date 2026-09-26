@@ -473,19 +473,22 @@ function renderQbitStatus(data) {
   const label = $("#qbit-status-text");
   if (!label) return;
   label.classList.remove("connected", "disconnected");
+  let compactConnection = "未配置";
   if (!status.configured) {
     label.textContent = "未配置";
     label.classList.add("disconnected");
   } else if (!status.connected) {
     label.textContent = "连接失败";
     label.classList.add("disconnected");
+    compactConnection = "连接失败";
   } else {
     const peerState = {
       connected: "P2P 已连接",
       firewalled: "P2P 受限",
       disconnected: "P2P 未连接",
     }[status.connection_status] || "P2P 状态未知";
-    label.textContent = `WebUI 已连接${status.version ? ` · ${status.version}` : ""} · ${peerState}`;
+    compactConnection = `WebUI 已连接 · ${peerState}`;
+    label.textContent = `${compactConnection}${status.version ? ` · ${status.version}` : ""}`;
     label.classList.add("connected");
   }
   const values = {
@@ -499,6 +502,16 @@ function renderQbitStatus(data) {
   for (const [selector, value] of Object.entries(values)) {
     const element = $(selector);
     if (element) element.textContent = value;
+  }
+  const summary = $("#qbit-summary-line");
+  if (summary) {
+    const uploadSpeed = values["#qbit-upload-speed"];
+    const downloadSpeed = values["#qbit-download-speed"];
+    const uploaded = values["#qbit-uploaded"];
+    const downloaded = values["#qbit-downloaded"];
+    const seeds = values["#qbit-seeds"];
+    const peers = values["#qbit-peers"];
+    summary.textContent = `${compactConnection} · ↑ ${uploadSpeed} (${uploaded}) · ↓ ${downloadSpeed} (${downloaded}) · Seeds ${seeds} / Peers ${peers}`;
   }
 }
 
@@ -2004,6 +2017,21 @@ async function addSearchResult(button) {
 }
 
 function bindEvents() {
+  const qbitDashboard = $("#qbit-dashboard");
+  try {
+    if (window.localStorage.getItem("qbit-dashboard-collapsed") === "true") {
+      qbitDashboard.open = false;
+    }
+  } catch (_error) {
+    // The panel remains usable when local storage is disabled.
+  }
+  qbitDashboard.addEventListener("toggle", () => {
+    try {
+      window.localStorage.setItem("qbit-dashboard-collapsed", String(!qbitDashboard.open));
+    } catch (_error) {
+      // Persisting the preference is optional.
+    }
+  });
   document.addEventListener("input", (event) => {
     const field = event.target.closest("[data-secret-name]");
     if (field) field.dataset.secretTouched = "true";
