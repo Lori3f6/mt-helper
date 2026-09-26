@@ -7,6 +7,7 @@ independent local process.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import threading
@@ -194,6 +195,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "bark_brush_failure_enabled": False,
     "bark_download_complete_enabled": False,
     "web_host": os.environ.get("WEB_HOST", "0.0.0.0"),
+    "web_allowed_subnets": os.environ.get("WEB_ALLOWED_SUBNETS", ""),
     "qbit_url": os.environ.get("QBIT_URL", default_qbit_url()),
     "qbit_username": os.environ.get("QBIT_USERNAME", ""),
     "qbit_password": os.environ.get("QBIT_PASSWORD", ""),
@@ -394,8 +396,7 @@ class SettingsStore:
                 continue
             value = payload[key]
             if key in SECRET_KEYS:
-                if str(value or "").strip():
-                    values[key] = str(value).strip()
+                values[key] = str(value or "").strip()
             elif key in BOOLEAN_SETTINGS:
                 values[key] = bool(value)
             elif key in INTEGER_SETTINGS:
@@ -431,6 +432,20 @@ class SettingsStore:
         if any(char in web_host for char in "\r\n"):
             raise WebAppError("网页监听地址不能包含换行")
         values["web_host"] = web_host
+
+        subnet_text = str(values.get("web_allowed_subnets", "")).strip()
+        subnet_tokens = [
+            token.strip()
+            for token in subnet_text.replace("\n", ",").split(",")
+            if token.strip()
+        ]
+        networks: list[str] = []
+        for token in subnet_tokens:
+            try:
+                networks.append(str(ipaddress.ip_network(token, strict=False)))
+            except ValueError as exc:
+                raise WebAppError(f"网页服务允许网段格式无效：{token}（请使用 CIDR）") from exc
+        values["web_allowed_subnets"] = ", ".join(dict.fromkeys(networks))
 
         for common_key, legacy_keys in COMMON_LEGACY_KEYS.items():
             if common_key in payload:
@@ -757,6 +772,48 @@ class WebBackend:
             self.magic.set_enabled(False)
         self.magic.wake()
         return result
+
+    def setting_secret(self, name: str) -> dict[str, str]:
+        if name not in SECRET_KEYS:
+            raise WebAppError("未知的凭据字段", 404)
+        return {"name": name, "value": str(self.settings.load().get(name, "") or "")}
+
+    def reannounce_tasks(self, hashes: list[Any]) -> dict[str, Any]:
+        if not isinstance(hashes, list) or not hashes:
+            raise WebAppError("请至少选择一个任务")
+        selected = list(dict.fromkeys(
+            str(value).strip().lower() for value in hashes if str(value).strip()
+        ))
+        if not selected or len(selected) > 1000:
+            raise WebAppError("一次最多可选择 1000 个任务")
+        values = self.settings.load()
+        if not is_qbit_configured(values):
+            raise WebAppError("请先配置 qBittorrent")
+        client = self._bt_client(values)
+        client.test_connection()
+        task_names = {
+            str(task.get("hash", "")).strip().lower(): str(task.get("name", ""))
+            for task in client.list_tasks()
+            if str(task.get("hash", "")).strip()
+        }
+        missing = [torrent_hash for torrent_hash in selected if torrent_hash not in task_names]
+        if missing:
+            raise WebAppError("部分任务已不在 qBittorrent 列表中，请刷新后重试", 404)
+        client.reannounce_torrents(selected)
+        task_names_text = "、".join(
+            task_names[torrent_hash] or torrent_hash[:12] for torrent_hash in selected
+        )
+        self._record_info_message(
+            source="任务管理",
+            event_type="manual_reannounce",
+            title="已发送 tracker reannounce 请求",
+            message=f"已为 {len(selected)} 个任务重新汇报 tracker：{task_names_text}",
+            payload={
+                "hashes": selected,
+                "task_names": [task_names[torrent_hash] for torrent_hash in selected],
+            },
+        )
+        return {"message": f"已为 {len(selected)} 个任务发送 reannounce 请求", "hashes": selected}
 
     def _bt_client(self, values: dict[str, Any] | None = None):
         return ClientFactory.create(values or self.settings.load(), "qbittorrent")

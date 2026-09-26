@@ -292,7 +292,18 @@ class QBittorrentDriver(BTClient):
     def reannounce_torrent(self, torrent_hash: str) -> None:
         torrent_hash = str(torrent_hash).strip()
         if torrent_hash:
-            self._request("POST", "torrents/reannounce", form={"hashes": torrent_hash})
+            self.reannounce_torrents([torrent_hash])
+
+    def reannounce_torrents(self, torrent_hashes: list[str]) -> None:
+        hashes = list(dict.fromkeys(
+            str(value).strip() for value in torrent_hashes if str(value).strip()
+        ))
+        if hashes:
+            self._request(
+                "POST",
+                "torrents/reannounce",
+                form={"hashes": "|".join(hashes)},
+            )
 
     @staticmethod
     def normalize_task(task: dict[str, Any]) -> TorrentTask:

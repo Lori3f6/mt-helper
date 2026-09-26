@@ -99,6 +99,10 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             if route == "/api/settings":
                 self._send_json(self.backend.public_settings())
                 return
+            if route == "/api/settings/secrets":
+                name = parse_qs(parsed.query).get("name", [""])[0]
+                self._send_json(self.backend.setting_secret(name))
+                return
             if route == "/api/categories":
                 self._send_json({"items": self.backend.list_categories()})
                 return
@@ -182,6 +186,10 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                     str(payload.get("id", "")),
                     payload.get("category"),
                 ))
+                return
+            if parsed.path == "/api/tasks/reannounce":
+                hashes = payload.get("hashes")
+                self._send_json(self.backend.reannounce_tasks(hashes))
                 return
             if parsed.path.startswith("/api/tasks/") and parsed.path.endswith("/category"):
                 hash_value = unquote(parsed.path[len("/api/tasks/"):-len("/category")]).strip("/")
@@ -685,6 +693,29 @@ class WebServer(ThreadingHTTPServer):
         self.backend = backend
         auth_path = backend.settings.path.with_name("web_auth.json")
         self.auth = AuthManager(auth_path, record_message=backend.record_message)
+
+    def verify_request(self, request: Any, client_address: tuple[str, int]) -> bool:
+        allowed_text = str(
+            self.backend.settings.load().get("web_allowed_subnets", "") or ""
+        ).strip()
+        if not allowed_text:
+            return True
+        try:
+            address = ipaddress.ip_address(str(client_address[0]))
+            networks = [
+                ipaddress.ip_network(token.strip(), strict=False)
+                for token in allowed_text.replace("\n", ",").split(",")
+                if token.strip()
+            ]
+        except ValueError:
+            return False
+        for network in networks:
+            candidate = address
+            if getattr(address, "ipv4_mapped", None) is not None and network.version == 4:
+                candidate = address.ipv4_mapped
+            if candidate.version == network.version and candidate in network:
+                return True
+        return False
 
 
 def parse_args() -> argparse.Namespace:
