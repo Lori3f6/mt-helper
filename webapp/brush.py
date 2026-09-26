@@ -52,6 +52,8 @@ DISCOUNT_REFRESH_INTERVAL_SECONDS = 30 * 60
 DISCOUNT_REFRESH_BATCH_SIZE = 15
 # 保种检查的执行间隔。它跑在自己的线程里，不受刷流周期时长影响。
 RETENTION_INTERVAL_SECONDS = 60
+# Reannounce scheduling is kept separate from the brush cycle and runs only when enabled.
+AUTO_REANNOUNCE_SCAN_INTERVAL_SECONDS = 15
 # 实测上传速率的统计窗口，与「最近一小时上传增量」这个设置同名同义。
 UPLOAD_RATE_WINDOW_SECONDS = 3600
 # 效率参照值取有产出任务的中位数。样本太少时中位数没有代表性，少于这个数量就
@@ -242,6 +244,19 @@ class BrushStateStore:
                         reason TEXT NOT NULL,
                         updated_at_unix REAL NOT NULL,
                         expires_at_unix REAL NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS brush_auto_reannounce (
+                        torrent_hash TEXT PRIMARY KEY,
+                        added_on REAL NOT NULL,
+                        baseline_peers INTEGER,
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        next_attempt_at REAL NOT NULL,
+                        stopped INTEGER NOT NULL DEFAULT 0,
+                        updated_at TEXT NOT NULL
                     )
                     """
                 )
@@ -914,6 +929,58 @@ class BrushStateStore:
                 "SELECT * FROM brush_torrents ORDER BY added_at DESC"
             ).fetchall()]
 
+    def auto_reannounce_states(self) -> dict[str, dict[str, Any]]:
+        with self._lock, self._connection() as connection:
+            rows = connection.execute("SELECT * FROM brush_auto_reannounce").fetchall()
+        return {str(row["torrent_hash"]).lower(): dict(row) for row in rows}
+
+    def save_auto_reannounce_state(
+        self,
+        torrent_hash: str,
+        *,
+        added_on: float,
+        baseline_peers: int | None,
+        attempts: int,
+        next_attempt_at: float,
+        stopped: bool = False,
+    ) -> None:
+        with self._lock, self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO brush_auto_reannounce
+                (torrent_hash, added_on, baseline_peers, attempts, next_attempt_at, stopped, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(torrent_hash) DO UPDATE SET
+                    added_on = excluded.added_on,
+                    baseline_peers = excluded.baseline_peers,
+                    attempts = excluded.attempts,
+                    next_attempt_at = excluded.next_attempt_at,
+                    stopped = excluded.stopped,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    str(torrent_hash).lower(), float(added_on), baseline_peers,
+                    max(0, int(attempts)), float(next_attempt_at), int(bool(stopped)), utc_now(),
+                ),
+            )
+
+    def prune_auto_reannounce_states(self, active_hashes: set[str], older_than: float) -> None:
+        normalized_hashes = {str(torrent_hash).lower() for torrent_hash in active_hashes}
+        with self._lock, self._connection() as connection:
+            rows = connection.execute(
+                "SELECT torrent_hash, added_on FROM brush_auto_reannounce"
+            ).fetchall()
+            stale_hashes = [
+                str(row["torrent_hash"])
+                for row in rows
+                if str(row["torrent_hash"]).lower() not in normalized_hashes
+                or float(row["added_on"] or 0) < float(older_than)
+            ]
+            connection.executemany(
+                "DELETE FROM brush_auto_reannounce WHERE torrent_hash = ?",
+                ((torrent_hash,) for torrent_hash in stale_hashes),
+            )
+
     def count(self) -> int:
         with self._lock, self._connection() as connection:
             return int(connection.execute("SELECT COUNT(*) FROM brush_torrents").fetchone()[0])
@@ -1164,6 +1231,7 @@ class BrushService:
         self._reconcile_lock = threading.Lock()
         self._wake = threading.Event()
         self._retention_wake = threading.Event()
+        self._reannounce_wake = threading.Event()
         self._stop = threading.Event()
         self._cycle_stop = threading.Event()
         self._http_cancellation_lock = threading.Lock()
@@ -1171,6 +1239,9 @@ class BrushService:
         self._http_cancellation_local = threading.local()
         self._thread: threading.Thread | None = None
         self._retention_thread: threading.Thread | None = None
+        self._reannounce_thread: threading.Thread | None = None
+        self._reannounce_error_signature = ""
+        self._reannounce_error_at = 0.0
         self._status_lock = threading.Lock()
         self._status: dict[str, Any] = {
             "running": False,
@@ -1215,8 +1286,12 @@ class BrushService:
         self._retention_thread = threading.Thread(
             target=self._retention_loop, name="web-brush-retention", daemon=True
         )
+        self._reannounce_thread = threading.Thread(
+            target=self._auto_reannounce_loop, name="web-brush-reannounce", daemon=True
+        )
         self._thread.start()
         self._retention_thread.start()
+        self._reannounce_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -1224,12 +1299,14 @@ class BrushService:
         self._cancel_active_http()
         self._wake.set()
         self._retention_wake.set()
-        for thread in (self._thread, self._retention_thread):
+        self._reannounce_wake.set()
+        for thread in (self._thread, self._retention_thread, self._reannounce_thread):
             if thread and thread.is_alive():
                 thread.join(timeout=5)
 
     def wake(self) -> None:
         self._wake.set()
+        self._reannounce_wake.set()
 
     def set_enabled(self, enabled: bool) -> dict[str, Any]:
         was_enabled = bool(self.settings.load().get("brush_enabled", False))
@@ -1671,6 +1748,227 @@ class BrushService:
             )
         except Exception:
             pass  # Warnings must not interrupt the background refresh loop.
+
+    def _auto_reannounce_loop(self) -> None:
+        while not self._stop.is_set():
+            values = self.settings.load()
+            enabled = bool(values.get("common_auto_reannounce_enabled", False))
+            if enabled and is_qbit_configured(values):
+                try:
+                    self._run_auto_reannounce_scan(values)
+                    self._reannounce_error_signature = ""
+                    wait_seconds = AUTO_REANNOUNCE_SCAN_INTERVAL_SECONDS
+                except Exception as exc:  # noqa: BLE001 - this worker must keep running
+                    self._record_auto_reannounce_error(exc)
+                    wait_seconds = 60
+            else:
+                wait_seconds = 30
+            self._reannounce_wake.wait(wait_seconds)
+            self._reannounce_wake.clear()
+
+    def _run_auto_reannounce_scan(
+        self,
+        values: dict[str, Any],
+        *,
+        now_unix: float | None = None,
+    ) -> None:
+        if now_unix is None:
+            now_unix = time.time()
+        max_age_seconds = max(1, int(values.get("common_auto_reannounce_age_minutes", 60) or 60)) * 60
+        max_attempts = max(1, int(values.get("common_auto_reannounce_max_attempts", 10) or 10))
+        growth_percent = max(0, int(values.get("common_auto_reannounce_peer_growth_percent", 50) or 0))
+        min_interval = max(15, int(values.get("common_auto_reannounce_interval_min_seconds", 90) or 90))
+        max_interval = max(min_interval, int(values.get("common_auto_reannounce_interval_max_seconds", 150) or 150))
+
+        qbit = QBitClient(values)
+        qbit.login()
+        tasks = qbit.tasks()
+        active_hashes = {
+            str(task.get("hash", "")).strip().lower()
+            for task in tasks
+            if str(task.get("hash", "")).strip()
+        }
+        self.state.prune_auto_reannounce_states(active_hashes, now_unix - max_age_seconds)
+        states = self.state.auto_reannounce_states()
+
+        for task in tasks:
+            torrent_hash = str(task.get("hash", "")).strip().lower()
+            if not torrent_hash:
+                continue
+            state_name = str(task.get("state", "")).strip().lower()
+            current = states.get(torrent_hash)
+            if self._auto_reannounce_is_downloading(task, state_name):
+                if current and not current.get("stopped"):
+                    self.state.save_auto_reannounce_state(
+                        torrent_hash,
+                        added_on=float(current["added_on"]),
+                        baseline_peers=current.get("baseline_peers"),
+                        attempts=int(current.get("attempts", 0)),
+                        next_attempt_at=float(current.get("next_attempt_at", 0) or 0),
+                        stopped=True,
+                    )
+                continue
+            if state_name != "stalleddl":
+                continue
+
+            try:
+                added_on = float(task.get("added_on", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            age_seconds = now_unix - added_on
+            if added_on <= 0 or age_seconds < 0 or age_seconds >= max_age_seconds:
+                continue
+            peer_count = self._auto_reannounce_peer_count(task)
+
+            if current is None or abs(float(current.get("added_on", 0) or 0) - added_on) > 1:
+                next_attempt_at = now_unix + random.uniform(min_interval, max_interval)
+                self.state.save_auto_reannounce_state(
+                    torrent_hash,
+                    added_on=added_on,
+                    baseline_peers=peer_count,
+                    attempts=0,
+                    next_attempt_at=next_attempt_at,
+                )
+                states[torrent_hash] = {
+                    "torrent_hash": torrent_hash,
+                    "added_on": added_on,
+                    "baseline_peers": peer_count,
+                    "attempts": 0,
+                    "next_attempt_at": next_attempt_at,
+                    "stopped": 0,
+                }
+                continue
+
+            if current.get("stopped"):
+                continue
+            attempts = int(current.get("attempts", 0) or 0)
+            baseline_peers = current.get("baseline_peers")
+            baseline_known = baseline_peers is not None
+            if baseline_peers is None and peer_count is not None:
+                baseline_peers = peer_count
+            if attempts >= max_attempts:
+                self.state.save_auto_reannounce_state(
+                    torrent_hash,
+                    added_on=added_on,
+                    baseline_peers=baseline_peers,
+                    attempts=attempts,
+                    next_attempt_at=float(current.get("next_attempt_at", 0) or 0),
+                    stopped=True,
+                )
+                continue
+            if now_unix < float(current.get("next_attempt_at", 0) or 0):
+                if baseline_peers != current.get("baseline_peers"):
+                    self.state.save_auto_reannounce_state(
+                        torrent_hash,
+                        added_on=added_on,
+                        baseline_peers=baseline_peers,
+                        attempts=attempts,
+                        next_attempt_at=float(current.get("next_attempt_at", 0) or 0),
+                    )
+                continue
+            if (
+                attempts > 0
+                and baseline_known
+                and peer_count is not None
+                and self._auto_reannounce_peer_growth_insufficient(
+                    int(baseline_peers), peer_count, growth_percent
+                )
+            ):
+                self.state.save_auto_reannounce_state(
+                    torrent_hash,
+                    added_on=added_on,
+                    baseline_peers=int(baseline_peers),
+                    attempts=attempts,
+                    next_attempt_at=float(current.get("next_attempt_at", 0) or 0),
+                    stopped=True,
+                )
+                continue
+
+            attempts += 1
+            next_attempt_at = now_unix + random.uniform(min_interval, max_interval)
+            self.state.save_auto_reannounce_state(
+                torrent_hash,
+                added_on=added_on,
+                baseline_peers=baseline_peers,
+                attempts=attempts,
+                next_attempt_at=next_attempt_at,
+                stopped=attempts >= max_attempts,
+            )
+            states[torrent_hash] = {
+                **current,
+                "baseline_peers": baseline_peers,
+                "attempts": attempts,
+                "next_attempt_at": next_attempt_at,
+                "stopped": int(attempts >= max_attempts),
+            }
+            try:
+                qbit.reannounce_torrent(torrent_hash)
+            except Exception as exc:  # noqa: BLE001 - one bad tracker must not block other torrents
+                self._record_auto_reannounce_task_warning(torrent_hash, attempts, exc)
+
+    @staticmethod
+    def _auto_reannounce_peer_count(task: dict[str, Any]) -> int | None:
+        try:
+            count = int(task.get("num_incomplete"))
+        except (TypeError, ValueError):
+            return None
+        return count if count >= 0 else None
+
+    @staticmethod
+    def _auto_reannounce_is_downloading(task: dict[str, Any], state_name: str) -> bool:
+        try:
+            download_speed = int(task.get("dlspeed", 0) or 0)
+        except (TypeError, ValueError):
+            download_speed = 0
+        return state_name in {"downloading", "forceddl"} or download_speed > 0
+
+    @staticmethod
+    def _auto_reannounce_peer_growth_insufficient(
+        baseline_peers: int,
+        current_peers: int,
+        growth_percent: int,
+    ) -> bool:
+        if baseline_peers == 0:
+            return current_peers == 0
+        target = baseline_peers * (1 + growth_percent / 100)
+        return current_peers < target
+
+    def _record_auto_reannounce_task_warning(
+        self,
+        torrent_hash: str,
+        attempt: int,
+        exc: Exception,
+    ) -> None:
+        try:
+            self.state.record_message(
+                source="自动 reannounce",
+                event_type="auto_reannounce_warning",
+                severity="warning",
+                title="reannounce 请求失败",
+                message=f"任务 {torrent_hash[:12]} 第 {attempt} 次 reannounce 请求失败：{exc}",
+                payload={"torrent_hash": torrent_hash, "attempt": attempt},
+            )
+        except Exception:
+            pass
+
+    def _record_auto_reannounce_error(self, exc: Exception) -> None:
+        now = time.monotonic()
+        signature = f"{type(exc).__name__}:{exc}"
+        if signature == self._reannounce_error_signature and now - self._reannounce_error_at < 300:
+            return
+        self._reannounce_error_signature = signature
+        self._reannounce_error_at = now
+        try:
+            self.state.record_message(
+                source="自动 reannounce",
+                event_type="auto_reannounce_error",
+                severity="error",
+                title="新任务自动 reannounce 检查失败",
+                message=str(exc) or type(exc).__name__,
+                error_type=type(exc).__name__,
+            )
+        except Exception:
+            pass
 
     def _run_background_cycle(self) -> None:
         if not self._run_lock.acquire(blocking=False):

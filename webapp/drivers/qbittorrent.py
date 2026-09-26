@@ -289,6 +289,11 @@ class QBittorrentDriver(BTClient):
         if torrent_hashes:
             self._request("POST", "torrents/resume", form={"hashes": "|".join(torrent_hashes)})
 
+    def reannounce_torrent(self, torrent_hash: str) -> None:
+        torrent_hash = str(torrent_hash).strip()
+        if torrent_hash:
+            self._request("POST", "torrents/reannounce", form={"hashes": torrent_hash})
+
     @staticmethod
     def normalize_task(task: dict[str, Any]) -> TorrentTask:
         """Map qBittorrent's task object without using it as project state."""

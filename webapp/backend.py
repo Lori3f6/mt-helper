@@ -52,6 +52,7 @@ BOOLEAN_SETTINGS = frozenset({
     "magic_allow_2x_free",
     "common_incomplete_timeout_same_as_free_time",
     "common_delete_unfinished_not_free",
+    "common_auto_reannounce_enabled",
     "seedbox_auto_pause_tasks",
     "bark_enabled",
     "bark_seedbox_enabled",
@@ -95,6 +96,11 @@ INTEGER_SETTINGS = {
     "common_stall_dl_timeout_minutes": (0, 10080),
     "common_stall_dl_cooldown_hours": (0, 720),
     "common_log_retention_days": (0, 3650),
+    "common_auto_reannounce_age_minutes": (1, 1440),
+    "common_auto_reannounce_interval_min_seconds": (15, 3600),
+    "common_auto_reannounce_interval_max_seconds": (15, 3600),
+    "common_auto_reannounce_peer_growth_percent": (0, 1000),
+    "common_auto_reannounce_max_attempts": (1, 100),
 }
 
 FLOAT_SETTINGS = {
@@ -163,6 +169,24 @@ DEFAULT_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:155.0) Gecko/20100101 F
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "common_user_agent": os.environ.get("COMMON_USER_AGENT", DEFAULT_USER_AGENT),
+    "common_auto_reannounce_enabled": (
+        os.environ.get("WEB_COMMON_AUTO_REANNOUNCE_ENABLED", "false").lower() == "true"
+    ),
+    "common_auto_reannounce_age_minutes": int(
+        os.environ.get("WEB_COMMON_AUTO_REANNOUNCE_AGE_MINUTES", "60")
+    ),
+    "common_auto_reannounce_interval_min_seconds": int(
+        os.environ.get("WEB_COMMON_AUTO_REANNOUNCE_INTERVAL_MIN_SECONDS", "90")
+    ),
+    "common_auto_reannounce_interval_max_seconds": int(
+        os.environ.get("WEB_COMMON_AUTO_REANNOUNCE_INTERVAL_MAX_SECONDS", "150")
+    ),
+    "common_auto_reannounce_peer_growth_percent": int(
+        os.environ.get("WEB_COMMON_AUTO_REANNOUNCE_PEER_GROWTH_PERCENT", "50")
+    ),
+    "common_auto_reannounce_max_attempts": int(
+        os.environ.get("WEB_COMMON_AUTO_REANNOUNCE_MAX_ATTEMPTS", "10")
+    ),
     "seedbox_auto_pause_tasks": False,
     "bark_enabled": False,
     "bark_api_key": os.environ.get("BARK_API_KEY", ""),
@@ -420,6 +444,10 @@ class SettingsStore:
             values.get("common_api_delay_max_seconds", 0) or 0
         ):
             raise WebAppError("通用 API 最小请求间隔不能大于最大请求间隔")
+        if int(values.get("common_auto_reannounce_interval_min_seconds", 0) or 0) > int(
+            values.get("common_auto_reannounce_interval_max_seconds", 0) or 0
+        ):
+            raise WebAppError("自动 reannounce 最小间隔不能大于最大间隔")
         if float(values.get("brush_min_torrent_size_gb", 0) or 0) > float(
             values.get("brush_max_torrent_size_gb", 0) or 0
         ):

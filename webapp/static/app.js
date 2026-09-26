@@ -1444,6 +1444,9 @@ const BRUSH_SETTING_FIELDS = [
 
 const COMMON_SETTING_FIELDS = [
   "common_user_agent", "common_max_total_tasks", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
+  "common_auto_reannounce_enabled", "common_auto_reannounce_age_minutes",
+  "common_auto_reannounce_interval_min_seconds", "common_auto_reannounce_interval_max_seconds",
+  "common_auto_reannounce_peer_growth_percent", "common_auto_reannounce_max_attempts",
   "seedbox_auto_pause_tasks",
   "bark_enabled", "bark_api_key", "bark_seedbox_enabled",
   "bark_brush_failure_enabled", "bark_download_complete_enabled",

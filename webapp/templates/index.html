@@ -362,6 +362,19 @@
         </fieldset>
 
         <fieldset>
+          <legend>新任务自动 reannounce</legend>
+          <label class="check"><input name="common_auto_reannounce_enabled" type="checkbox"> 启用新任务自动 reannounce</label>
+          <div class="grid two">
+            <label>新任务检测时限（分钟）<input name="common_auto_reannounce_age_minutes" type="number" min="1" max="1440" step="1" value="60"></label>
+            <label>每个任务最多尝试次数<input name="common_auto_reannounce_max_attempts" type="number" min="1" max="100" step="1" value="10"></label>
+            <label>随机间隔最小值（秒）<input name="common_auto_reannounce_interval_min_seconds" type="number" min="15" max="3600" step="1" value="90"></label>
+            <label>随机间隔最大值（秒）<input name="common_auto_reannounce_interval_max_seconds" type="number" min="15" max="3600" step="1" value="150"></label>
+            <label>peer 数增长门槛（%）<input name="common_auto_reannounce_peer_growth_percent" type="number" min="0" max="1000" step="1" value="50"></label>
+          </div>
+          <p class="field-help">开启后，qBittorrent 中新加入且处于 stalledDL 的任务会按随机间隔重新汇报 tracker。默认仅检查加入 60 分钟内的任务，间隔 90–150 秒，最多 10 次。使用 tracker 返回的 peer 总数判断增长：初始 10 人时，更新后少于 15 人会停止后续 reannounce；任务进入下载状态也会停止。tracker 未提供 peer 数时会按最大次数重试。此操作只停止自动 reannounce，不会暂停或删除种子。</p>
+        </fieldset>
+
+        <fieldset>
           <legend>Seedbox 检测</legend>
           <label class="check"><input name="seedbox_auto_pause_tasks" type="checkbox"> 检测到 Seedbox 后自动暂停全部任务</label>
           <p class="field-help">此设置用于避免下载流量被错误统计。检测到任意活动客户端带有 Seedbox 标识时，会暂停 qBittorrent 中的全部任务。</p>
