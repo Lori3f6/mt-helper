@@ -24,6 +24,7 @@ const state = {
   tasksLoaded: false,
   tasksLoading: false,
   taskItems: { brush: [], magic: [], other: [] },
+  selectedBrushHashes: new Set(),
   brushTaskPage: 1,
   brushTaskPageSize: 10,
   taskSort: {
@@ -234,7 +235,7 @@ function switchView(viewName) {
     section.classList.toggle("active", active);
   });
   if (viewName === "tasks") loadTasks({ refreshMTeam: true });
-  if (viewName === "auth-settings") loadAuthSettings();
+  if (viewName === "connection-settings") loadAuthSettings();
 }
 
 async function loadCategories() {
@@ -359,22 +360,28 @@ function taskRow(task, table = "brush") {
     const score = isMagic ? task.local_a ?? task.magic_a_estimate : task.score;
     const scoreTitle = isMagic ? "按本地公式估算的单任务 A 贡献" : "与保种清理判定同一套算法，可据此设置最低收益分";
     const trafficCells = table === "brush"
-      ? `<td>${escapeHtml(formatSpeed(task.upspeed))} (${escapeHtml(formatBytes(task.uploaded))})</td>
-      <td>${escapeHtml(formatSpeed(task.dlspeed))} (${escapeHtml(formatBytes(task.downloaded))})</td>`
+      ? `<td class="task-traffic"><strong>${escapeHtml(formatSpeed(task.upspeed))}</strong><small>${escapeHtml(formatBytes(task.uploaded))}</small></td>
+      <td class="task-traffic"><strong>${escapeHtml(formatSpeed(task.dlspeed))}</strong><small>${escapeHtml(formatBytes(task.downloaded))}</small></td>`
       : `<td>${escapeHtml(formatSpeed(task.upspeed))}</td>
       <td>${escapeHtml(formatSpeed(task.dlspeed))}</td>
       <td>${escapeHtml(formatBytes(task.uploaded))}</td>
       <td>${escapeHtml(formatBytes(task.downloaded))}</td>`;
+    const selectionCell = table === "brush"
+      ? `<td><input class="table-checkbox brush-task-select" type="checkbox" data-hash="${hash}" aria-label="选择任务 ${escapeHtml(task.name)}" ${state.selectedBrushHashes.has(String(task.hash).toLowerCase()) ? "checked" : ""}></td>`
+      : "";
+    const reannounceButton = table === "brush"
+      ? `<button class="button secondary small reannounce-task" data-hash="${hash}">Reannounce</button>`
+      : "";
     return `<tr>
+      ${selectionCell}
       <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}</div><div class="task-meta">${hash}</div>${replacementMeta(task)}</td>
       <td class="task-score" title="${escapeHtml(scoreTitle)}">${escapeHtml(scoreText(score))}</td>
       <td>${escapeHtml(stateLabel)}</td>
       <td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>
       <td>${escapeHtml(task.size_display)}</td>
       ${trafficCells}
-      <td><select class="task-category" data-hash="${hash}">${categoryOptions(task.category || "")}</select></td>
       <td><div class="actions">
-        <button class="button secondary small save-category" data-hash="${hash}">保存分类</button>
+        ${reannounceButton}
         <button class="button danger small delete-task" data-hash="${hash}">删除</button>
       </div></td>
     </tr>`;
@@ -402,16 +409,36 @@ function renderTaskGroup(bodySelector, items, sortState, table = "brush") {
     }
   }
   if (!ordered.length) {
-    body.innerHTML = `<tr><td colspan="${table === "brush" ? 9 : 11}" class="empty">暂无任务。</td></tr>`;
+    body.innerHTML = `<tr><td colspan="${table === "brush" ? 9 : 10}" class="empty">暂无任务。</td></tr>`;
+    if (table === "brush") updateBrushTaskSelectionUi([]);
     return;
   }
   body.innerHTML = visible.map((task) => taskRow(task, table)).join("");
+  if (table === "brush") updateBrushTaskSelectionUi(visible);
+}
+
+function updateBrushTaskSelectionUi(visible = null) {
+  const count = $("#brush-task-selection-count");
+  const action = $("#brush-reannounce-selected");
+  if (count) count.textContent = `已选 ${state.selectedBrushHashes.size} 项`;
+  if (action) action.disabled = state.selectedBrushHashes.size === 0;
+  const selectPage = $("#brush-select-page");
+  if (!selectPage) return;
+  const ordered = TaskSort.sortTasks(state.taskItems.brush || [], state.taskSort.brush);
+  const start = (state.brushTaskPage - 1) * state.brushTaskPageSize;
+  const pageTasks = visible ?? ordered.slice(start, start + state.brushTaskPageSize);
+  const selectedOnPage = pageTasks.filter((task) => state.selectedBrushHashes.has(String(task.hash).toLowerCase())).length;
+  selectPage.checked = pageTasks.length > 0 && selectedOnPage === pageTasks.length;
+  selectPage.indeterminate = selectedOnPage > 0 && selectedOnPage < pageTasks.length;
+  selectPage.disabled = pageTasks.length === 0;
 }
 
 function renderTasks(data) {
   state.taskItems.brush = data.brush_items || [];
   state.taskItems.magic = data.magic_items || [];
   state.taskItems.other = data.other_items || [];
+  const activeBrushHashes = new Set(state.taskItems.brush.map((task) => String(task.hash || "").toLowerCase()));
+  state.selectedBrushHashes = new Set([...state.selectedBrushHashes].filter((hash) => activeBrushHashes.has(hash)));
   $("#brush-task-count").textContent = `共 ${data.brush_total ?? state.taskItems.brush.length} 个`;
   const magicCount = $("#magic-task-count-table");
   if (magicCount) magicCount.textContent = `共 ${data.magic_total ?? state.taskItems.magic.length} 个`;
@@ -1424,7 +1451,7 @@ async function loadSearch(page = 1) {
 }
 
 const CONNECTION_SETTING_FIELDS = [
-  "web_host", "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
+  "web_host", "web_allowed_subnets", "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
   "qbit_default_category", "qbit_default_tags", "qbit_verify_cert",
   "mt_host", "mt_api_key", "mt_rss_url_brush", "mt_rss_url_movie",
   "use_ipv6_download",
@@ -1487,21 +1514,10 @@ function readSettingsForm(formId) {
   const values = {};
   for (const name of fields) {
     const field = form.elements.namedItem(name);
+    if (field.dataset.secretName && field.dataset.secretTouched !== "true") continue;
     if (field.type === "checkbox") values[name] = field.checked;
     else if (PERCENT_SETTING_FIELDS.has(name)) values[name] = Number(field.value) / 100;
     else values[name] = field.type === "password" ? field.value : field.value.trim();
-  }
-  if (formId === "connection-settings-form") {
-    const clearSecrets = [];
-    if (form.elements.namedItem("clear_qbit_username").checked) clearSecrets.push("qbit_username");
-    if (form.elements.namedItem("clear_qbit_password").checked) clearSecrets.push("qbit_password");
-    if (form.elements.namedItem("clear_qbit_api_key").checked) clearSecrets.push("qbit_api_key");
-    if (form.elements.namedItem("clear_mt_api_key").checked) clearSecrets.push("mt_api_key");
-    values.clear_secrets = clearSecrets;
-  } else if (formId === "common-settings-form") {
-    values.clear_secrets = form.elements.namedItem("clear_bark_api_key").checked
-      ? ["bark_api_key"]
-      : [];
   }
   return values;
 }
@@ -1542,16 +1558,15 @@ function fillSettings(data) {
   }
   syncIncompleteTimeoutField();
   const status = data.secret_status || {};
-  connectionForm.elements.namedItem("qbit_username").placeholder = status.qbit_username ? "已保存，留空保持不变" : "尚未设置";
-  connectionForm.elements.namedItem("qbit_password").placeholder = status.qbit_password ? "已保存，留空保持不变" : "尚未设置";
-  connectionForm.elements.namedItem("qbit_api_key").placeholder = status.qbit_api_key ? "已保存，留空保持不变" : "尚未设置";
-  connectionForm.elements.namedItem("mt_api_key").placeholder = status.mt_api_key ? "已保存，留空保持不变" : "尚未设置";
-  commonForm.elements.namedItem("bark_api_key").placeholder = status.bark_api_key
-    ? "已保存，留空保持不变"
-    : "尚未设置";
-  $("#bark-api-key-status").textContent = status.bark_api_key
-    ? "已保存 API Key；留空会保留，勾选下方选项可清除。"
-    : "留空会保留已保存的 Key。";
+  for (const form of [connectionForm, commonForm]) {
+    form.querySelectorAll("[data-secret-name]").forEach((field) => {
+      const configured = status[field.dataset.secretName] === true;
+      field.dataset.hasSavedSecret = String(configured);
+      field.placeholder = configured ? "********" : "未设置";
+      field.dataset.secretTouched = "false";
+    });
+  }
+  $("#bark-api-key-status").textContent = status.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
 }
 
 function syncIncompleteTimeoutField() {
@@ -1560,6 +1575,55 @@ function syncIncompleteTimeoutField() {
   const sameAsFreeTime = form.elements.namedItem("common_incomplete_timeout_same_as_free_time").checked;
   form.elements.namedItem("common_incomplete_timeout_hours").disabled = sameAsFreeTime;
   form.elements.namedItem("common_incomplete_timeout_hours").required = !sameAsFreeTime;
+}
+
+async function toggleSecretField(button) {
+  const input = button.closest(".secret-control")?.querySelector("input");
+  if (!input) return;
+  if (input.type === "password") {
+    if (!input.value && input.dataset.hasSavedSecret === "true" && input.dataset.secretName) {
+      button.disabled = true;
+      try {
+        const query = new URLSearchParams({ name: input.dataset.secretName });
+        const result = await requestJson(`/api/settings/secrets?${query}`);
+        input.value = result.value || "";
+      } catch (error) {
+        notifyErrorToast(error);
+        return;
+      } finally {
+        button.disabled = false;
+      }
+    }
+    input.type = "text";
+    button.setAttribute("aria-label", "隐藏内容");
+    button.title = "隐藏内容";
+  } else {
+    input.type = "password";
+    button.setAttribute("aria-label", "显示内容");
+    button.title = "显示内容";
+  }
+}
+
+function hideSecretField(input) {
+  if (!input) return;
+  input.type = "password";
+  const button = input.closest(".secret-control")?.querySelector(".secret-toggle");
+  if (button) {
+    button.setAttribute("aria-label", "显示内容");
+    button.title = "显示内容";
+  }
+}
+
+function alignHelpTip(tip) {
+  if (!tip) return;
+  tip.classList.remove("edge-left", "edge-right");
+  const rect = tip.getBoundingClientRect();
+  const halfPopoverWidth = Math.min(170, Math.max(0, (window.innerWidth - 40) / 2));
+  if (rect.left + rect.width / 2 < halfPopoverWidth + 20) {
+    tip.classList.add("edge-left");
+  } else if (window.innerWidth - (rect.left + rect.width / 2) < halfPopoverWidth + 20) {
+    tip.classList.add("edge-right");
+  }
 }
 
 async function saveSettings(event) {
@@ -1574,14 +1638,6 @@ async function saveSettings(event) {
       body: JSON.stringify(readSettingsForm(form.id)),
     });
     fillSettings(state.settings);
-    if (form.id === "connection-settings-form") {
-      form.elements.namedItem("qbit_password").value = "";
-      form.elements.namedItem("qbit_api_key").value = "";
-      form.elements.namedItem("mt_api_key").value = "";
-    } else if (form.id === "common-settings-form") {
-      form.elements.namedItem("bark_api_key").value = "";
-      form.elements.namedItem("clear_bark_api_key").checked = false;
-    }
     status.textContent = "设置已保存";
     status.className = "settings-status test-result success";
     const toastMessage = {
@@ -1615,18 +1671,30 @@ async function testService(service) {
   }
 }
 
-async function saveTaskCategory(button) {
-  const row = button.closest("tr");
-  const select = row.querySelector(".task-category");
+async function reannounceTasks(hashes, button = null) {
+  if (!hashes.length) return;
+  const originalText = button?.textContent;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "请求中…";
+  }
   try {
-    await requestJson(`/api/tasks/${encodeURIComponent(button.dataset.hash)}/category`, {
+    const result = await requestJson("/api/tasks/reannounce", {
       method: "POST",
-      body: JSON.stringify({ category: select.value }),
+      body: JSON.stringify({ hashes }),
     });
-    showToast("分类更新成功");
+    state.selectedBrushHashes.clear();
+    showToast(result.message || "已发送 reannounce 请求");
     await loadTasks();
   } catch (error) {
     notifyErrorToast(error);
+  } finally {
+    if (button) {
+      button.textContent = originalText || "重新汇报 tracker";
+      button.disabled = button.id === "brush-reannounce-selected"
+        ? state.selectedBrushHashes.size === 0
+        : false;
+    }
   }
 }
 
@@ -1880,6 +1948,48 @@ async function addSearchResult(button) {
 }
 
 function bindEvents() {
+  document.addEventListener("input", (event) => {
+    const field = event.target.closest("[data-secret-name]");
+    if (field) field.dataset.secretTouched = "true";
+  });
+  document.addEventListener("click", (event) => {
+    const toggle = event.target.closest(".secret-toggle");
+    if (toggle) toggleSecretField(toggle);
+    const helpButton = event.target.closest(".help-trigger");
+    if (helpButton) {
+      const tip = helpButton.closest(".help-tip");
+      alignHelpTip(tip);
+      const open = tip.classList.toggle("is-open");
+      helpButton.setAttribute("aria-expanded", String(open));
+      document.querySelectorAll(".help-tip.is-open").forEach((other) => {
+        if (other === tip) return;
+        other.classList.remove("is-open");
+        other.querySelector(".help-trigger")?.setAttribute("aria-expanded", "false");
+      });
+      return;
+    }
+    if (!event.target.closest(".help-tip")) {
+      document.querySelectorAll(".help-tip.is-open").forEach((tip) => {
+        tip.classList.remove("is-open");
+        tip.querySelector(".help-trigger")?.setAttribute("aria-expanded", "false");
+      });
+    }
+  });
+  document.addEventListener("pointerover", (event) => {
+    const helpButton = event.target.closest?.(".help-trigger");
+    if (helpButton) alignHelpTip(helpButton.closest(".help-tip"));
+  });
+  document.addEventListener("focusin", (event) => {
+    const helpButton = event.target.closest?.(".help-trigger");
+    if (helpButton) alignHelpTip(helpButton.closest(".help-tip"));
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    document.querySelectorAll(".help-tip.is-open").forEach((tip) => {
+      tip.classList.remove("is-open");
+      tip.querySelector(".help-trigger")?.setAttribute("aria-expanded", "false");
+    });
+  });
   $("#account-info").addEventListener("click", (event) => {
     const button = event.target.closest(".masked-address, .privacy-reveal");
     if (!button) return;
@@ -1907,6 +2017,28 @@ function bindEvents() {
     state.brushTaskPageSize = Number(event.target.value) || 10;
     state.brushTaskPage = 1;
     refreshTaskGroup("brush");
+  });
+  $("#brush-select-page").addEventListener("change", (event) => {
+    const ordered = TaskSort.sortTasks(state.taskItems.brush || [], state.taskSort.brush);
+    const start = (state.brushTaskPage - 1) * state.brushTaskPageSize;
+    const visible = ordered.slice(start, start + state.brushTaskPageSize);
+    for (const task of visible) {
+      const hash = String(task.hash || "").toLowerCase();
+      if (event.target.checked) state.selectedBrushHashes.add(hash);
+      else state.selectedBrushHashes.delete(hash);
+    }
+    refreshTaskGroup("brush");
+  });
+  $("#brush-tasks-body").addEventListener("change", (event) => {
+    const checkbox = event.target.closest(".brush-task-select");
+    if (!checkbox) return;
+    const hash = String(checkbox.dataset.hash || "").toLowerCase();
+    if (checkbox.checked) state.selectedBrushHashes.add(hash);
+    else state.selectedBrushHashes.delete(hash);
+    updateBrushTaskSelectionUi();
+  });
+  $("#brush-reannounce-selected").addEventListener("click", (event) => {
+    reannounceTasks([...state.selectedBrushHashes], event.currentTarget);
   });
   $("#brush-candidate-trigger").addEventListener("click", openBrushCandidateDialog);
   $("#brush-candidate-close").addEventListener("click", closeBrushCandidateDialog);
@@ -2013,10 +2145,10 @@ function bindEvents() {
     button.addEventListener("click", () => testService(button.dataset.test));
   });
   ["#brush-tasks-body", "#magic-tasks-body", "#other-tasks-body"].forEach((selector) => $(selector).addEventListener("click", (event) => {
-    const categoryButton = event.target.closest(".save-category");
     const deleteButton = event.target.closest(".delete-task");
-    if (categoryButton) saveTaskCategory(categoryButton);
+    const reannounceButton = event.target.closest(".reannounce-task");
     if (deleteButton) deleteTask(deleteButton);
+    if (reannounceButton) reannounceTasks([reannounceButton.dataset.hash], reannounceButton);
   }));
   $("#search-results").addEventListener("click", (event) => {
     const button = event.target.closest(".add-search-result");
@@ -2177,6 +2309,7 @@ async function submitPasswordLogin(event) {
     $("#auth-login-error").textContent = `${error.message}${suffix}`;
   } finally {
     passwordField.value = "";
+    hideSecretField(passwordField);
   }
 }
 
@@ -2233,6 +2366,8 @@ async function loadAuthSettings() {
     form.elements.namedItem("enabled").checked = settings.enabled === true;
     form.elements.namedItem("username").value = settings.username || "";
     form.elements.namedItem("password").value = "";
+    hideSecretField(form.elements.namedItem("username"));
+    hideSecretField(form.elements.namedItem("password"));
     form.elements.namedItem("max_retries").value = settings.max_retries ?? 5;
     form.elements.namedItem("login_timeout_seconds").value = settings.login_timeout_seconds ?? 0;
     $("#auth-api-key-status").textContent = settings.api_key_configured
@@ -2283,12 +2418,15 @@ async function saveAuthSettings(event) {
     state.auth.configured = settings.configured === true;
     if (result.api_key) {
       $("#auth-api-key-once").value = result.api_key;
+      hideSecretField($("#auth-api-key-once"));
       $("#auth-api-key-result").hidden = false;
     } else if (!settings.enabled) {
       $("#auth-api-key-once").value = "";
       $("#auth-api-key-result").hidden = true;
     }
     passwordField.value = "";
+    hideSecretField(passwordField);
+    hideSecretField(form.elements.namedItem("username"));
     status.textContent = "登录设置已保存";
     status.className = "test-result success";
     if (settings.enabled && !wasAuthenticated) {
@@ -2423,6 +2561,7 @@ async function rotateServiceApiKey() {
       body: "{}",
     });
     $("#auth-api-key-once").value = result.api_key;
+    hideSecretField($("#auth-api-key-once"));
     $("#auth-api-key-result").hidden = false;
     $("#auth-api-key-status").textContent = "API key 已轮换。旧 key 已撤销；新 key 只显示这一次。";
   } catch (error) {

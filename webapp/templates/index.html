@@ -31,7 +31,6 @@
         <button class="nav-button" data-view="brush-settings">刷流设置</button>
         <button class="nav-button" data-view="magic-settings">刷魔设置</button>
         <button class="nav-button" data-view="connection-settings">连接设置</button>
-        <button class="nav-button" data-view="auth-settings">登录安全</button>
       </nav>
       <button class="button secondary small" id="theme-toggle" type="button" aria-label="切换到夜间模式">🌙 夜间模式</button>
       <button class="button secondary small" id="logout-button" type="button" hidden>退出登录</button>
@@ -199,10 +198,15 @@
             <span id="brush-task-count" class="task-meta"></span>
           </div>
         </summary>
+        <div class="brush-task-selection">
+          <span id="brush-task-selection-count" class="task-meta">已选 0 项</span>
+          <button class="button secondary small" id="brush-reannounce-selected" type="button" disabled>重新汇报 tracker</button>
+        </div>
         <div class="table-wrap">
           <table>
             <thead data-sort-table="brush">
               <tr>
+                <th><input id="brush-select-page" class="table-checkbox" type="checkbox" aria-label="选择本页刷流任务"></th>
                 <th data-sort-key="name">任务</th>
                 <th data-sort-key="score">收益分</th>
                 <th data-sort-key="state">状态</th>
@@ -210,7 +214,6 @@
                 <th data-sort-key="size">大小</th>
                 <th data-sort-key="upspeed">上传速度（总量）</th>
                 <th data-sort-key="dlspeed">下载速度（总量）</th>
-                <th data-sort-key="category">分类</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -249,12 +252,11 @@
                 <th data-sort-key="dlspeed">下载速度</th>
                 <th data-sort-key="uploaded">累积上传</th>
                 <th data-sort-key="downloaded">累积下载</th>
-                <th data-sort-key="category">分类</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody id="magic-tasks-body">
-              <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
+              <tr><td colspan="10" class="empty">正在加载任务…</td></tr>
             </tbody>
           </table>
         </div>
@@ -280,12 +282,11 @@
                 <th data-sort-key="dlspeed">下载速度</th>
                 <th data-sort-key="uploaded">累积上传</th>
                 <th data-sort-key="downloaded">累积下载</th>
-                <th data-sort-key="category">分类</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody id="other-tasks-body">
-              <tr><td colspan="11" class="empty">正在加载任务…</td></tr>
+              <tr><td colspan="10" class="empty">正在加载任务…</td></tr>
             </tbody>
           </table>
         </div>
@@ -339,30 +340,26 @@
         <div class="section-heading">
           <div>
             <h2>通用设置</h2>
-            <p>刷流和刷魔共同使用这些资源和请求参数。</p>
           </div>
         </div>
 
         <fieldset>
-          <legend>qBittorrent 资源</legend>
+          <legend>qBittorrent 资源 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">任务上限统计全部任务；剩余空间下限保护 qBittorrent 所在磁盘。</span></span></legend>
           <div class="grid two">
             <label>全部任务数上限<input name="common_max_total_tasks" type="number" min="1" step="1" value="500"></label>
             <label>剩余空间下限（GB）<input name="common_min_free_space_gb" type="number" min="0" step="any" value="80"></label>
-            <label>自动任务保存路径
-              <input name="common_save_path" type="text" value="/downloads" placeholder="例如：/downloads">
-              <small class="field-help field-help-inline">此路径由 qBittorrent 解释。若 qBittorrent 运行在 Docker 中，请填写容器内路径（如 /downloads），不要填宿主机上的映射路径。</small>
+            <label><span class="label-with-help">自动任务保存路径 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填写 qBittorrent 可访问的路径；Docker 部署时用 qBittorrent 容器内路径。</span></span></span>
+              <input name="common_save_path" type="text" value="/downloads">
             </label>
-            <label>种子文件目录
-              <input name="common_torrent_dir" type="text" placeholder="默认：应用 data/torrent-files 目录">
-              <small class="field-help field-help-inline">这是 Web 应用下载和读取 .torrent 文件的目录，必须对 Web 应用进程可写。应用直接运行在宿主机时，请填写宿主机可写路径；应用也运行在 Docker 中时，请填写 Web 应用容器内可写路径。默认是应用项目的 data/torrent-files（Docker Compose 中为 /app/data/torrent-files），不要填只在 qBittorrent 容器中存在的路径。</small>
+            <label><span class="label-with-help">种子文件目录 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">Web 应用读写 .torrent 文件的目录，须对应用进程可写；默认使用项目 data/torrent-files 目录。</span></span></span>
+              <input name="common_torrent_dir" type="text">
             </label>
             <label>空任务列表确认次数<input name="common_qbit_healthy_empty_confirmations" type="number" min="1" max="10" step="1" value="3"></label>
           </div>
-          <p class="field-help">全部任务数包含用户手动添加的任务。刷流和刷魔只管理各自记录在 SQLite 中的自动任务。剩余空间下限保护 qBittorrent 所在磁盘，刷流和刷魔的任务空间上限仍分别设置。</p>
         </fieldset>
 
         <fieldset>
-          <legend>新任务自动 reannounce</legend>
+          <legend>新任务自动 reannounce <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">只检测加入时限内仍处于 stalledDL 的任务；开始下载、peer 增长不足或达到次数上限后停止。</span></span></legend>
           <label class="check"><input name="common_auto_reannounce_enabled" type="checkbox"> 启用新任务自动 reannounce</label>
           <div class="grid two">
             <label>新任务检测时限（分钟）<input name="common_auto_reannounce_age_minutes" type="number" min="1" max="1440" step="1" value="60"></label>
@@ -371,23 +368,20 @@
             <label>随机间隔最大值（秒）<input name="common_auto_reannounce_interval_max_seconds" type="number" min="15" max="3600" step="1" value="150"></label>
             <label>peer 数增长门槛（%）<input name="common_auto_reannounce_peer_growth_percent" type="number" min="0" max="1000" step="1" value="50"></label>
           </div>
-          <p class="field-help">只对检测时限内新加入且处于 stalledDL 的任务执行。任务开始下载、peer 增长未达门槛或达到最大次数后停止 reannounce；不会暂停或删除种子。</p>
         </fieldset>
 
         <fieldset>
-          <legend>Seedbox 检测</legend>
+          <legend>Seedbox 检测 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">检测到任意活动客户端带有 Seedbox 标识时暂停全部 qBittorrent 任务，避免下载流量被错误统计。</span></span></legend>
           <label class="check"><input name="seedbox_auto_pause_tasks" type="checkbox"> 检测到 Seedbox 后自动暂停全部任务</label>
-          <p class="field-help">此设置用于避免下载流量被错误统计。检测到任意活动客户端带有 Seedbox 标识时，会暂停 qBittorrent 中的全部任务。</p>
         </fieldset>
 
         <fieldset>
-          <legend>Bark 推送</legend>
+          <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">目前支持 Seedbox 检测推送；其他推送项尚未完成。</span></span></legend>
           <label class="check"><input name="bark_enabled" type="checkbox"> 启用 Bark 推送</label>
-          <label>Bark API Key
-            <input name="bark_api_key" type="password" autocomplete="new-password" placeholder="尚未设置">
-            <small class="field-help field-help-inline" id="bark-api-key-status">留空会保留已保存的 Key。</small>
+          <label><span class="label-with-help">Bark API Key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改或清空 Key 后保存即可更新。</span></span></span>
+            <span class="secret-control"><input name="bark_api_key" data-secret-name="bark_api_key" type="password" autocomplete="new-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
+            <small class="field-help field-help-inline" id="bark-api-key-status">API Key 尚未设置</small>
           </label>
-          <label class="check"><input name="clear_bark_api_key" type="checkbox"> 清除已保存的 Bark API Key</label>
           <div class="settings-suboptions">
             <label class="check"><input name="bark_seedbox_enabled" type="checkbox"> Seedbox 检测</label>
             <label class="check"><input name="bark_brush_failure_enabled" type="checkbox" disabled> 刷流失败检测 <span class="field-help-inline">（未完成）</span></label>
@@ -396,27 +390,25 @@
         </fieldset>
 
         <fieldset>
-          <legend>M-Team 请求</legend>
+          <legend>M-Team 请求 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">连续请求会在设定的随机间隔内等待；User-Agent 默认使用 Firefox。</span></span></legend>
           <div class="grid two">
-            <label style="grid-column: 1 / -1;">HTTP User-Agent<input name="common_user_agent" type="text" placeholder="Mozilla/5.0 (X11; Linux x86_64; rv:155.0) Gecko/20100101 Firefox/155.0"></label>
+            <label style="grid-column: 1 / -1;"><span class="label-with-help">HTTP User-Agent <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">留空时使用默认浏览器标识。</span></span></span><input name="common_user_agent" type="text"></label>
             <label>最小请求间隔（秒）<input name="common_api_delay_min_seconds" type="number" min="0" step="any" value="3"></label>
             <label>最大请求间隔（秒）<input name="common_api_delay_max_seconds" type="number" min="0" step="any" value="5"></label>
           </div>
-          <p class="field-help">自定义 HTTP 请求 User-Agent 标头（默认使用 Firefox/155.0），连续 M-Team 请求之间随机等待设定范围内的时间。</p>
         </fieldset>
 
         <fieldset>
-          <legend>未完成任务</legend>
+          <legend>未完成任务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">时间值为 0 时关闭检查；日志保留时间为 0 时不自动清除。启用“超时与免费时间相同”后使用免费剩余时间。</span></span></legend>
           <div class="grid two">
             <label>免费剩余时间（小时）<input name="common_free_remaining_hours" type="number" min="0" step="1" value="8"></label>
             <label>未完成任务超时（小时）<input name="common_incomplete_timeout_hours" type="number" min="0" step="1" value="8"></label>
-            <label>stallDL 连续时间（分钟）<input name="common_stall_dl_timeout_minutes" type="number" min="0" step="1" value="0" placeholder="0 表示关闭"></label>
-            <label>stallDL 删除后冷却（小时）<input name="common_stall_dl_cooldown_hours" type="number" min="0" step="1" value="8" placeholder="0 表示关闭"></label>
-            <label>日志和消息保留时间（天）<input name="common_log_retention_days" type="number" min="0" step="1" value="30" placeholder="0 表示不自动清除"></label>
+            <label>stallDL 连续时间（分钟）<input name="common_stall_dl_timeout_minutes" type="number" min="0" step="1" value="0"></label>
+            <label>stallDL 删除后冷却（小时）<input name="common_stall_dl_cooldown_hours" type="number" min="0" step="1" value="8"></label>
+            <label>日志和消息保留时间（天）<input name="common_log_retention_days" type="number" min="0" step="1" value="30"></label>
           </div>
           <label class="check"><input name="common_incomplete_timeout_same_as_free_time" type="checkbox" checked> 未完成任务超时与免费剩余时间相同</label>
           <label class="check"><input name="common_delete_unfinished_not_free" type="checkbox" checked> 未完成且失去免费优惠时删除</label>
-          <p class="field-help">勾选“相同”后，未完成任务使用免费剩余时间作为超时值。免费结束时间已记录的任务按该时间判断，缺失时按加入时间计算。0 表示关闭对应检查。</p>
         </fieldset>
 
         <div class="form-actions">
@@ -427,48 +419,79 @@
     </section>
 
     <section class="view" id="view-connection-settings" hidden>
-      <form id="connection-settings-form" class="settings-form">
+      <div class="settings-form web-service-settings">
         <div class="section-heading">
           <div>
             <h2>连接设置</h2>
-            <p>凭据保存在本机运行时文件中。qBittorrent 可使用匿名访问、API key（需 v5.2.0 / WebAPI v2.14.1 及以上）或用户名和密码；填写用户名和密码时请同时填写两项。留空表示保持已保存值，可用下方复选框清除。</p>
           </div>
         </div>
-        <div class="notice warning">网页监听地址保存后需要重启服务才会生效。服务没有登录验证，请只绑定在可信网络。</div>
         <fieldset>
-          <legend>网页服务</legend>
-          <label>监听地址<input name="web_host" type="text" placeholder="0.0.0.0"></label>
-          <p class="field-help">默认值为 0.0.0.0，表示监听本机所有网络接口。使用 127.0.0.1 只允许本机访问。</p>
+          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址修改后需重启服务。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
+          <label>监听地址<input name="web_host" type="text" form="connection-settings-form" placeholder="0.0.0.0"></label>
+          <label>允许访问网段（CIDR）<input name="web_allowed_subnets" type="text" form="connection-settings-form"></label>
+          <div class="auth-security-block">
+            <form id="auth-settings-form" class="settings-form auth-security-form">
+              <fieldset>
+                <legend>网页登录 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">密码至少 12 个字符；0 表示会话不会自动过期。超过失败上限后会冷却 30 秒。</span></span></legend>
+                <label class="check"><input name="enabled" type="checkbox">启用用户名和密码验证</label>
+                <div class="grid two">
+                  <label>用户名<span class="secret-control"><input name="username" type="password" autocomplete="username" maxlength="64"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+                  <label><span class="label-with-help">新密码 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">留空表示不修改当前密码。</span></span></span><span class="secret-control"><input name="password" type="password" autocomplete="new-password" minlength="12"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+                  <label>最大重试次数<input name="max_retries" type="number" min="1" max="100" step="1" value="5"></label>
+                  <label>登录超时（秒）<input name="login_timeout_seconds" type="number" min="0" max="2592000" step="1" value="0"></label>
+                </div>
+                <div class="one-time-secret" id="auth-api-key-result" hidden>
+                  <label>新 API key（仅显示这一次）<span class="secret-control"><input id="auth-api-key-once" type="password" readonly autocomplete="off"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+                  <button class="button secondary small" id="auth-api-key-copy" type="button">复制</button>
+                </div>
+                <div class="test-line">
+                  <button class="button primary" type="submit">保存登录设置</button>
+                  <span id="auth-settings-status" class="test-result"></span>
+                </div>
+              </fieldset>
+            </form>
+
+            <fieldset class="auth-passkey-panel">
+              <legend>通行密钥 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">需要 HTTPS 或 localhost；私钥由浏览器或认证器保管。</span></span></legend>
+              <div class="grid two">
+                <label>此设备名称<input id="auth-passkey-name" type="text" maxlength="64" value="我的设备"></label>
+                <div class="test-line passkey-action"><button class="button secondary" id="auth-passkey-add" type="button">注册通行密钥</button><span id="auth-passkey-status" class="test-result"></span></div>
+              </div>
+              <ul class="auth-passkey-list" id="auth-passkey-list"></ul>
+            </fieldset>
+
+            <fieldset>
+              <legend>服务 API key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">明文只在生成或轮换后显示一次，请保存到密码管理器。</span></span></legend>
+              <p id="auth-api-key-status" class="field-help">加载中…</p>
+              <button class="button secondary" id="auth-api-key-rotate" type="button">轮换 API key</button>
+            </fieldset>
+          </div>
         </fieldset>
+      </div>
+      <form id="connection-settings-form" class="settings-form connection-form">
         <fieldset>
-          <legend>qBittorrent</legend>
+          <legend>qBittorrent <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">可使用 API key，或同时填写用户名和密码。凭据显示为掩码，点眼睛后可查看和编辑。</span></span></legend>
           <div class="grid two">
             <label>WebUI 地址<input name="qbit_url" type="url" placeholder="http://127.0.0.1:8080"></label>
-            <label>用户名（可选）<input name="qbit_username" type="text" autocomplete="username" placeholder="留空保持已保存值"></label>
-            <label>密码（可选）<input name="qbit_password" type="password" autocomplete="current-password" placeholder="留空保持已保存值"></label>
-            <label>API key（可选）<input name="qbit_api_key" type="password" placeholder="留空保持已保存值"></label>
-            <label>默认分类<input name="qbit_default_category" type="text" placeholder="例如：刷流"></label>
-            <label>默认标签<input name="qbit_default_tags" type="text" placeholder="多个标签用逗号分隔"></label>
+            <label>用户名（可选）<span class="secret-control"><input name="qbit_username" data-secret-name="qbit_username" type="password" autocomplete="username" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+            <label>密码（可选）<span class="secret-control"><input name="qbit_password" data-secret-name="qbit_password" type="password" autocomplete="current-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+            <label>API key（可选）<span class="secret-control"><input name="qbit_api_key" data-secret-name="qbit_api_key" type="password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+            <label><span class="label-with-help">默认分类 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">自动添加到 qBittorrent 的任务使用此分类。</span></span></span><input name="qbit_default_category" type="text"></label>
+            <label><span class="label-with-help">默认标签 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">多个标签用逗号分隔。</span></span></span><input name="qbit_default_tags" type="text"></label>
           </div>
           <label class="check"><input name="qbit_verify_cert" type="checkbox"> 校验 HTTPS 证书</label>
-          <div class="secret-actions">
-            <label class="check"><input name="clear_qbit_username" type="checkbox"> 清除已保存用户名</label>
-            <label class="check"><input name="clear_qbit_password" type="checkbox"> 清除已保存密码</label>
-            <label class="check"><input name="clear_qbit_api_key" type="checkbox"> 清除已保存 API key</label>
-          </div>
           <div class="test-line"><button type="button" class="button secondary" data-test="qbit">测试 qBittorrent</button><span id="test-qbit" class="test-result"></span></div>
         </fieldset>
 
         <fieldset>
-          <legend>M-Team</legend>
+          <legend>M-Team <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">API key 显示为掩码；点眼睛查看或编辑，清空后保存会删除。</span></span></legend>
           <div class="grid two">
             <label>API 地址<input name="mt_host" type="url" placeholder="https://api.m-team.cc"></label>
-            <label>API key<input name="mt_api_key" type="password" placeholder="留空保持已保存值"></label>
-            <label>刷流 RSS<input name="mt_rss_url_brush" type="url" placeholder="刷流服务需要"></label>
-            <label>新种监控 RSS<input name="mt_rss_url_movie" type="url" placeholder="可选"></label>
+            <label>API key<span class="secret-control"><input name="mt_api_key" data-secret-name="mt_api_key" type="password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+            <label><span class="label-with-help">刷流 RSS <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">刷流服务必填。</span></span></span><input name="mt_rss_url_brush" type="url"></label>
+            <label><span class="label-with-help">新种监控 RSS <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">可选，用于新种监控。</span></span></span><input name="mt_rss_url_movie" type="url"></label>
           </div>
           <label class="check"><input name="use_ipv6_download" type="checkbox"> 下载链接优先使用 IPv6</label>
-          <div class="secret-actions"><label class="check"><input name="clear_mt_api_key" type="checkbox"> 清除已保存 M-Team API key</label></div>
           <div class="test-line">
             <button type="button" class="button secondary" data-test="mteam">测试 M-Team API</button>
             <button type="button" class="button secondary" data-test="rss">测试 RSS</button>
@@ -482,6 +505,8 @@
           <span id="settings-status-connection" class="settings-status test-result"></span>
         </div>
       </form>
+
+
     </section>
 
     <section class="view" id="view-brush-settings" hidden>
@@ -489,28 +514,26 @@
         <div class="section-heading">
           <div>
             <h2>刷流设置</h2>
-            <p>设置刷流任务的添加条件和自动清理条件。</p>
           </div>
         </div>
 
         <fieldset>
-          <legend>基本设置</legend>
+          <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">空间上限按刷流任务总大小计算；0 表示不限，通用设置的磁盘下限仍生效。</span></span></legend>
           <div class="grid two">
             <label class="check"><input name="brush_enabled" type="checkbox"> 启用后台刷流</label>
             <label>运行间隔（秒）<input name="brush_interval_seconds" type="number" min="30" step="1" value="120"></label>
-            <label>刷流分类<input name="brush_category" type="text" placeholder="默认：刷流"></label>
-            <label>刷流标签<input name="brush_tags" type="text" placeholder="多个标签用逗号分隔"></label>
-            <label>刷流任务空间最大占用（GB）<input name="brush_max_space_gb" type="number" min="0" step="any" value="100" placeholder="默认 100，0 表示不限制"></label>
+            <label><span class="label-with-help">刷流分类 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">用于区分 qBittorrent 中自动添加的刷流任务。</span></span></span><input name="brush_category" type="text"></label>
+            <label><span class="label-with-help">刷流标签 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">多个标签用逗号分隔。</span></span></span><input name="brush_tags" type="text"></label>
+            <label>刷流任务空间最大占用（GB）<input name="brush_max_space_gb" type="number" min="0" step="any" value="100"></label>
           </div>
-          <p class="field-help">刷流任务空间上限按刷流种子的总大小计算。通用设置中的剩余空间下限也会生效，用户任务不计入刷流预算。</p>
           <div class="brush-actions">
             <button type="button" class="button secondary" id="migrate-brush-category">迁移现有刷流任务到此分类</button>
-            <span class="task-meta">修改分类设置后执行，已删除的任务不会迁移。</span>
+            <span class="help-tip"><button class="help-trigger" type="button" aria-label="迁移说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改分类设置后手动执行；已删除的任务不会迁移。</span></span>
           </div>
         </fieldset>
 
         <fieldset>
-          <legend>下载条件</legend>
+          <legend>下载条件 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">已在 qBittorrent 的 RSS 种子会跳过；不符合的候选会缓存至过期。动态空间条件不缓存。</span></span></legend>
           <div class="grid two">
             <label>最小种子大小（GB）<input name="brush_min_torrent_size_gb" type="number" min="0" step="any" value="0.1"></label>
             <label>最大种子大小（GB）<input name="brush_max_torrent_size_gb" type="number" min="0" step="any" value="150"></label>
@@ -519,22 +542,19 @@
             <label>刷流未完成任务数上限<input name="brush_max_unfinished_downloads" type="number" min="0" step="1" value="500"></label>
             <label>不符合候选缓存时间（分钟）<input name="brush_candidate_reject_cache_minutes" type="number" min="0" max="525600" step="1" value="480"></label>
           </div>
-          <p class="field-help">已在 qBittorrent 中的 RSS 种子会直接跳过。按发布时间、大小、免费时间和下载者/做种者比例判定不符合的种子会缓存并在过期前跳过详情检查；设为 0 可关闭缓存。随运行状态变化的空间条件不缓存。未完成任务的免费时间、超时和 stallDL 条件在通用设置中配置。</p>
         </fieldset>
 
         <fieldset>
-          <legend>保种条件</legend>
+          <legend>保种条件 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">只检查已完成且达到最小保种时间的任务。收益分按最近一小时上传量与体积计算，再和有产出任务的中位效率比较；样本不足时不打分。</span></span></legend>
           <div class="grid two">
-            <label>下载人数/做种人数低于<input name="brush_retention_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="0" placeholder="0 表示关闭"></label>
-            <label>最近一小时上传增量低于（MB）<input name="brush_retention_upload_mb_per_hour" type="number" min="0" step="any" value="0" placeholder="0 表示关闭"></label>
-            <label>最小保种时间（小时）<input name="brush_retention_min_seeding_hours" type="number" min="0" step="1" value="0" placeholder="0 表示立即检查"></label>
-            <label>最低收益分<input name="brush_score_min" type="number" min="0" step="1" value="0" placeholder="0 表示关闭"></label>
-            <label>收益分低于阈值持续（分钟）<input name="brush_score_min_minutes" type="number" min="0" step="1" value="30" placeholder="默认 30，0 表示立即"></label>
-            <label>每轮最多按低分删除<input name="brush_max_score_deletes_per_cycle" type="number" min="0" step="1" value="5" placeholder="默认 5，0 表示不限"></label>
+            <label><span class="label-with-help">下载人数/做种人数低于 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 可关闭此条件。</span></span></span><input name="brush_retention_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="0"></label>
+            <label><span class="label-with-help">最近一小时上传增量低于（MB） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 可关闭此条件。</span></span></span><input name="brush_retention_upload_mb_per_hour" type="number" min="0" step="any" value="0"></label>
+            <label><span class="label-with-help">最小保种时间（小时） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 表示任务完成后立即检查。</span></span></span><input name="brush_retention_min_seeding_hours" type="number" min="0" step="1" value="0"></label>
+            <label><span class="label-with-help">最低收益分 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 可关闭低收益清理。</span></span></span><input name="brush_score_min" type="number" min="0" step="1" value="0"></label>
+            <label><span class="label-with-help">收益分低于阈值持续（分钟） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">满足持续时间后才会删除；填 0 表示立即。</span></span></span><input name="brush_score_min_minutes" type="number" min="0" step="1" value="30"></label>
+            <label><span class="label-with-help">每轮最多按低分删除 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 表示不限；默认每轮最多删除 5 个。</span></span></span><input name="brush_max_score_deletes_per_cycle" type="number" min="0" step="1" value="5"></label>
           </div>
-          <p class="field-help">完成任务达到最小保种时间后，检查人数比例和上传增量。stallDL 条件和删除冷却在通用设置中配置。</p>
-          <p class="field-help">候选种子的收益分由做种人数、下载人数和体积预测，用于决定优先添加哪些。已加入的任务另有实测口径：拿它最近一小时的上传量除以体积，得到「每小时每 GB 磁盘产出多少上传」，再比上有产出任务的中位效率。100 分表示中位水平，200 分表示两倍，产出为零就是 0 分。填了「最低收益分」才会启用淘汰：收益分连续低于该值达到「持续」时长后才删除，删除后进入再次收录冷却。数据不足一小时、或者有产出的任务少于 3 个时不打分，这类任务既不显示数字也不会被淘汰。swarm 数据由站点定期刷新，建议持续时长不要低于 30 分钟，并保留每轮删除上限。</p>
-          <label class="check"><input name="brush_check_tracker_status" type="checkbox"> 检查 tracker 状态，Not registered 时自动删除任务</label>
+          <label class="check"><input name="brush_check_tracker_status" type="checkbox"> 检查 tracker 状态 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">Tracker 报告 Not registered 时自动删除对应任务。</span></span></label>
 
           <div class="test-line"><span id="brush-settings-status" class="test-result"></span></div>
         </fieldset>
@@ -551,12 +571,11 @@
         <div class="section-heading">
           <div>
             <h2>刷魔设置</h2>
-            <p>刷魔使用独立任务记录和空间预算，目标控制依据网站返回值。</p>
           </div>
         </div>
 
         <fieldset>
-          <legend>基本设置</legend>
+          <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">目标为 0 时只读取并显示网站数据，不自动新增或删除任务。</span></span></legend>
           <div class="grid two">
             <label class="check"><input name="magic_enabled" type="checkbox"> 启用后台刷魔</label>
             <label>目标每小时魔力值
@@ -569,33 +588,30 @@
             <label>候选刷新间隔（秒）<input name="magic_candidate_refresh_seconds" type="number" min="60" step="1" value="300"></label>
             <label>历史候选轮换间隔（秒）<input name="magic_history_candidate_interval_seconds" type="number" min="60" step="1" value="900"></label>
           </div>
-          <p class="field-help">目标值是 M-Team 返回的每小时最终魔力值。目标为 0 时只读取和显示数据，不自动新增或删除刷魔任务。</p>
         </fieldset>
 
         <fieldset>
-          <legend>候选条件</legend>
+          <legend>候选条件 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">候选按预计贡献、空间效率和大小排序；只收录免费及 2X 免费种子。</span></span></legend>
           <div class="grid two">
             <label>最小种子大小（GB）<input name="magic_min_torrent_size_gb" type="number" min="0" step="any" value="0.01"></label>
             <label>最大种子大小（GB）<input name="magic_max_torrent_size_gb" type="number" min="0" step="any" value="150"></label>
             <label class="check"><input name="magic_allow_2x_free" type="checkbox" checked> 允许 2X 免费</label>
             <label>每轮最多新增任务<input name="magic_max_add_per_cycle" type="number" min="0" step="1" value="10"></label>
-            <label>每轮最多删除任务<input name="magic_max_delete_per_cycle" type="number" min="0" step="1" value="5" placeholder="0 表示不限"></label>
+            <label><span class="label-with-help">每轮最多删除任务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 表示不限。</span></span></span><input name="magic_max_delete_per_cycle" type="number" min="0" step="1" value="5"></label>
             <label>每轮最多读取详情<input name="magic_max_details_per_cycle" type="number" min="0" step="1" value="5"></label>
             <label>候选失败冷却（秒）<input name="magic_candidate_failure_cooldown_seconds" type="number" min="0" step="1" value="86400"></label>
           </div>
-          <p class="field-help">候选按预计贡献、单位空间贡献和文件大小排序。刷魔只收录免费和 2X 免费种子。</p>
         </fieldset>
 
         <fieldset>
-          <legend>资源限制</legend>
+          <legend>资源限制 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">任务上限只统计刷魔任务；通用设置的剩余空间下限和任务数上限仍生效。</span></span></legend>
           <div class="grid two">
             <label>刷魔任务空间上限（GB）<input name="magic_max_space_gb" type="number" min="0" step="any" value="100"></label>
           </div>
-          <p class="field-help">刷魔任务空间上限只统计刷魔任务。通用设置中的剩余空间下限和全部任务数上限也会生效。</p>
         </fieldset>
 
         <fieldset>
-          <legend>任务替换</legend>
+          <legend>任务替换 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">替换时先保留新旧任务，网站验证通过后再删除旧任务；每轮最多替换一对。</span></span></legend>
           <div class="grid two">
             <label class="check"><input name="magic_replacement_enabled" type="checkbox"> 自动替换低收益任务</label>
             <label>替换预留空间（GiB）<input name="magic_replacement_reserve_gb" type="number" min="0" step="any" value="20"></label>
@@ -607,11 +623,10 @@
             <label>验证成功快照数<input name="magic_replacement_verify_snapshots" type="number" min="1" max="3" step="1" value="1"></label>
             <label>验证超时（秒）<input name="magic_replacement_verify_timeout_seconds" type="number" min="60" max="86400" step="1" value="600"></label>
           </div>
-          <p class="field-help">自动新增使用空间上限减去预留空间。替换先保留新旧任务，网站连续验证通过后才删除旧任务。每轮最多处理一对。</p>
         </fieldset>
 
         <fieldset>
-          <legend>状态控制</legend>
+          <legend>状态控制 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">停止与恢复阈值之间留出缓冲；新增任务后等待新的 M-Team 快照再判断。</span></span></legend>
           <div class="grid two">
             <label>快照最大有效期（秒）<input name="magic_max_site_snapshot_age_seconds" type="number" min="60" step="1" value="600"></label>
             <label>临时错误重试间隔（秒）<input name="magic_transient_failure_retry_seconds" type="number" min="0" step="1" value="300"></label>
@@ -619,7 +634,6 @@
             <label>低于目标后恢复缺口<input name="magic_resume_gap_bonus" type="number" min="0" max="45" step="any" value="1"></label>
             <label>超量暂停余量<input name="magic_excess_pause_margin_bonus" type="number" min="0" max="45" step="any" value="1"></label>
           </div>
-          <p class="field-help">停止和恢复阈值之间保留等待区间。新增任务后要等新的 M-Team 快照，重复读取同一快照不会重复新增。</p>
         </fieldset>
 
         <div class="form-actions">
@@ -629,52 +643,6 @@
       </form>
     </section>
 
-    <section class="view" id="view-auth-settings" hidden>
-      <div class="section-heading">
-        <div>
-          <h2>登录安全</h2>
-          <p>可选的网页登录验证、API key 和通行密钥设置。</p>
-        </div>
-      </div>
-      <form id="auth-settings-form" class="settings-form">
-        <fieldset>
-          <legend>网页登录</legend>
-          <label class="checkbox-line"><input name="enabled" type="checkbox">启用用户名和密码验证</label>
-          <div class="grid two">
-            <label>用户名<input name="username" type="text" autocomplete="username" maxlength="64"></label>
-            <label>新密码<input name="password" type="password" autocomplete="new-password" minlength="12" placeholder="留空保持现有密码"></label>
-            <label>最大重试次数<input name="max_retries" type="number" min="1" max="100" step="1" value="5"></label>
-            <label>登录超时（秒）<input name="login_timeout_seconds" type="number" min="0" max="2592000" step="1" value="0"></label>
-          </div>
-          <p class="field-help">密码至少 12 个字符。达到最大失败次数后，同一用户名的登录会冷却 30 秒；登录超时填 0 表示服务进程运行期间不自动过期。</p>
-          <p class="field-help">每次启用会生成新的服务 API key，只显示一次。请将它保存在密码管理器中，API 调用通过 <code>X-API-Key</code> 请求头发送。网页登录另用仅保存在当前页面内存中的会话 key。</p>
-          <div class="one-time-secret" id="auth-api-key-result" hidden>
-            <label>新 API key（仅显示这一次）<input id="auth-api-key-once" type="text" readonly autocomplete="off"></label>
-            <button class="button secondary small" id="auth-api-key-copy" type="button">复制</button>
-          </div>
-          <div class="test-line">
-            <button class="button primary" type="submit">保存登录设置</button>
-            <span id="auth-settings-status" class="test-result"></span>
-          </div>
-        </fieldset>
-      </form>
-
-      <fieldset class="auth-passkey-panel">
-        <legend>通行密钥</legend>
-        <p class="field-help">通行密钥注册和登录需要 HTTPS 或 localhost 安全上下文。凭据的公钥保存在本机；私钥由浏览器或认证器保管。</p>
-        <div class="grid two">
-          <label>此设备名称<input id="auth-passkey-name" type="text" maxlength="64" value="我的设备"></label>
-          <div class="test-line passkey-action"><button class="button secondary" id="auth-passkey-add" type="button">注册通行密钥</button><span id="auth-passkey-status" class="test-result"></span></div>
-        </div>
-        <ul class="auth-passkey-list" id="auth-passkey-list"></ul>
-      </fieldset>
-
-      <fieldset>
-        <legend>服务 API key</legend>
-        <p id="auth-api-key-status" class="field-help">加载中…</p>
-        <button class="button secondary" id="auth-api-key-rotate" type="button">轮换 API key</button>
-      </fieldset>
-    </section>
   </main>
 
   <dialog id="magic-manual-dialog" class="magic-manual-dialog">
@@ -757,8 +725,8 @@
       <h2 id="auth-login-title">登录到 M-Team Helper</h2>
       <p class="field-help" id="auth-login-note">正在检查登录状态…</p>
       <form id="auth-login-form">
-        <label>用户名<input id="auth-login-username" name="username" type="text" autocomplete="username" required></label>
-        <label>密码<input id="auth-login-password" name="password" type="password" autocomplete="current-password" required></label>
+        <label>用户名<span class="secret-control"><input id="auth-login-username" name="username" type="password" autocomplete="username" required><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+        <label>密码<span class="secret-control"><input id="auth-login-password" name="password" type="password" autocomplete="current-password" required><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
         <button class="button primary" type="submit">登录</button>
       </form>
       <button class="button secondary" id="auth-passkey-login" type="button" hidden>使用通行密钥登录</button>
