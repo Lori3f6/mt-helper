@@ -260,6 +260,16 @@ class BrushStateStore:
                     )
                     """
                 )
+                self._ensure_columns(
+                    connection,
+                    "brush_auto_reannounce",
+                    (
+                        ("pending_peer_count", "INTEGER"),
+                        ("pending_attempt", "INTEGER"),
+                        ("pending_since", "REAL"),
+                        ("task_name", "TEXT NOT NULL DEFAULT ''"),
+                    ),
+                )
                 connection.execute(
                     """
                     CREATE TABLE IF NOT EXISTS brush_logs (
@@ -962,6 +972,41 @@ class BrushStateStore:
                     str(torrent_hash).lower(), float(added_on), baseline_peers,
                     max(0, int(attempts)), float(next_attempt_at), int(bool(stopped)), utc_now(),
                 ),
+            )
+
+    def mark_auto_reannounce_pending(
+        self,
+        torrent_hash: str,
+        *,
+        peer_count: int | None,
+        attempt: int,
+        pending_since: float,
+        task_name: str,
+    ) -> None:
+        with self._lock, self._connection() as connection:
+            connection.execute(
+                """
+                UPDATE brush_auto_reannounce
+                SET pending_peer_count = ?, pending_attempt = ?, pending_since = ?,
+                    task_name = ?, updated_at = ?
+                WHERE torrent_hash = ?
+                """,
+                (
+                    peer_count, max(1, int(attempt)), float(pending_since),
+                    str(task_name), utc_now(), str(torrent_hash).lower(),
+                ),
+            )
+
+    def clear_auto_reannounce_pending(self, torrent_hash: str) -> None:
+        with self._lock, self._connection() as connection:
+            connection.execute(
+                """
+                UPDATE brush_auto_reannounce
+                SET pending_peer_count = NULL, pending_attempt = NULL, pending_since = NULL,
+                    updated_at = ?
+                WHERE torrent_hash = ?
+                """,
+                (utc_now(), str(torrent_hash).lower()),
             )
 
     def prune_auto_reannounce_states(self, active_hashes: set[str], older_than: float) -> None:
@@ -1788,6 +1833,13 @@ class BrushService:
             for task in tasks
             if str(task.get("hash", "")).strip()
         }
+        states = self.state.auto_reannounce_states()
+        task_by_hash = {
+            str(task.get("hash", "")).strip().lower(): task
+            for task in tasks
+            if str(task.get("hash", "")).strip()
+        }
+        self._resolve_auto_reannounce_notifications(task_by_hash, states, now_unix)
         self.state.prune_auto_reannounce_states(active_hashes, now_unix - max_age_seconds)
         states = self.state.auto_reannounce_states()
 
@@ -1903,8 +1955,86 @@ class BrushService:
             }
             try:
                 qbit.reannounce_torrent(torrent_hash)
+                self.state.mark_auto_reannounce_pending(
+                    torrent_hash,
+                    peer_count=peer_count,
+                    attempt=attempts,
+                    pending_since=now_unix,
+                    task_name=str(task.get("name", "") or torrent_hash[:12]),
+                )
             except Exception as exc:  # noqa: BLE001 - one bad tracker must not block other torrents
                 self._record_auto_reannounce_task_warning(torrent_hash, attempts, exc)
+
+    def _resolve_auto_reannounce_notifications(
+        self,
+        task_by_hash: dict[str, dict[str, Any]],
+        states: dict[str, dict[str, Any]],
+        now_unix: float,
+    ) -> None:
+        # Give qBittorrent a few scans to refresh tracker peer totals after the accepted request.
+        refresh_timeout_seconds = 60
+        for torrent_hash, state in states.items():
+            attempt = state.get("pending_attempt")
+            if attempt is None:
+                continue
+            task = task_by_hash.get(torrent_hash)
+            before = state.get("pending_peer_count")
+            after = self._auto_reannounce_peer_count(task) if task else None
+            pending_since = float(state.get("pending_since") or now_unix)
+            if task is not None and after is None and now_unix - pending_since < refresh_timeout_seconds:
+                continue
+
+            if task is None:
+                change_text = "任务已不在活动列表中，无法读取更新后的 peer 数"
+            elif after is None:
+                change_text = "暂时无法读取更新后的 peer 数"
+            elif before is None:
+                change_text = f"更新后的 peer 数为 {after}，请求前的 peer 数不可用"
+            else:
+                delta = after - int(before)
+                if delta > 0:
+                    change_text = f"peer 数增加了 {delta} 个（{before} → {after}）"
+                elif delta < 0:
+                    change_text = f"peer 数减少了 {abs(delta)} 个（{before} → {after}）"
+                else:
+                    change_text = f"peer 数没有变化（{before} → {after}）"
+
+            added_on = float(state.get("added_on", 0) or 0)
+            age_seconds = max(0, now_unix - added_on) if added_on > 0 else 0
+            task_name = str(state.get("task_name", "") or torrent_hash[:12])
+            self.state.record_message(
+                source="自动 reannounce",
+                event_type="auto_reannounce_result",
+                severity="info",
+                title="新任务已完成 reannounce",
+                message=(
+                    f"任务“{task_name}”第 {int(attempt)} 次 reannounce 完成；"
+                    f"{change_text}；任务已加入 {self._format_auto_reannounce_age(age_seconds)}。"
+                ),
+                payload={
+                    "torrent_hash": torrent_hash,
+                    "task_name": task_name,
+                    "attempt": int(attempt),
+                    "peer_count_before": before,
+                    "peer_count_after": after,
+                    "task_age_seconds": int(age_seconds),
+                },
+                occurred_unix=now_unix,
+            )
+            self.state.clear_auto_reannounce_pending(torrent_hash)
+
+    @staticmethod
+    def _format_auto_reannounce_age(age_seconds: float) -> str:
+        total_minutes = max(0, int(age_seconds // 60))
+        if total_minutes < 1:
+            return "不足 1 分钟"
+        if total_minutes < 60:
+            return f"{total_minutes} 分钟"
+        total_hours, minutes = divmod(total_minutes, 60)
+        if total_hours < 24:
+            return f"{total_hours} 小时 {minutes} 分钟" if minutes else f"{total_hours} 小时"
+        days, hours = divmod(total_hours, 24)
+        return f"{days} 天 {hours} 小时" if hours else f"{days} 天"
 
     @staticmethod
     def _auto_reannounce_peer_count(task: dict[str, Any]) -> int | None:

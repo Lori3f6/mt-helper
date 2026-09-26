@@ -371,7 +371,7 @@
             <label>随机间隔最大值（秒）<input name="common_auto_reannounce_interval_max_seconds" type="number" min="15" max="3600" step="1" value="150"></label>
             <label>peer 数增长门槛（%）<input name="common_auto_reannounce_peer_growth_percent" type="number" min="0" max="1000" step="1" value="50"></label>
           </div>
-          <p class="field-help">开启后，qBittorrent 中新加入且处于 stalledDL 的任务会按随机间隔重新汇报 tracker。默认仅检查加入 60 分钟内的任务，间隔 90–150 秒，最多 10 次。使用 tracker 返回的 peer 总数判断增长：初始 10 人时，更新后少于 15 人会停止后续 reannounce；任务进入下载状态也会停止。tracker 未提供 peer 数时会按最大次数重试。此操作只停止自动 reannounce，不会暂停或删除种子。</p>
+          <p class="field-help">只对检测时限内新加入且处于 stalledDL 的任务执行。任务开始下载、peer 增长未达门槛或达到最大次数后停止 reannounce；不会暂停或删除种子。</p>
         </fieldset>
 
         <fieldset>
