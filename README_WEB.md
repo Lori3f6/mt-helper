@@ -16,7 +16,13 @@ Windows 或没有 Bash 时执行：
 python -m webapp.server
 ```
 
-服务默认监听 `0.0.0.0:8765`，浏览器打开 `http://127.0.0.1:8765`。网页服务只使用 Python 标准库，不需要安装第三方 Python 依赖。建议使用 Python 3.10 或更高版本。
+服务默认监听 `0.0.0.0:8765`，浏览器打开 `http://127.0.0.1:8765`。核心网页服务使用 Python 标准库；要使用通行密钥时，还需安装固定版本的 WebAuthn 服务器依赖：
+
+```bash
+python3 -m pip install -r requirements-web.txt
+```
+
+Docker 镜像会自动安装该依赖。建议使用 Python 3.10 或更高版本。
 
 ## 首次设置
 
@@ -29,7 +35,6 @@ python -m webapp.server
 程序会在发布版目录的 `data/` 中保存运行数据：
 
 - `data/web_settings.json`：网页设置和已保存的连接凭据。
-- `data/http_log_domains.json`：UrlSession 发现的域名和逐请求日志开关。
 - `data/brush_state.sqlite3`：刷流和刷魔任务记录、下载指标、魔力快照、候选缓存、动作、冷却记录和运行日志。
 
 目录和文件需要允许当前用户读写。网页监听地址默认为 `0.0.0.0`，可以在“连接设置”中修改，保存后重启服务才会生效。端口仍可在启动前设置 `WEB_PORT`，也可以直接传入 `--port` 参数。命令行的 `--host` 参数优先于页面设置，环境变量 `WEB_HOST` 只用于生成首次默认值。
@@ -38,4 +43,10 @@ python -m webapp.server
 
 ## 安全
 
-不要把 `data/` 目录发送给其他人，其中可能包含 qBittorrent 密码、M-Team API key 和运行记录。网页服务没有登录验证，绑定到非本机地址时应限制网络访问。发布包不包含开发目录中的 `tmp/`、虚拟环境、测试文件和已有运行数据。
+“登录安全”页面可启用网页登录验证、设置最大失败次数和会话超时，并管理通行密钥。会话超时为 `0` 时，登录在服务进程运行期间不自动过期；重启服务会清除现有会话。密码以 PBKDF2-HMAC-SHA256 verifier 保存。通行密钥私钥留在浏览器或认证器中，服务端只保存公钥、凭据 ID 和签名计数。
+
+启用登录验证时会生成服务 API key；明文只在启用和显式轮换时返回一次，`data/web_auth.json` 仅保存其 SHA-256 摘要。外部 API 客户端将 key 放在 `X-API-Key` 请求头。网页登录使用单独的临时会话 key。不要将服务 API key 放进 URL、浏览器存储或日志。
+
+通行密钥仅能在 HTTPS 或 `localhost` 安全上下文中注册和使用。网页登录密码和 API key 也需要传输保护；从其他设备访问时请使用 HTTPS 反向代理并限制网络入口。HTTP 下建议只从本机 `localhost` 访问。登录失败次数达到上限后，该用户名会冷却 30 秒；服务会返回 `429` 和 `Retry-After`，其他请求仍可继续处理。
+
+不要把 `data/` 目录发送给其他人，其中可能包含 qBittorrent 密码、M-Team API key、网页登录密码 verifier、服务 API key 摘要、公钥凭据和运行记录。发布包不包含开发目录中的 `tmp/`、虚拟环境、测试文件和已有运行数据。

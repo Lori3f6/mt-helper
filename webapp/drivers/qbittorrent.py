@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from ..cancellation import CancellationToken
 from ..errors import ApiError, WebAppError
 from .base import BTClient, ClientStatus, TorrentTask
 from .http import UrlSession
@@ -21,18 +22,27 @@ class QBittorrentDriver(BTClient):
     service and external scripts already use them.
     """
 
-    def __init__(self, settings: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        settings: dict[str, Any],
+        cancellation: CancellationToken | None = None,
+    ) -> None:
         base_url = str(settings.get("qbit_url", "")).strip().rstrip("/")
         if not base_url:
             raise WebAppError("请先设置 qBittorrent WebUI 地址")
         if not urllib.parse.urlparse(base_url).scheme:
             base_url = f"http://{base_url}"
         self.base_url = base_url
-        self.username = str(settings.get("qbit_username", ""))
-        self.password = str(settings.get("qbit_password", ""))
-        self.api_key = str(settings.get("qbit_api_key", ""))
+        self.username = str(settings.get("qbit_username", "")).strip()
+        self.password = str(settings.get("qbit_password", "")).strip()
+        self.api_key = str(settings.get("qbit_api_key", "")).strip()
         user_agent = str(settings.get("common_user_agent") or settings.get("user_agent") or "").strip()
-        self.session = UrlSession(bool(settings.get("qbit_verify_cert", True)), cookies=True, user_agent=user_agent)
+        self.session = UrlSession(
+            bool(settings.get("qbit_verify_cert", True)),
+            cookies=True,
+            user_agent=user_agent,
+            cancellation=cancellation,
+        )
 
     def _url(self, endpoint: str, query: dict[str, Any] | None = None) -> str:
         result = f"{self.base_url}/api/v2/{endpoint.lstrip('/')}"
@@ -43,7 +53,7 @@ class QBittorrentDriver(BTClient):
     def _headers(self) -> dict[str, str]:
         headers = {"Referer": f"{self.base_url}/"}
         if self.api_key:
-            headers["X-API-Key"] = self.api_key
+            headers["Authorization"] = f"Bearer {self.api_key}"
         return headers
 
     def _request(
@@ -59,16 +69,27 @@ class QBittorrentDriver(BTClient):
             self._url(endpoint, query),
             form=form,
             headers=self._headers(),
-            operation=f"qbit:{endpoint.lstrip('/')}",
         )
         return body
 
     def login(self) -> str:
+        if self.api_key:
+            # API-key authentication is stateless and does not support the
+            # auth/login endpoint. Authenticate with a normal API request.
+            version = self._request("GET", "app/version").strip()
+            return version or "已连接"
+
         try:
             version = self._request("GET", "app/version").strip()
             return version or "已连接"
         except ApiError as exc:
             if exc.status != 502 or "HTTP 401" not in exc.message and "HTTP 403" not in exc.message:
+                raise
+
+            # Anonymous access is supported on some servers. Only fall back
+            # to form login when a complete username/password pair is set;
+            # otherwise preserve the original authorization error.
+            if not (self.username and self.password):
                 raise
 
         result = self._request(
@@ -91,6 +112,14 @@ class QBittorrentDriver(BTClient):
 
     def list_tasks(self) -> list[dict[str, Any]]:
         return self.tasks()
+
+    def torrent_trackers(self, torrent_hash: str) -> list[dict[str, Any]]:
+        data = self._json(
+            self._request("GET", "torrents/trackers", query={"hash": torrent_hash})
+        )
+        if not isinstance(data, list):
+            raise ApiError("qBittorrent 返回的 tracker 列表格式无效")
+        return [item for item in data if isinstance(item, dict)]
 
     def find_task(
         self,
@@ -232,7 +261,6 @@ class QBittorrentDriver(BTClient):
                 **self._headers(),
                 "Content-Type": f"multipart/form-data; boundary={boundary.decode('ascii')}",
             },
-            operation="qbit:torrents/add:file",
         )
         return response.decode("utf-8", errors="replace").strip()
 

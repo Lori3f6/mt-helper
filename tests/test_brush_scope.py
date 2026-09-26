@@ -13,6 +13,35 @@ from webapp.brush import BrushService
 
 
 class BrushScopeTests(unittest.TestCase):
+    def test_start_status_reflects_current_config_without_waiting_for_scheduler_wake(self) -> None:
+        previous_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
+        with tempfile.TemporaryDirectory() as directory:
+            os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "state.sqlite3")
+            try:
+                settings = SettingsStore(Path(directory) / "settings.json")
+                settings.update({
+                    "qbit_url": "http://qbit.test",
+                    "mt_api_key": "api-key",
+                    "mt_rss_url_brush": "https://mteam.test/rss",
+                })
+                service = BrushService(settings)
+
+                service.set_enabled(True)
+                ready = service.status()
+                self.assertTrue(ready["enabled"])
+                self.assertTrue(ready["scheduler_ready"])
+
+                settings.update({"mt_rss_url_brush": ""})
+                missing = service.status()
+                self.assertTrue(missing["enabled"])
+                self.assertFalse(missing["scheduler_ready"])
+                self.assertIsNone(missing["next_run_in_seconds"])
+            finally:
+                if previous_database_path is None:
+                    os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
+                else:
+                    os.environ["WEB_BRUSH_DATABASE_PATH"] = previous_database_path
+
     def test_unfinished_count_and_space_budget_ignore_non_brush_tasks(self) -> None:
         gib = 1024 ** 3
         previous_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
@@ -21,8 +50,6 @@ class BrushScopeTests(unittest.TestCase):
             try:
                 settings = SettingsStore(Path(directory) / "settings.json")
                 settings.update({
-                    "qbit_username": "user",
-                    "qbit_password": "password",
                     "mt_api_key": "api-key",
                     "mt_rss_url_brush": "https://mteam.test/rss",
                     "brush_max_unfinished_downloads": 0,

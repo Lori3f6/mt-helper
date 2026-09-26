@@ -4,21 +4,22 @@ from __future__ import annotations
 
 import math
 import os
+import random
 import threading
 import time
 from datetime import UTC, datetime
 from typing import Any, Mapping
 from uuid import uuid4
 
-from .backend import DEFAULT_BRUSH_DATABASE_PATH, format_bytes, format_discount, make_torrent_name
-from .diagnostics import exception_diagnostics
-from .drivers import (
-    MagicDriverFactory,
-    QBitClient,
-    current_request_scope,
-    find_added_task,
-    request_scope,
+from .backend import (
+    DEFAULT_BRUSH_DATABASE_PATH,
+    format_bytes,
+    format_discount,
+    is_qbit_configured,
+    make_torrent_name,
 )
+from .diagnostics import exception_diagnostics
+from .drivers import MagicDriverFactory, QBitClient, find_added_task
 from .errors import ApiError, WebAppError
 from .magic_score import (
     BYTES_PER_GIB,
@@ -69,8 +70,9 @@ class MagicStopped(Exception):
 class MagicService:
     """Run magic farming independently of the brush service."""
 
-    def __init__(self, settings: Any) -> None:
+    def __init__(self, settings: Any, message_store: Any | None = None) -> None:
         self.settings = settings
+        self.message_store = message_store
         database_path = str(DEFAULT_BRUSH_DATABASE_PATH)
         if getattr(settings, "path", None):
             database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH", database_path)
@@ -81,6 +83,7 @@ class MagicService:
         self._run_lock = threading.Lock()
         self._status_lock = threading.RLock()
         self._api_lock = threading.Lock()
+        self._last_api_request_at = 0.0
         self._last_site_fetch_monotonic = 0.0
         self._last_candidate_fetch_monotonic = 0.0
         self._last_candidate_history_monotonic = 0.0
@@ -138,10 +141,22 @@ class MagicService:
 
     def set_enabled(self, enabled: bool) -> dict[str, Any]:
         enabled = bool(enabled)
+        was_enabled = bool(self.settings.load().get("magic_enabled", False))
         self.settings.update({"magic_enabled": enabled})
         with self._status_lock:
             self._status["enabled"] = enabled
             self._status["last_message"] = "刷魔已启用" if enabled else "刷魔已停止"
+        if was_enabled != enabled and self.message_store is not None:
+            try:
+                self.message_store.record_message(
+                    source="刷魔",
+                    event_type="service_state",
+                    severity="info",
+                    title="刷魔服务状态",
+                    message="刷魔已启用" if enabled else "刷魔已停止",
+                )
+            except Exception:
+                pass  # A notification write must not prevent service control.
         self.start()
         self.wake()
         return self.status()
@@ -734,7 +749,8 @@ class MagicService:
         try:
             return self._run_locked_cycle(force_site=True, force_candidates=True)
         except Exception as exc:
-            self._record_error(exc)
+            # The HTTP handler persists this synchronous request failure.
+            self._record_error(exc, record_message=False)
             raise
         finally:
             self._run_lock.release()
@@ -744,10 +760,8 @@ class MagicService:
             raise WebAppError("刷魔任务正在运行", 409)
         try:
             values = self.settings.load()
-            with request_scope("magic.site_snapshot"):
-                snapshot = self._fetch_site_snapshot(values)
-            with request_scope("magic.candidate_refresh"):
-                candidates = self._discover_candidates(values)
+            snapshot = self._fetch_site_snapshot(values)
+            candidates = self._discover_candidates(values)
             message = "已刷新魔力快照和候选"
             self._set_status(last_message=message, last_error="", last_error_at="", last_trace_id="", last_error_type="", last_traceback="")
             return {
@@ -756,7 +770,8 @@ class MagicService:
                 "candidate_count": len(candidates),
             }
         except Exception as exc:
-            self._record_error(exc)
+            # The HTTP handler persists this synchronous request failure.
+            self._record_error(exc, record_message=False)
             raise
         finally:
             self._run_lock.release()
@@ -765,11 +780,7 @@ class MagicService:
         while not self._stop.is_set():
             values = self.settings.load()
             mt_ok = bool(str(values.get("mt_api_key", "")).strip())
-            qbit_ok = (
-                bool(str(values.get("qbit_url", "")).strip())
-                and bool(str(values.get("qbit_username", "")).strip())
-                and bool(str(values.get("qbit_password", "")).strip())
-            )
+            qbit_ok = is_qbit_configured(values)
             config_complete = mt_ok and qbit_ok
             enabled = bool(values.get("magic_enabled", False))
 
@@ -811,12 +822,10 @@ class MagicService:
             qbit, tasks = self._sync_qbit(values, enabled=enabled)
             snapshot = self.state.latest_snapshot()
             if enabled and force_site:
-                with request_scope("magic.site_snapshot"):
-                    snapshot = self._fetch_site_snapshot(values)
+                snapshot = self._fetch_site_snapshot(values)
             candidates: list[dict[str, Any]] = []
             if enabled and force_candidates:
-                with request_scope("magic.candidate_refresh"):
-                    candidates = self._discover_candidates(values)
+                candidates = self._discover_candidates(values)
 
             added = 0
             paused = 0
@@ -2515,17 +2524,38 @@ class MagicService:
 
     def _api_call(self, values: dict[str, Any], method: Any, *args: Any, **kwargs: Any) -> Any:
         with self._api_lock:
-            if current_request_scope():
+            minimum = max(0.0, float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0))
+            maximum = max(minimum, float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or minimum))
+            if self._last_api_request_at:
+                delay = random.uniform(minimum, maximum)
+                remaining = delay - (time.monotonic() - self._last_api_request_at)
+                if remaining > 0:
+                    self._wait_or_stop(remaining)
+            try:
                 return method(*args, **kwargs)
-            method_name = getattr(method, "__name__", "api")
-            with request_scope(f"magic.{method_name}"):
-                return method(*args, **kwargs)
+            finally:
+                self._last_api_request_at = time.monotonic()
+
+    def _wait_or_stop(self, seconds: float) -> None:
+        end = time.monotonic() + max(0.0, seconds)
+        while True:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                return
+            if self._stop.wait(min(0.5, remaining)):
+                raise MagicStopped()
 
     def _check_stopped(self) -> None:
         if self._stop.is_set():
             raise MagicStopped()
 
-    def _record_error(self, exc: Exception, message_prefix: str = "") -> None:
+    def _record_error(
+        self,
+        exc: Exception,
+        message_prefix: str = "",
+        *,
+        record_message: bool = True,
+    ) -> None:
         diagnostic = exception_diagnostics(exc)
         message = diagnostic["message"]
         if message_prefix:
@@ -2539,10 +2569,38 @@ class MagicService:
             last_error_type=diagnostic["error_type"],
             last_traceback=diagnostic["traceback"],
         )
+        if record_message and self.message_store is not None:
+            try:
+                self.message_store.record_message(
+                    source="刷魔",
+                    event_type="background_error",
+                    severity="error",
+                    title=message_prefix or "刷魔后台错误",
+                    message=message,
+                    details="刷魔后台任务执行失败",
+                    trace_id=diagnostic["trace_id"],
+                    error_type=diagnostic["error_type"],
+                    traceback_text=diagnostic["traceback"],
+                )
+            except Exception:
+                pass  # Keep the background scheduler alive if message storage is unavailable.
 
     def _set_status(self, **updates: Any) -> None:
         with self._status_lock:
+            previous_message = self._status.get("last_message", "")
             self._status.update(updates)
+            new_message = str(updates.get("last_message", "") or "")
+        if new_message and new_message != previous_message and self.message_store is not None:
+            try:
+                self.message_store.record_message(
+                    source="刷魔",
+                    event_type="status_update",
+                    severity="info",
+                    title="刷魔状态更新",
+                    message=new_message,
+                )
+            except Exception:
+                pass  # Notification storage must not interrupt the automation cycle.
 
     @staticmethod
     def _public_snapshot(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:

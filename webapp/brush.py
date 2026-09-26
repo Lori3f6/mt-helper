@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import sqlite3
 import threading
@@ -15,14 +16,16 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
+from .cancellation import BrushStopped, CancellationToken
 from .backend import (
     DEFAULT_BRUSH_DATABASE_PATH,
     SettingsStore,
     format_bytes,
     format_discount,
+    is_qbit_configured,
     make_torrent_name,
 )
-from .drivers import MTeamClient, QBitClient, find_added_task, request_scope
+from .drivers import MTeamClient, QBitClient, find_added_task
 from .errors import ApiError, WebAppError
 from .brush_score import (
     efficiency_reference,
@@ -56,10 +59,8 @@ UPLOAD_RATE_WINDOW_SECONDS = 3600
 EFFICIENCY_MIN_SAMPLE_TASKS = 3
 # 磁盘超限淘汰的删除原因前缀。
 EVICT_REASON_PREFIX = "磁盘超限淘汰 "
-
-
-class BrushStopped(Exception):
-    """Cooperative cancellation for the current brush cycle."""
+# Retry the original request three more times before skipping an RSS item.
+DETAIL_RETRY_COUNT = 3
 
 
 def utc_now() -> str:
@@ -236,6 +237,16 @@ class BrushStateStore:
                 )
                 connection.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS brush_rss_rejections (
+                        mteam_id TEXT PRIMARY KEY,
+                        reason TEXT NOT NULL,
+                        updated_at_unix REAL NOT NULL,
+                        expires_at_unix REAL NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS brush_logs (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         run_id INTEGER,
@@ -255,9 +266,21 @@ class BrushStateStore:
                         reason TEXT NOT NULL DEFAULT '',
                         message TEXT NOT NULL DEFAULT '',
                         added_count INTEGER NOT NULL DEFAULT 0,
-                        deleted_count INTEGER NOT NULL DEFAULT 0
+                        deleted_count INTEGER NOT NULL DEFAULT 0,
+                        trace_id TEXT NOT NULL DEFAULT '',
+                        error_type TEXT NOT NULL DEFAULT '',
+                        traceback TEXT NOT NULL DEFAULT ''
                     )
                     """
+                )
+                self._ensure_columns(
+                    connection,
+                    "brush_logs",
+                    (
+                        ("trace_id", "TEXT NOT NULL DEFAULT ''"),
+                        ("error_type", "TEXT NOT NULL DEFAULT ''"),
+                        ("traceback", "TEXT NOT NULL DEFAULT ''"),
+                    ),
                 )
                 connection.execute(
                     """
@@ -265,6 +288,32 @@ class BrushStateStore:
                     ON brush_logs (occurred_unix, id)
                     """
                 )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS messages (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        source TEXT NOT NULL DEFAULT '',
+                        event_type TEXT NOT NULL DEFAULT '',
+                        severity TEXT NOT NULL DEFAULT 'info',
+                        title TEXT NOT NULL DEFAULT '',
+                        message TEXT NOT NULL DEFAULT '',
+                        details TEXT NOT NULL DEFAULT '',
+                        trace_id TEXT NOT NULL DEFAULT '',
+                        error_type TEXT NOT NULL DEFAULT '',
+                        traceback TEXT NOT NULL DEFAULT '',
+                        occurred_at TEXT NOT NULL,
+                        occurred_unix REAL NOT NULL,
+                        payload_json TEXT NOT NULL DEFAULT '{}'
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_messages_time
+                    ON messages (occurred_unix, id)
+                    """
+                )
+                self._backfill_message_history(connection)
             self.path.chmod(0o600)
         self._migrate_legacy_data()
 
@@ -281,6 +330,122 @@ class BrushStateStore:
         for name, definition in columns:
             if name not in existing:
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+    @staticmethod
+    def _insert_message(
+        connection: sqlite3.Connection,
+        *,
+        source: str,
+        event_type: str,
+        severity: str,
+        title: str,
+        message: str,
+        occurred_unix: float | None = None,
+        occurred_at: str = "",
+        details: str = "",
+        trace_id: str = "",
+        error_type: str = "",
+        traceback_text: str = "",
+        payload: dict[str, Any] | None = None,
+    ) -> int:
+        if occurred_unix is None:
+            occurred_unix = time.time()
+        occurred_unix = float(occurred_unix)
+        occurred_at = occurred_at or datetime.fromtimestamp(
+            occurred_unix, timezone.utc
+        ).isoformat(timespec="seconds")
+        cursor = connection.execute(
+            """
+            INSERT INTO messages
+            (source, event_type, severity, title, message, details, trace_id,
+             error_type, traceback, occurred_at, occurred_unix, payload_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(source), str(event_type), str(severity), str(title), str(message),
+                str(details), str(trace_id), str(error_type), str(traceback_text),
+                str(occurred_at), occurred_unix,
+                json.dumps(payload or {}, ensure_ascii=False, default=str),
+            ),
+        )
+        return int(cursor.lastrowid)
+
+    @classmethod
+    def _mirror_brush_log(cls, connection: sqlite3.Connection, row: dict[str, Any]) -> int:
+        event_type = str(row.get("event_type", ""))
+        source = str(row.get("source", "刷流"))
+        status = str(row.get("status", "success"))
+        message = str(row.get("message", ""))
+        name = str(row.get("name", ""))
+        occurred_unix = float(row.get("occurred_unix", time.time()) or time.time())
+        occurred_at = str(row.get("occurred_at", ""))
+        if event_type == "cycle":
+            title = "刷流周期"
+            if status == "running":
+                message = "刷流周期开始"
+            elif status == "error":
+                message = message or "刷流周期失败"
+            else:
+                message = message or (
+                    f"刷流周期完成：新增 {int(row.get('added_count', 0) or 0)} 个，"
+                    f"删除 {int(row.get('deleted_count', 0) or 0)} 个"
+                )
+            if status != "running" and row.get("finished_unix"):
+                occurred_unix = float(row["finished_unix"])
+                occurred_at = str(row.get("finished_at", "") or occurred_at)
+        elif event_type == "added":
+            title = "新增种子"
+            message = message or f"已添加种子：{name or row.get('mteam_id', '未知任务')}"
+        elif event_type == "deleted":
+            title = f"{source}：删除任务"
+            message = str(row.get("reason", "") or message or "已删除任务")
+        else:
+            title = f"{source}：{event_type or '消息'}"
+            message = message or title
+        return cls._insert_message(
+            connection,
+            source=source,
+            event_type=event_type,
+            severity="error" if status == "error" else "info",
+            title=title,
+            message=message,
+            occurred_unix=occurred_unix,
+            occurred_at=occurred_at,
+            details=str(row.get("reason", "") or ""),
+            trace_id=str(row.get("trace_id", "") or ""),
+            error_type=str(row.get("error_type", "") or ""),
+            traceback_text=str(row.get("traceback", "") or ""),
+            payload=row,
+        )
+
+    @classmethod
+    def _backfill_message_history(cls, connection: sqlite3.Connection) -> None:
+        migrated = connection.execute(
+            "SELECT 1 FROM brush_meta WHERE key = 'message_center_backfilled'"
+        ).fetchone()
+        if migrated:
+            return
+        rows = connection.execute("SELECT * FROM brush_logs ORDER BY id").fetchall()
+        for row in rows:
+            cls._mirror_brush_log(connection, dict(row))
+        connection.execute(
+            "INSERT OR REPLACE INTO brush_meta (key, value) VALUES ('message_center_backfilled', ?)",
+            (utc_now(),),
+        )
+
+    @staticmethod
+    def _decode_message(row: sqlite3.Row | dict[str, Any], *, include_traceback: bool) -> dict[str, Any]:
+        result = dict(row)
+        try:
+            payload = json.loads(str(result.pop("payload_json", "{}")))
+        except json.JSONDecodeError:
+            payload = {}
+        if not include_traceback and isinstance(payload, dict):
+            payload.pop("traceback", None)
+        result["payload"] = payload
+        if not include_traceback:
+            result.pop("traceback", None)
+        return result
 
     def _migrate_legacy_data(self) -> None:
         with self._lock:
@@ -329,6 +494,66 @@ class BrushStateStore:
             return connection.execute(
                 "SELECT 1 FROM brush_torrents WHERE mteam_id = ?", (str(mteam_id),)
             ).fetchone() is not None
+
+    def cached_rejection(self, mteam_id: str, now_unix: float | None = None) -> str | None:
+        if now_unix is None:
+            now_unix = time.time()
+        key = str(mteam_id).strip()
+        if not key:
+            return None
+        with self._lock, self._connection() as connection:
+            row = connection.execute(
+                "SELECT reason, expires_at_unix FROM brush_rss_rejections WHERE mteam_id = ?",
+                (key,),
+            ).fetchone()
+            if row is None:
+                return None
+            if float(row["expires_at_unix"] or 0) <= float(now_unix):
+                connection.execute("DELETE FROM brush_rss_rejections WHERE mteam_id = ?", (key,))
+                return None
+            return str(row["reason"] or "")
+
+    def cache_rejection(
+        self,
+        mteam_id: str,
+        reason: str,
+        ttl_minutes: int | float,
+        now_unix: float | None = None,
+    ) -> None:
+        key = str(mteam_id).strip()
+        if not key:
+            return
+        if now_unix is None:
+            now_unix = time.time()
+        try:
+            ttl = max(0.0, float(ttl_minutes))
+        except (TypeError, ValueError):
+            ttl = 0.0
+        with self._lock, self._connection() as connection:
+            if ttl <= 0:
+                connection.execute("DELETE FROM brush_rss_rejections WHERE mteam_id = ?", (key,))
+                return
+            connection.execute(
+                """
+                INSERT INTO brush_rss_rejections (mteam_id, reason, updated_at_unix, expires_at_unix)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(mteam_id) DO UPDATE SET
+                    reason = excluded.reason,
+                    updated_at_unix = excluded.updated_at_unix,
+                    expires_at_unix = excluded.expires_at_unix
+                """,
+                (key, str(reason), float(now_unix), float(now_unix) + ttl * 60),
+            )
+
+    def purge_expired_rejections(self, now_unix: float | None = None) -> int:
+        if now_unix is None:
+            now_unix = time.time()
+        with self._lock, self._connection() as connection:
+            cursor = connection.execute(
+                "DELETE FROM brush_rss_rejections WHERE expires_at_unix <= ?",
+                (float(now_unix),),
+            )
+            return max(0, int(cursor.rowcount))
 
     def is_in_cooldown(
         self,
@@ -442,6 +667,10 @@ class BrushStateStore:
             now_unix = time.time()
         cutoff = float(now_unix) - days * 24 * 60 * 60
         with self._lock, self._connection() as connection:
+            connection.execute(
+                "DELETE FROM messages WHERE occurred_unix < ?",
+                (cutoff,),
+            )
             cursor = connection.execute(
                 "DELETE FROM brush_logs WHERE occurred_unix < ?",
                 (cutoff,),
@@ -469,6 +698,9 @@ class BrushStateStore:
                 "UPDATE brush_logs SET run_id = ? WHERE id = ?",
                 (run_id, run_id),
             )
+            row = connection.execute("SELECT * FROM brush_logs WHERE id = ?", (run_id,)).fetchone()
+            if row:
+                self._mirror_brush_log(connection, dict(row))
             return run_id
 
     def finish_brush_run(
@@ -479,8 +711,11 @@ class BrushStateStore:
         message: str,
         added_count: int = 0,
         deleted_count: int = 0,
+        trace_id: str = "",
+        error_type: str = "",
+        traceback_text: str = "",
         now_unix: float | None = None,
-    ) -> None:
+    ) -> int | None:
         if now_unix is None:
             now_unix = time.time()
         finished_unix = float(now_unix)
@@ -492,7 +727,7 @@ class BrushStateStore:
                 """
                 UPDATE brush_logs
                 SET status = ?, finished_at = ?, finished_unix = ?, message = ?,
-                    added_count = ?, deleted_count = ?
+                    added_count = ?, deleted_count = ?, trace_id = ?, error_type = ?, traceback = ?
                 WHERE id = ? AND event_type = 'cycle'
                 """,
                 (
@@ -502,9 +737,16 @@ class BrushStateStore:
                     str(message),
                     max(0, int(added_count)),
                     max(0, int(deleted_count)),
+                    str(trace_id),
+                    str(error_type),
+                    str(traceback_text),
                     int(run_id),
                 ),
             )
+            row = connection.execute("SELECT * FROM brush_logs WHERE id = ?", (int(run_id),)).fetchone()
+            if row:
+                return self._mirror_brush_log(connection, dict(row))
+            return None
 
     def record_log_event(
         self,
@@ -533,7 +775,7 @@ class BrushStateStore:
         except (TypeError, ValueError):
             size = 0
         with self._lock, self._connection() as connection:
-            connection.execute(
+            cursor = connection.execute(
                 """
                 INSERT INTO brush_logs
                 (run_id, event_type, source, status, occurred_at, occurred_unix,
@@ -555,6 +797,44 @@ class BrushStateStore:
                     str(reason),
                     str(message),
                 ),
+            )
+            row = connection.execute("SELECT * FROM brush_logs WHERE id = ?", (int(cursor.lastrowid),)).fetchone()
+            if row:
+                self._mirror_brush_log(connection, dict(row))
+
+    def record_message(
+        self,
+        *,
+        source: str,
+        event_type: str,
+        severity: str,
+        title: str,
+        message: str,
+        details: str = "",
+        trace_id: str = "",
+        error_type: str = "",
+        traceback_text: str = "",
+        payload: dict[str, Any] | None = None,
+        occurred_unix: float | None = None,
+    ) -> int:
+        """Persist a message or error in the shared message center."""
+        level = str(severity).lower()
+        if level not in {"info", "warning", "error"}:
+            level = "info"
+        with self._lock, self._connection() as connection:
+            return self._insert_message(
+                connection,
+                source=source,
+                event_type=event_type,
+                severity=level,
+                title=title,
+                message=message,
+                details=details,
+                trace_id=trace_id,
+                error_type=error_type,
+                traceback_text=traceback_text,
+                payload=payload,
+                occurred_unix=occurred_unix,
             )
 
     def logs(self, since_unix: float, page: int = 1, page_size: int = 20) -> dict[str, Any]:
@@ -582,6 +862,51 @@ class BrushStateStore:
             "total": total,
             "total_pages": (total + page_size - 1) // page_size if total else 0,
         }
+
+    def messages(self, page: int = 1, page_size: int = 20, severity: str = "all") -> dict[str, Any]:
+        page = max(1, int(page))
+        page_size = min(100, max(1, int(page_size)))
+        level = str(severity or "all").lower()
+        if level not in {"all", "info", "warning", "error"}:
+            level = "all"
+        where = "" if level == "all" else "WHERE severity = ?"
+        params: tuple[Any, ...] = () if level == "all" else (level,)
+        with self._lock, self._connection() as connection:
+            total = int(connection.execute(
+                f"SELECT COUNT(*) FROM messages {where}", params
+            ).fetchone()[0])
+            max_id = int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0])
+            rows = connection.execute(
+                f"SELECT * FROM messages {where} ORDER BY occurred_unix DESC, id DESC LIMIT ? OFFSET ?",
+                (*params, page_size, (page - 1) * page_size),
+            ).fetchall()
+        return {
+            "items": [self._decode_message(row, include_traceback=False) for row in rows],
+            "page": page,
+            "page_size": page_size,
+            "severity": level,
+            "total": total,
+            "total_pages": (total + page_size - 1) // page_size if total else 0,
+            "latest_id": max_id,
+        }
+
+    def message(self, message_id: int) -> dict[str, Any] | None:
+        with self._lock, self._connection() as connection:
+            row = connection.execute("SELECT * FROM messages WHERE id = ?", (int(message_id),)).fetchone()
+        return self._decode_message(row, include_traceback=True) if row else None
+
+    def messages_after(self, message_id: int, limit: int = 100) -> list[dict[str, Any]]:
+        limit = min(500, max(1, int(limit)))
+        with self._lock, self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM messages WHERE id > ? ORDER BY id LIMIT ?",
+                (max(0, int(message_id)), limit),
+            ).fetchall()
+        return [self._decode_message(row, include_traceback=False) for row in rows]
+
+    def latest_message_id(self) -> int:
+        with self._lock, self._connection() as connection:
+            return int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0])
 
     def rows(self) -> list[dict[str, Any]]:
         with self._lock, self._connection() as connection:
@@ -841,6 +1166,9 @@ class BrushService:
         self._retention_wake = threading.Event()
         self._stop = threading.Event()
         self._cycle_stop = threading.Event()
+        self._http_cancellation_lock = threading.Lock()
+        self._active_http_cancellations: set[CancellationToken] = set()
+        self._http_cancellation_local = threading.local()
         self._thread: threading.Thread | None = None
         self._retention_thread: threading.Thread | None = None
         self._status_lock = threading.Lock()
@@ -850,12 +1178,33 @@ class BrushService:
             "last_finished": "",
             "last_added": 0,
             "last_message": "",
+            "progress_percent": 0,
+            "progress_label": "尚未运行",
+            "progress_activity": "idle",
+            "cycle_eta_seconds": None,
+            "current_candidate": None,
+            "previous_candidate": None,
             "last_error": "",
             "last_error_at": "",
             "last_trace_id": "",
             "last_error_type": "",
             "last_traceback": "",
+            "qbit_connection_error": "",
+            "qbit_connection_error_at": "",
         }
+        self._cycle_active = False
+        self._retention_active = False
+        self._activity_progress: dict[str, dict[str, Any]] = {
+            "cycle": {
+                "progress_percent": 0,
+                "progress_label": "尚未运行",
+                "cycle_eta_seconds": None,
+                "current_candidate": None,
+                "previous_candidate": None,
+            },
+            "retention": {"progress_percent": 0, "progress_label": "等待保种检查"},
+        }
+        self._next_brush_at: float | None = None
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -872,6 +1221,7 @@ class BrushService:
     def stop(self) -> None:
         self._stop.set()
         self._cycle_stop.set()
+        self._cancel_active_http()
         self._wake.set()
         self._retention_wake.set()
         for thread in (self._thread, self._retention_thread):
@@ -882,25 +1232,170 @@ class BrushService:
         self._wake.set()
 
     def set_enabled(self, enabled: bool) -> dict[str, Any]:
+        was_enabled = bool(self.settings.load().get("brush_enabled", False))
         self.settings.update({"brush_enabled": bool(enabled)})
+        if was_enabled != bool(enabled):
+            try:
+                self.state.record_message(
+                    source="刷流",
+                    event_type="service_state",
+                    severity="info",
+                    title="刷流服务状态",
+                    message="刷流已启用" if enabled else "刷流已停止",
+                )
+            except Exception:
+                pass  # A notification write must not prevent service control.
         if enabled:
             self._cycle_stop.clear()
             self._wake.set()
             return {"message": "刷流已开始", "enabled": True}
         self._cycle_stop.set()
+        self._cancel_active_http()
         self._wake.set()
-        return {"message": "已停止刷流，当前请求完成后停止继续处理", "enabled": False}
+        return {"message": "已停止刷流，正在中断当前请求并停止继续处理", "enabled": False}
+
+    @contextmanager
+    def _http_cancellation_scope(self):
+        current = getattr(self._http_cancellation_local, "token", None)
+        if current is not None:
+            yield current
+            return
+        token = CancellationToken()
+        with self._http_cancellation_lock:
+            self._active_http_cancellations.add(token)
+        self._http_cancellation_local.token = token
+        try:
+            yield token
+        finally:
+            self._http_cancellation_local.token = None
+            with self._http_cancellation_lock:
+                self._active_http_cancellations.discard(token)
+
+    def _current_http_cancellation(self) -> CancellationToken | None:
+        return getattr(self._http_cancellation_local, "token", None)
+
+    def _cancel_active_http(self) -> None:
+        with self._http_cancellation_lock:
+            cancellations = list(self._active_http_cancellations)
+        for cancellation in cancellations:
+            cancellation.cancel()
+
+    def _qbit_client(self, values: dict[str, Any]) -> QBitClient:
+        return QBitClient(values, cancellation=self._current_http_cancellation())
+
+    def _mteam_client(self, values: dict[str, Any]) -> MTeamClient:
+        return MTeamClient(values, cancellation=self._current_http_cancellation())
+
+    @staticmethod
+    def missing_required_configuration(values: dict[str, Any]) -> list[str]:
+        required = [
+            ("mt_host", "M-Team API 地址"),
+            ("mt_api_key", "M-Team API key"),
+            ("mt_rss_url_brush", "刷流 RSS 地址"),
+        ]
+        missing = [label for key, label in required if not str(values.get(key, "")).strip()]
+        if not is_qbit_configured(values):
+            missing.insert(0, "qBittorrent WebUI 地址")
+        return missing
+
+    def start_brush(self) -> dict[str, Any]:
+        values = self.settings.load()
+        missing = self.missing_required_configuration(values)
+        if missing:
+            self.set_enabled(False)
+            error = WebAppError("开始刷流前请补全以下必填设置：" + "、".join(missing))
+            error.missing_fields = missing
+            raise error
+        try:
+            qbit = self._qbit_client(values)
+            qbit.test_connection()
+        except Exception as exc:
+            error = self._qbit_connection_failure(exc, "点击开始刷流时的连接检查")
+            self.set_enabled(False)
+            raise error from exc
+        self._clear_qbit_connection_error()
+        return self.set_enabled(True)
+
+    def _qbit_connection_failure(self, exc: Exception, context: str) -> WebAppError:
+        diagnostic = exception_diagnostics(exc)
+        message = (
+            f"{context}失败：无法连接或认证 qBittorrent：{diagnostic['message']}。"
+            "请检查 WebUI 地址、API key 或匿名访问设置。"
+        )
+        self._set_status(
+            qbit_connection_error=message,
+            qbit_connection_error_at=diagnostic["error_at"],
+        )
+        return WebAppError(message, 502)
+
+    def _clear_qbit_connection_error(self) -> None:
+        with self._status_lock:
+            previous = self._status.get("qbit_connection_error", "")
+            updates: dict[str, Any] = {
+                "qbit_connection_error": "",
+                "qbit_connection_error_at": "",
+            }
+            if previous and self._status.get("last_error") == previous:
+                updates.update({
+                    "last_error": "",
+                    "last_error_at": "",
+                    "last_trace_id": "",
+                    "last_error_type": "",
+                    "last_traceback": "",
+                })
+            self._status.update(updates)
 
     def status(self) -> dict[str, Any]:
         with self._status_lock:
             result = dict(self._status)
+            next_brush_at = self._next_brush_at
+            cycle_running = self._cycle_active
+            retention_running = self._retention_active
+            active_activity = "cycle" if cycle_running else "retention" if retention_running else ""
+            if active_activity:
+                result.update(self._activity_progress[active_activity])
+                result["progress_activity"] = active_activity
+            result["running"] = cycle_running or retention_running
         values = self.settings.load()
+        enabled = bool(values.get("brush_enabled", False))
+        scheduler_ready = enabled and self._configuration_complete(values)
         result.update({
-            "enabled": bool(values.get("brush_enabled", False)),
+            "enabled": enabled,
             "interval_seconds": int(values.get("brush_interval_seconds", 120)),
             "tracked_count": self.state.count(),
+            "scheduler_ready": scheduler_ready,
+            "missing_required_configuration": self.missing_required_configuration(values),
+            "qbit_connection_error": result.get("qbit_connection_error", ""),
+            "qbit_connection_error_at": result.get("qbit_connection_error_at", ""),
+            "next_run_in_seconds": (
+                max(0, int(next_brush_at - time.monotonic()))
+                if next_brush_at is not None and scheduler_ready and not cycle_running
+                else None
+            ),
         })
         return result
+
+    def _set_progress(self, percent: float, label: str, activity: str = "cycle") -> None:
+        self._set_status(
+            progress_percent=max(0, min(100, round(percent))),
+            progress_label=label,
+            progress_activity=activity,
+        )
+
+    @staticmethod
+    def _configuration_complete(values: dict[str, Any]) -> bool:
+        return not BrushService.missing_required_configuration(values)
+
+    def _set_next_brush_at(self, deadline: float | None) -> None:
+        with self._status_lock:
+            self._next_brush_at = deadline
+
+    def _set_activity_active(self, activity: str, active: bool) -> None:
+        with self._status_lock:
+            if activity == "cycle":
+                self._cycle_active = active
+            elif activity == "retention":
+                self._retention_active = active
 
     def logs(
         self,
@@ -914,12 +1409,33 @@ class BrushService:
 
     def trigger(self) -> dict[str, Any]:
         if not self._run_lock.acquire(blocking=False):
-            raise WebAppError("刷流任务正在运行", 409)
+            error = WebAppError("刷流任务正在运行", 409)
+            try:
+                message_id = self.state.record_message(
+                    source="刷流",
+                    event_type="cycle_rejected",
+                    severity="error",
+                    title="无法启动刷流",
+                    message=error.message,
+                    details="收到手动刷流请求时，已有一个刷流周期正在运行。",
+                    error_type="WebAppError",
+                )
+                setattr(error, "message_id", message_id)
+            except Exception:
+                pass
+            raise error
+        self._set_activity_active("cycle", True)
         try:
             self._cycle_stop.clear()
             self._set_status(
                 running=True,
                 last_started=utc_now(),
+                progress_percent=0,
+                progress_label="准备刷流",
+                progress_activity="cycle",
+                cycle_eta_seconds=None,
+                current_candidate=None,
+                previous_candidate=None,
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -932,6 +1448,10 @@ class BrushService:
                 last_finished=utc_now(),
                 last_added=result["added"],
                 last_message=result["message"],
+                progress_percent=100,
+                progress_label="本轮刷流完成",
+                progress_activity="cycle",
+                cycle_eta_seconds=None,
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -947,6 +1467,9 @@ class BrushService:
                     last_finished=utc_now(),
                     last_added=0,
                     last_message=result["message"],
+                    progress_label="刷流已停止",
+                    progress_activity="cycle",
+                    cycle_eta_seconds=None,
                     last_error="",
                     last_error_at="",
                     last_trace_id="",
@@ -959,6 +1482,9 @@ class BrushService:
                 running=False,
                 last_finished=utc_now(),
                 last_added=0,
+                progress_label="本轮刷流失败",
+                progress_activity="cycle",
+                cycle_eta_seconds=None,
                 last_error=diagnostic["message"],
                 last_error_at=diagnostic["error_at"],
                 last_trace_id=diagnostic["trace_id"],
@@ -967,6 +1493,7 @@ class BrushService:
             )
             raise
         finally:
+            self._set_activity_active("cycle", False)
             self._run_lock.release()
 
     def migrate_category(self, category: str) -> dict[str, Any]:
@@ -1014,18 +1541,12 @@ class BrushService:
         last_discount_refresh_at = time.monotonic()
         while not self._stop.is_set():
             values = self.settings.load()
-            mt_ok = bool(str(values.get("mt_api_key", "")).strip())
-            qbit_ok = (
-                bool(str(values.get("qbit_url", "")).strip())
-                and bool(str(values.get("qbit_username", "")).strip())
-                and bool(str(values.get("qbit_password", "")).strip())
-            )
-            rss_ok = bool(str(values.get("mt_rss_url_brush", "")).strip())
-            config_complete = mt_ok and qbit_ok and rss_ok
+            config_complete = self._configuration_complete(values)
 
             if not bool(values.get("brush_enabled", False)) or not config_complete:
                 self._cycle_stop.set()
                 next_brush_at = 0.0
+                self._set_next_brush_at(None)
                 last_discount_refresh_at = time.monotonic()
                 wait_seconds = 30
             else:
@@ -1033,9 +1554,11 @@ class BrushService:
                 interval = max(30, int(values.get("brush_interval_seconds", 120)))
                 if next_brush_at <= 0:
                     next_brush_at = now
+                self._set_next_brush_at(next_brush_at)
                 if now >= next_brush_at:
                     self._run_background_cycle()
                     next_brush_at = time.monotonic() + interval
+                    self._set_next_brush_at(next_brush_at)
 
                 now = time.monotonic()
                 if now - last_discount_refresh_at >= DISCOUNT_REFRESH_INTERVAL_SECONDS:
@@ -1045,7 +1568,7 @@ class BrushService:
                     except BrushStopped:
                         pass
                     except Exception as exc:  # noqa: BLE001
-                        self._record_background_error(exc)
+                        self._record_background_error(exc, activity="discount")
                     last_discount_refresh_at = time.monotonic()
 
                 wait_seconds = max(0.5, min(60, next_brush_at - time.monotonic()))
@@ -1062,11 +1585,7 @@ class BrushService:
         last_check_at = 0.0
         while not self._stop.is_set():
             values = self.settings.load()
-            qbit_ok = (
-                bool(str(values.get("qbit_url", "")).strip())
-                and bool(str(values.get("qbit_username", "")).strip())
-                and bool(str(values.get("qbit_password", "")).strip())
-            )
+            qbit_ok = is_qbit_configured(values)
             mt_ok = bool(str(values.get("mt_api_key", "")).strip())
             config_complete = qbit_ok and mt_ok
 
@@ -1090,6 +1609,10 @@ class BrushService:
             self._retention_wake.clear()
 
     def _run_discount_refresh(self) -> None:
+        with self._http_cancellation_scope():
+            self._run_discount_refresh_inner()
+
+    def _run_discount_refresh_inner(self) -> None:
         """分批刷新刷流任务的优惠状态。
 
         加种时就记录了免费到期时间，但升级前加入的任务没有这份数据，
@@ -1100,40 +1623,73 @@ class BrushService:
         if not rows:
             return
         values = self.settings.load()
-        mt = MTeamClient(values)
-        with request_scope("brush.discount_refresh"):
-            for row in rows:
-                mteam_id = str(row.get("mteam_id", "")).strip()
-                if not mteam_id:
-                    continue
-                try:
-                    details = mt.detail(mteam_id)
-                    self._check_stopped()
-                    status = details.get("status") if isinstance(details.get("status"), dict) else {}
-                    discount = str(status.get("discount") or details.get("discount") or "").upper()
-                    free_end = parse_datetime(status.get("discountEndTime"))
-                    # 没有到期时间时写 0 而不是 NULL：0 表示「免费且不会到期」，与「还没查过」
-                    # 区分开，否则永久免费的种子每次都会被重新查询。
-                    self.state.update_discount(
-                        mteam_id, discount, free_end.timestamp() if free_end else 0.0
-                    )
-                except BrushStopped:
-                    raise
-                except Exception as exc:  # noqa: BLE001 - 单个任务查不到不该拖住整批
-                    # 仍然标记成已查询：这批是按「最久没查过」排序的，失败的任务如果一直
-                    # 排在队首，后面的任务就永远轮不到。
-                    self.state.mark_discount_checked(mteam_id)
-                    self._record_background_error(exc)
+        mt = self._mteam_client(values)
+        delay_min = float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0)
+        delay_max = float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or delay_min)
+        for row in rows:
+            mteam_id = str(row.get("mteam_id", "")).strip()
+            if not mteam_id:
+                continue
+            try:
+                self._delay(delay_min, delay_max)
+                details = mt.detail(mteam_id)
+                self._check_stopped()
+                status = details.get("status") if isinstance(details.get("status"), dict) else {}
+                discount = str(status.get("discount") or details.get("discount") or "").upper()
+                free_end = parse_datetime(status.get("discountEndTime"))
+                # 没有到期时间时写 0 而不是 NULL：0 表示「免费且不会到期」，与「还没查过」
+                # 区分开，否则永久免费的种子每次都会被重新查询。
+                self.state.update_discount(
+                    mteam_id, discount, free_end.timestamp() if free_end else 0.0
+                )
+            except BrushStopped:
+                raise
+            except Exception as exc:  # noqa: BLE001 - 单个任务查不到不该拖住整批
+                # 仍然标记成已查询：这批是按「最久没查过」排序的，失败的任务如果一直
+                # 排在队首，后面的任务就永远轮不到。
+                self.state.mark_discount_checked(mteam_id)
+                if isinstance(exc, ApiError) and self._is_torrent_not_found_error(exc):
+                    self._record_discount_warning(mteam_id, exc)
+                else:
+                    self._record_background_error(exc, activity="discount")
+
+    @staticmethod
+    def _is_torrent_not_found_error(exc: ApiError) -> bool:
+        message = str(getattr(exc, "message", exc)).replace("種", "种")
+        return "种子未找到" in message
+
+    def _record_discount_warning(self, mteam_id: str, exc: ApiError) -> None:
+        try:
+            self.state.record_message(
+                source="刷流",
+                event_type="background_warning",
+                severity="warning",
+                title="优惠状态复查警告",
+                message=f"M-Team 中找不到种子 {mteam_id}，已跳过本次优惠状态复查。",
+                details="刷流后台任务：discount",
+                payload={"mteam_id": mteam_id, "upstream_message": str(exc)},
+            )
+        except Exception:
+            pass  # Warnings must not interrupt the background refresh loop.
 
     def _run_background_cycle(self) -> None:
         if not self._run_lock.acquire(blocking=False):
             return
+        activity_started = False
         try:
             if not bool(self.settings.load().get("brush_enabled", False)):
                 return
+            self._set_activity_active("cycle", True)
+            activity_started = True
             self._set_status(
                 running=True,
                 last_started=utc_now(),
+                progress_percent=0,
+                progress_label="准备刷流",
+                progress_activity="cycle",
+                cycle_eta_seconds=None,
+                current_candidate=None,
+                previous_candidate=None,
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -1146,6 +1702,10 @@ class BrushService:
                 last_finished=utc_now(),
                 last_added=result["added"],
                 last_message=result["message"],
+                progress_percent=100,
+                progress_label="本轮刷流完成",
+                progress_activity="cycle",
+                cycle_eta_seconds=None,
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -1158,6 +1718,9 @@ class BrushService:
                 last_finished=utc_now(),
                 last_added=0,
                 last_message="刷流已停止",
+                progress_label="刷流已停止",
+                progress_activity="cycle",
+                cycle_eta_seconds=None,
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -1165,8 +1728,11 @@ class BrushService:
                 last_traceback="",
             )
         except Exception as exc:
-            self._record_background_error(exc)
+            # _execute_cycle already persisted the failed cycle and its diagnostic.
+            self._record_background_error(exc, activity="cycle", record_message=False)
         finally:
+            if activity_started:
+                self._set_activity_active("cycle", False)
             self._run_lock.release()
 
     def _run_background_retention(self, values: dict[str, Any]) -> None:
@@ -1174,12 +1740,18 @@ class BrushService:
             return
         if not self._retention_lock.acquire(blocking=False):
             return
+        activity_started = False
         try:
             if not bool(self.settings.load().get("brush_enabled", False)):
                 return
+            self._set_activity_active("retention", True)
+            activity_started = True
             self._set_status(
                 running=True,
                 last_started=utc_now(),
+                progress_percent=0,
+                progress_label="准备保种检查",
+                progress_activity="retention",
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -1191,6 +1763,9 @@ class BrushService:
                 running=False,
                 last_finished=utc_now(),
                 last_message=result["message"],
+                progress_percent=100,
+                progress_label="保种检查完成",
+                progress_activity="retention",
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -1202,6 +1777,8 @@ class BrushService:
                 running=False,
                 last_finished=utc_now(),
                 last_message="刷流已停止",
+                progress_label="保种检查已停止",
+                progress_activity="retention",
                 last_error="",
                 last_error_at="",
                 last_trace_id="",
@@ -1209,36 +1786,67 @@ class BrushService:
                 last_traceback="",
             )
         except Exception as exc:
-            self._record_background_error(exc)
+            self._record_background_error(exc, activity="retention")
         finally:
+            if activity_started:
+                self._set_activity_active("retention", False)
             self._retention_lock.release()
 
-    def _record_background_error(self, exc: Exception) -> None:
+    def _record_background_error(
+        self,
+        exc: Exception,
+        activity: str | None = None,
+        *,
+        record_message: bool = True,
+    ) -> None:
         diagnostic = exception_diagnostics(exc)
+        with self._status_lock:
+            activity = activity or self._status.get("progress_activity")
+        progress_label = {
+            "retention": "保种检查失败",
+            "discount": "优惠状态复查失败",
+        }.get(activity, "本轮刷流失败")
         self._set_status(
             running=False,
             last_finished=utc_now(),
             last_added=0,
+            progress_label=progress_label,
+            progress_activity=activity or "cycle",
             last_error=diagnostic["message"],
             last_error_at=diagnostic["error_at"],
             last_trace_id=diagnostic["trace_id"],
             last_error_type=diagnostic["error_type"],
             last_traceback=diagnostic["traceback"],
         )
+        if record_message:
+            try:
+                self.state.record_message(
+                    source="刷流",
+                    event_type="background_error",
+                    severity="error",
+                    title=progress_label,
+                    message=diagnostic["message"],
+                    details=f"刷流后台任务：{activity or 'cycle'}",
+                    trace_id=diagnostic["trace_id"],
+                    error_type=diagnostic["error_type"],
+                    traceback_text=diagnostic["traceback"],
+                )
+            except Exception:
+                pass  # Keep the scheduler alive even if notification storage is unavailable.
 
     def _check_retention(self, values: dict[str, Any]) -> dict[str, Any]:
-        self._check_stopped()
-        required = {
-            "qbit_username": "qBittorrent 用户名",
-            "qbit_password": "qBittorrent 密码",
-        }
-        missing = [label for key, label in required.items() if not str(values.get(key, "")).strip()]
-        if missing:
-            raise WebAppError("请先设置：" + "、".join(missing))
+        with self._http_cancellation_scope():
+            return self._check_retention_inner(values)
 
-        qbit = QBitClient(values)
+    def _check_retention_inner(self, values: dict[str, Any]) -> dict[str, Any]:
+        self._check_stopped()
+        if not is_qbit_configured(values):
+            raise WebAppError("请先设置 qBittorrent WebUI 地址")
+
+        qbit = self._qbit_client(values)
         qbit.login()
         tasks = qbit.tasks()
+        self._check_stopped()
         # 这里不调 reconcile。它只由刷流周期（和停用时的 _sync_only）调用：保种线程手上
         # 是一份可能更旧的任务列表，用它去对账会把刷流周期刚加进来的任务当成「已消失」
         # 删掉。追踪记录直接读数据库，对不上的记录留给下一轮刷流周期清理。
@@ -1267,11 +1875,19 @@ class BrushService:
             now,
             self._stall_dl_cooldown_hours(values),
         )
+        self._set_progress(10, f"读取已追踪任务（{len(tracked_hashes)} 个）", "retention")
         # 先量一遍每个任务的实测上传效率，参照值是这些效率的中位数，得先收集齐。
         histories: dict[str, list[dict[str, Any]]] = {}
         upload_rates: dict[str, float | None] = {}
         efficiencies: list[float | None] = []
-        for torrent_hash in tracked_hashes:
+        tracked_total = len(tracked_hashes)
+        for index, torrent_hash in enumerate(tracked_hashes):
+            self._check_stopped()
+            self._set_progress(
+                10 + 32 * index / max(1, tracked_total),
+                f"统计上传效率（{index + 1}/{tracked_total}）",
+                "retention",
+            )
             task = by_hash.get(torrent_hash)
             if not task:
                 continue
@@ -1286,7 +1902,13 @@ class BrushService:
 
         reference = efficiency_reference(efficiencies, EFFICIENCY_MIN_SAMPLE_TASKS)
 
-        for torrent_hash in tracked_hashes:
+        for index, torrent_hash in enumerate(tracked_hashes):
+            self._check_stopped()
+            self._set_progress(
+                42 + 16 * index / max(1, tracked_total),
+                f"记录任务指标（{index + 1}/{tracked_total}）",
+                "retention",
+            )
             task = by_hash.get(torrent_hash)
             if not task:
                 continue
@@ -1299,12 +1921,27 @@ class BrushService:
         score_delete_limit = max(0, int(values.get("brush_max_score_deletes_per_cycle", 0) or 0))
         score_deleted = 0
         deleted = 0
-        for torrent_hash, record in tracked_rows.items():
+        retention_total = len(tracked_rows)
+        self._set_progress(60, f"检查保种条件（{retention_total} 个任务）", "retention")
+        check_tracker_status = bool(values.get("brush_check_tracker_status", False))
+        for index, (torrent_hash, record) in enumerate(tracked_rows.items()):
+            self._check_stopped()
+            self._set_progress(
+                60 + 39 * index / max(1, retention_total),
+                f"检查保种条件（{index + 1}/{retention_total}）",
+                "retention",
+            )
             task = by_hash.get(torrent_hash)
             if not task:
                 continue
             history = histories.get(torrent_hash) or self.state.metrics(torrent_hash, now - history_window)
-            reason = self._retention_reason(task, record, history, values, now)
+            reason = ""
+            if check_tracker_status:
+                trackers = qbit.torrent_trackers(str(task.get("hash", torrent_hash)))
+                if any("not registered" in str(tracker.get("msg", "")).casefold() for tracker in trackers):
+                    reason = "Tracker 报告 Not registered"
+            if not reason:
+                reason = self._retention_reason(task, record, history, values, now)
             if not reason:
                 continue
             is_score_delete = reason.startswith(SCORE_REASON_PREFIX)
@@ -1312,7 +1949,11 @@ class BrushService:
                 if score_delete_limit > 0 and score_deleted >= score_delete_limit:
                     continue
                 score_deleted += 1
-            qbit.delete(str(task.get("hash", "")), delete_files=True)
+            self._check_stopped()
+            qbit.delete(
+                str(task.get("hash", "")),
+                delete_files=reason != "Tracker 报告 Not registered",
+            )
             self.state.record_log_event(
                 "deleted",
                 source="保种检查",
@@ -1323,7 +1964,11 @@ class BrushService:
                 size_bytes=task.get("size", record.get("size_bytes", 0)),
                 discount=str(record.get("discount", "")),
                 reason=reason,
-                message="删除刷流任务",
+                message=(
+                    "Tracker 报告 Not registered，已删除任务并保留文件"
+                    if reason == "Tracker 报告 Not registered"
+                    else "删除刷流任务"
+                ),
                 occurred_unix=now,
             )
             # 两种自动删除都要写冷却，否则同一个种子下一轮会被 RSS 重新收录进来，
@@ -1342,6 +1987,13 @@ class BrushService:
                     "score",
                     now,
                 )
+            elif reason == "Tracker 报告 Not registered":
+                self.state.cache_rejection(
+                    str(record.get("mteam_id", "")),
+                    reason,
+                    int(values.get("brush_candidate_reject_cache_minutes", 480) or 0),
+                    now,
+                )
             self.state.remove_hash(str(task.get("hash", "")))
             deleted += 1
 
@@ -1351,6 +2003,7 @@ class BrushService:
     def _retention_configured(cls, values: dict[str, Any]) -> bool:
         timeout_hours = cls._incomplete_timeout_hours(values)
         return any((
+            bool(values.get("brush_check_tracker_status", False)),
             timeout_hours > 0,
             float(values.get("brush_retention_downloaders_to_seeders_ratio", 0) or 0) > 0,
             float(values.get("brush_retention_upload_mb_per_hour", 0) or 0) > 0,
@@ -1609,12 +2262,19 @@ class BrushService:
         return delta / (elapsed / 3600)
 
     def _sync_only(self) -> None:
+        with self._http_cancellation_scope():
+            self._sync_only_inner()
+
+    def _sync_only_inner(self) -> None:
         values = self.settings.load()
-        if not self.state.count() or not all(str(values.get(key, "")).strip() for key in ("qbit_username", "qbit_password")):
+        if not self.state.count() or not is_qbit_configured(values):
             return
         try:
-            qbit = QBitClient(values)
+            qbit = self._qbit_client(values)
             qbit.login()
+            cancellation = self._current_http_cancellation()
+            if cancellation:
+                cancellation.raise_if_cancelled()
             with self._reconcile_lock:
                 self.state.reconcile(qbit.tasks())
         except Exception:
@@ -1625,14 +2285,32 @@ class BrushService:
     def _set_status(self, **updates: Any) -> None:
         with self._status_lock:
             self._status.update(updates)
+            activity = updates.get("progress_activity")
+            if activity in self._activity_progress and any(
+                key in updates for key in (
+                    "progress_percent", "progress_label", "cycle_eta_seconds", "current_candidate",
+                    "previous_candidate",
+                )
+            ):
+                self._activity_progress[activity].update({
+                    key: updates[key]
+                    for key in (
+                        "progress_percent", "progress_label", "cycle_eta_seconds", "current_candidate",
+                        "previous_candidate",
+                    )
+                    if key in updates
+                })
 
     def _execute_cycle(self) -> dict[str, Any]:
+        with self._http_cancellation_scope():
+            return self._execute_cycle_inner()
+
+    def _execute_cycle_inner(self) -> dict[str, Any]:
         values = self.settings.load()
         self.state.purge_logs(self._log_retention_days(values))
         run_id = self.state.start_brush_run()
         try:
-            with request_scope(f"brush.cycle:{run_id}"):
-                result = self._execute_cycle_body(run_id)
+            result = self._execute_cycle_body(run_id)
         except BrushStopped:
             self.state.finish_brush_run(
                 run_id,
@@ -1642,11 +2320,16 @@ class BrushService:
             raise
         except Exception as exc:
             diagnostic = exception_diagnostics(exc)
-            self.state.finish_brush_run(
+            message_id = self.state.finish_brush_run(
                 run_id,
                 status="error",
                 message=diagnostic["message"],
+                trace_id=diagnostic["trace_id"],
+                error_type=diagnostic["error_type"],
+                traceback_text=diagnostic["traceback"],
             )
+            if message_id:
+                setattr(exc, "message_id", message_id)
             raise
         self.state.finish_brush_run(
             run_id,
@@ -1659,34 +2342,51 @@ class BrushService:
 
     def _execute_cycle_body(self, run_id: int) -> dict[str, Any]:
         self._check_stopped()
+        self._set_progress(3, "校验刷流配置")
         values = self.settings.load()
         required = {
-            "qbit_username": "qBittorrent 用户名",
-            "qbit_password": "qBittorrent 密码",
             "mt_api_key": "M-Team API key",
             "mt_rss_url_brush": "刷流 RSS 地址",
         }
         missing = [label for key, label in required.items() if not str(values.get(key, "")).strip()]
+        if not is_qbit_configured(values):
+            missing.insert(0, "qBittorrent WebUI 地址")
         if missing:
             raise WebAppError("请先设置：" + "、".join(missing))
         min_size = float(values.get("brush_min_torrent_size_gb", 0.1))
         max_size = float(values.get("brush_max_torrent_size_gb", 150))
         if min_size > max_size:
             raise WebAppError("刷流最小种子大小不能大于最大种子大小")
+        delay_min = float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0)
+        delay_max = float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or delay_min)
+        if delay_min > delay_max:
+            raise WebAppError("API 最小请求间隔不能大于最大请求间隔")
 
-        qbit = QBitClient(values)
-        qbit.login()
-        tasks = qbit.tasks()
+        self._set_progress(8, "连接 qBittorrent 并读取任务")
+        qbit = self._qbit_client(values)
+        try:
+            qbit.test_connection()
+            tasks = qbit.tasks()
+        except Exception as exc:
+            raise self._qbit_connection_failure(exc, "刷流周期启动时的 qBittorrent 连接检查") from exc
+        self._clear_qbit_connection_error()
         self._check_stopped()
         with self._reconcile_lock:
             brush_hashes = self.state.reconcile(tasks)
+        self._set_progress(16, "同步刷流任务记录")
         tracked_rows = {
             str(row.get("qbit_hash", "")).lower(): row
             for row in self.state.rows()
             if row.get("qbit_hash")
         }
+        queued_torrent_ids = {
+            torrent_id
+            for task in tasks
+            for torrent_id in ID_IN_NAME.findall(str(task.get("name", "")))
+        }
         cooldown_hours = self._stall_dl_cooldown_hours(values)
         self.state.purge_expired_cooldowns(cooldown_hours=cooldown_hours)
+        self.state.purge_expired_rejections()
         unfinished = sum(
             1
             for task in tasks
@@ -1700,7 +2400,9 @@ class BrushService:
         if len(tasks) >= total_limit:
             return {"added": 0, "message": f"qBittorrent 任务数已达到 {total_limit}"}
 
+        self._set_progress(21, "核算刷流空间")
         current_free = qbit.free_space()
+        self._check_stopped()
         # qBittorrent 的剩余空间是整块磁盘的值。把非刷流任务已经占用的逻辑字节加回去，
         # 这样用户自己的 qBittorrent 任务不会消耗刷流的空间预算；刷流任务还没下载的
         # amount_left 则要扣除，得到的是刷流任务完成后的可用空间。
@@ -1740,7 +2442,8 @@ class BrushService:
                 ),
             }
 
-        mt = MTeamClient(values)
+        self._set_progress(28, "读取 M-Team RSS")
+        mt = self._mteam_client(values)
         rss_url = str(values["mt_rss_url_brush"]).strip()
         rss_response = mt.get_rss(rss_url)
         # Existing tests and third-party integrations may provide a minimal
@@ -1750,46 +2453,143 @@ class BrushService:
             _status, rss_body = rss_response
         else:
             _status, rss_body = mt.session.request(
-                "GET",
-                rss_url,
-                headers={"x-api-key": mt.api_key},
-                timeout=45,
-                operation="mteam:rss:compat",
+                "GET", rss_url, headers={"x-api-key": mt.api_key}, timeout=45
             )
         items = parse_rss_items(rss_body)
         self._check_stopped()
         if not items:
             return {"added": 0, "message": "RSS 中没有可处理的种子"}
 
+        self._set_progress(33, f"筛选 RSS 候选（0/{len(items)}）")
         now = datetime.now(timezone.utc)
         min_size_bytes = int(min_size * 1024 ** 3)
         max_size_bytes = int(max_size * 1024 ** 3)
         publish_before = int(values.get("brush_seed_publish_before_hours", 24)) * 3600
         free_time_hours = int(values.get("common_free_remaining_hours", values.get("brush_seed_free_time_hours", 8)) or 0)
         ratio_limit = float(values.get("brush_downloaders_to_seeders_ratio", 1.0))
+        rejection_cache_minutes = int(values.get("brush_candidate_reject_cache_minutes", 480) or 0)
         category = str(values.get("brush_category", "刷流")).strip() or "刷流"
         tags = str(values.get("brush_tags", "刷流")).strip()
         save_path = str(values.get("common_save_path", values.get("brush_save_path", "/downloads"))).strip()
         torrent_dir = Path(str(values.get("common_torrent_dir", values.get("brush_torrent_dir", "")))).expanduser()
         torrent_dir.mkdir(parents=True, exist_ok=True)
         candidates: list[dict[str, Any]] = []
+        failed_seeds: list[dict[str, str]] = []
+        average_wait_seconds = max(0.0, (delay_min + delay_max) / 2)
+
+        def set_candidate_progress(
+            item_index: int,
+            name: str,
+            judgment: str,
+            *,
+            retry_count: int = 0,
+            result: str | None = None,
+            reason: str | None = None,
+        ) -> None:
+            if result is None:
+                result = (
+                    "qualified" if judgment.startswith("符合")
+                    else "not_qualified" if judgment.startswith("不符合")
+                    else "checking"
+                )
+            if reason is None:
+                reason = judgment.split("：", 1)[1] if "：" in judgment else judgment
+            remaining = len(items) - item_index - (0 if result == "checking" else 1)
+            candidate = {
+                "torrent_id": str(items[item_index].get("id", "")),
+                "name": name,
+                "position": item_index + 1,
+                "total": len(items),
+                "result": result,
+                "reason": reason,
+                "retry_count": max(0, int(retry_count)),
+                "retry_total": DETAIL_RETRY_COUNT,
+            }
+            updates: dict[str, Any] = {
+                "progress_percent": max(0, min(100, round(33 + 36 * item_index / max(1, len(items))))),
+                "progress_label": (
+                    f"筛选 RSS 候选（{item_index + 1}/{len(items)}）：{name} · {judgment}"
+                ),
+                "progress_activity": "cycle",
+                "cycle_eta_seconds": round(average_wait_seconds * max(0, remaining), 1),
+                "current_candidate": candidate,
+            }
+            if result != "checking":
+                updates["previous_candidate"] = candidate
+            self._set_status(**updates)
+
         for item_index, item in enumerate(items):
             self._check_stopped()
             torrent_id = str(item["id"])
+            rss_name = str(item.get("title") or f"种子 {torrent_id}").strip()
+            set_candidate_progress(item_index, rss_name, "判断中")
+            if torrent_id in queued_torrent_ids:
+                set_candidate_progress(item_index, rss_name, "不符合：已经在 qBittorrent 任务列表")
+                continue
             if self.state.is_in_cooldown(torrent_id, cooldown_hours=cooldown_hours):
+                set_candidate_progress(item_index, rss_name, "不符合：仍在冷却期")
                 continue
             if self.state.has_id(torrent_id):
+                set_candidate_progress(item_index, rss_name, "不符合：已经加入刷流")
+                continue
+            cached_reason = self.state.cached_rejection(torrent_id)
+            if cached_reason:
+                set_candidate_progress(item_index, rss_name, f"不符合：缓存判定（{cached_reason}）")
                 continue
             published = item.get("publish_time")
             if published and (now - published).total_seconds() > publish_before:
+                reason = "发布时间超出限制"
+                self.state.cache_rejection(torrent_id, reason, rejection_cache_minutes)
+                set_candidate_progress(item_index, rss_name, f"不符合：{reason}")
                 continue
             rss_size = int(item.get("size", -1) or -1)
             if rss_size > 0 and not min_size_bytes <= rss_size <= max_size_bytes:
+                reason = "种子大小超出限制"
+                self.state.cache_rejection(torrent_id, reason, rejection_cache_minutes)
+                set_candidate_progress(item_index, rss_name, f"不符合：{reason}")
                 continue
             if self._over_space_budget(brush_size, available, values, max(rss_size, 0)):
+                set_candidate_progress(item_index, rss_name, "不符合：刷流空间不足")
                 continue
 
-            details = mt.detail(torrent_id)
+            details = None
+            last_detail_error: Exception | None = None
+            attempts = DETAIL_RETRY_COUNT + 1
+            for attempt in range(attempts):
+                self._check_stopped()
+                retry_count = attempt
+                request_label = "获取详情" if attempt == 0 else f"重试 {attempt}/{DETAIL_RETRY_COUNT}"
+                set_candidate_progress(item_index, rss_name, request_label, retry_count=retry_count)
+                self._delay(delay_min, delay_max)
+                try:
+                    details = mt.detail(torrent_id)
+                    break
+                except BrushStopped:
+                    raise
+                except Exception as exc:
+                    last_detail_error = exc
+            if details is None:
+                diagnostic = exception_diagnostics(
+                    last_detail_error or RuntimeError("获取种子详情失败")
+                )
+                failed_seeds.append({
+                    "id": torrent_id,
+                    "name": rss_name,
+                    "error": diagnostic["message"],
+                    "error_type": diagnostic["error_type"],
+                    "trace_id": diagnostic["trace_id"],
+                    "traceback": diagnostic["traceback"],
+                })
+                set_candidate_progress(
+                    item_index,
+                    rss_name,
+                    "获取失败：已跳过",
+                    retry_count=DETAIL_RETRY_COUNT,
+                    result="failed",
+                    reason=diagnostic["message"],
+                )
+                continue
+
             self._check_stopped()
             status = details.get("status") if isinstance(details.get("status"), dict) else {}
             name = str(details.get("name") or details.get("smallDescr") or "未知名称")
@@ -1797,17 +2597,36 @@ class BrushService:
             discount = str(status.get("discount") or details.get("discount") or "").upper()
             seeders = int(status.get("seeders", details.get("seeders", 0)) or 0)
             leechers = int(status.get("leechers", details.get("leechers", 0)) or 0)
+            reasons: list[str] = []
             if size <= 0 or not min_size_bytes <= size <= max_size_bytes:
-                continue
+                reasons.append("种子大小超出限制")
             if discount not in FREE_DISCOUNTS:
-                continue
+                reasons.append("当前不是免费或 2X 免费")
             free_end = parse_datetime(status.get("discountEndTime"))
             if free_end and (free_end - now).total_seconds() < free_time_hours * 3600:
-                continue
+                reasons.append("剩余免费时间不足")
             if leechers and leechers / max(seeders, 1) < ratio_limit:
-                continue
+                reasons.append("下载人数与做种人数比例不足")
             if self._over_space_budget(brush_size, available, values, size):
+                reasons.append("刷流空间不足")
+
+            if reasons:
+                reason_text = "、".join(reasons)
+                self.state.cache_rejection(torrent_id, reason_text, rejection_cache_minutes)
+                set_candidate_progress(
+                    item_index, name, "不符合：" + reason_text, result="not_qualified", reason=reason_text
+                )
                 continue
+
+            self.state.cache_rejection(torrent_id, "", 0)
+
+            set_candidate_progress(
+                item_index,
+                name,
+                "符合：已通过筛选条件",
+                result="qualified",
+                reason="已通过筛选条件",
+            )
 
             candidates.append({
                 "item_index": item_index,
@@ -1828,9 +2647,15 @@ class BrushService:
             -candidate["score"],
             candidate["item_index"],
         ))
+        self._set_progress(72, f"候选筛选完成（{len(candidates)} 个），准备添加")
+        self._set_status(progress_activity="cycle", cycle_eta_seconds=None)
         added = 0
-        for candidate in candidates:
+        for candidate_index, candidate in enumerate(candidates):
             self._check_stopped()
+            self._set_progress(
+                72 + 27 * candidate_index / max(1, len(candidates)),
+                f"添加候选（{candidate_index + 1}/{len(candidates)}）",
+            )
             torrent_id = candidate["torrent_id"]
             details = candidate["details"]
             name = candidate["name"]
@@ -1840,6 +2665,7 @@ class BrushService:
                 continue
 
             torrent_name = make_torrent_name(torrent_id, details, category)
+            self._delay(delay_min, delay_max)
             download_url = mt.download_url(torrent_id)
             self._check_stopped()
             torrent_file = self._download_torrent(mt, download_url, torrent_dir, torrent_name)
@@ -1870,13 +2696,50 @@ class BrushService:
                 discount=discount,
                 message=f"新增 {format_discount(discount)} 任务",
             )
+            self._check_stopped()
             added += 1
             available -= size
             brush_size += size
             if self._over_space_budget(brush_size, available, values):
                 break
 
-        return {"added": added, "message": f"本轮添加 {added} 个刷流任务"}
+        self._set_progress(99, "整理本轮结果")
+        result_message = f"本轮添加 {added} 个刷流任务"
+        if failed_seeds:
+            failure_lines = [
+                f"- {seed['name']}（ID {seed['id']}）：{seed['error']}"
+                for seed in failed_seeds
+            ]
+            traceback_text = "\n\n".join(
+                f"{seed['name']}（ID {seed['id']}）\n{seed['traceback']}"
+                for seed in failed_seeds if seed.get("traceback")
+            )
+            try:
+                self.state.record_message(
+                    source="刷流",
+                    event_type="candidate_fetch_failures",
+                    severity="error",
+                    title=f"刷流完成：{len(failed_seeds)} 个候选获取失败",
+                    message=(
+                        f"{result_message}；{len(failed_seeds)} 个种子详情获取失败并已跳过，其余候选继续执行。\n"
+                        "错误种子项：\n" + "\n".join(failure_lines)
+                    ),
+                    details=(
+                        f"本次刷流结果：{result_message}；{len(failed_seeds)} 个种子详情获取失败并已跳过。\n\n错误种子项：\n"
+                        + "\n".join(failure_lines)
+                    ),
+                    error_type="RSS 候选详情获取失败",
+                    traceback_text=traceback_text,
+                    payload={
+                        "result": result_message,
+                        "added": added,
+                        "failed_seeds": failed_seeds,
+                    },
+                )
+            except Exception:
+                # A notification write must not invalidate a completed brush cycle.
+                pass
+        return {"added": added, "message": result_message, "failed_count": len(failed_seeds)}
 
     @staticmethod
     def _over_space_budget(
@@ -1962,6 +2825,7 @@ class BrushService:
         deleted = 0
         freed = 0
         for score, task in candidates:
+            self._check_stopped()
             if not self._over_space_budget(brush_size - freed, available + freed, values):
                 break
             if per_cycle_limit > 0 and deleted >= per_cycle_limit:
@@ -2005,8 +2869,17 @@ class BrushService:
         return 2
 
     def _check_stopped(self) -> None:
-        if self._stop.is_set() or self._cycle_stop.is_set():
+        cancellation = self._current_http_cancellation()
+        if self._stop.is_set() or self._cycle_stop.is_set() or (
+            cancellation is not None and cancellation.cancelled
+        ):
             raise BrushStopped()
+
+    def _delay(self, minimum: float, maximum: float) -> None:
+        delay = random.uniform(minimum, maximum)
+        if delay > 0:
+            if self._cycle_stop.wait(delay):
+                raise BrushStopped()
 
     @staticmethod
     def _download_torrent(
@@ -2032,7 +2905,6 @@ class BrushService:
                     "Referer": "https://kp.m-team.cc/",
                 },
                 timeout=60,
-                operation="mteam:torrent_file:compat",
             )
         if not content:
             raise ApiError("M-Team 返回了空的种子文件")

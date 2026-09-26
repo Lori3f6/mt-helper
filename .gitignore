@@ -1,21 +1,26 @@
-*.log
-*.json
-!package.json
-*_log*
-*.json.*
+# Local settings and secrets
+.env
+.env.*
+!.env.example
+data/web_settings.json
+config.local.json
+settings.local.json
+
+# Local databases and SQLite sidecar files
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
 *.sqlite3
 *.sqlite3-*
 
-node_modules/
-
-/notify.py
-/ql_sample.js
-/ql_sample.py
-/sendNotify.js
-/reference
-/data/
-!/data/.gitkeep
-/dist/
+# Python runtime artifacts
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
+.pytest_cache/
+
+# Local logs
+*.log
+
+# Local torrent files downloaded by the web app
+data/torrent-files/

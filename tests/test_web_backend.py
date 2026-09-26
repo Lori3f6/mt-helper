@@ -12,12 +12,15 @@ from pathlib import Path
 
 from webapp.backend import (
     ApiError,
+    DEFAULT_DATA_PATH,
     MTeamClient,
     SettingsStore,
     WebBackend,
     WebAppError,
+    default_brush_torrent_dir,
     format_bytes,
     format_discount,
+    is_qbit_configured,
     make_torrent_name,
 )
 from webapp.brush import BrushService, BrushStateStore, parse_rss_items
@@ -136,6 +139,20 @@ class BrushScoreTests(unittest.TestCase):
 
 
 class WebBackendTests(unittest.TestCase):
+    def test_qbit_authentication_settings_are_optional(self) -> None:
+        self.assertFalse(is_qbit_configured({"qbit_url": ""}))
+        self.assertTrue(is_qbit_configured({"qbit_url": "http://qbit.test"}))
+        self.assertTrue(is_qbit_configured({"qbit_url": "http://qbit.test", "qbit_api_key": "key"}))
+        self.assertTrue(is_qbit_configured({"qbit_url": "http://qbit.test", "qbit_username": "user"}))
+        self.assertTrue(is_qbit_configured({"qbit_url": "http://qbit.test", "qbit_password": "password"}))
+
+    def test_default_torrent_file_directory_is_under_app_data(self) -> None:
+        with patch.dict(os.environ, {"BRUSH_TORRENT_DIR": ""}):
+            self.assertEqual(
+                Path(default_brush_torrent_dir()),
+                DEFAULT_DATA_PATH / "torrent-files",
+            )
+
     def test_web_host_is_saved_and_newlines_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = SettingsStore(Path(directory) / "settings.json")
@@ -1447,7 +1464,10 @@ class WebBackendTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             settings_path = Path(directory) / "settings.json"
             store = SettingsStore(settings_path)
-            store.update({"clear_secrets": ["mt_api_key", "qbit_username", "qbit_password"]})
+            store.update({
+                "qbit_url": "",
+                "clear_secrets": ["mt_api_key", "qbit_username", "qbit_password", "qbit_api_key"],
+            })
             backend = WebBackend(store)
 
             examinations = backend.active_examinations()

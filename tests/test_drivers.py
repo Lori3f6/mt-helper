@@ -5,6 +5,8 @@ from __future__ import annotations
 import urllib.error
 import tempfile
 import ssl
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -19,16 +21,134 @@ from webapp.drivers import (
     TorrentCandidate,
     UrlSession,
 )
+from webapp.cancellation import BrushStopped, CancellationToken
 from webapp.errors import ApiError
 
 
 class DriverTests(unittest.TestCase):
-    def test_qbit_api_key_is_available_to_request_headers(self) -> None:
+    def test_cancellation_interrupts_a_blocked_response_read(self) -> None:
+        response_started = threading.Event()
+        socket_shutdown = threading.Event()
+        request_error: list[Exception] = []
+
+        class FakeSocket:
+            @staticmethod
+            def shutdown(_how: int) -> None:
+                socket_shutdown.set()
+
+        class FakeRawStream:
+            _sock = FakeSocket()
+
+        class FakeStream:
+            raw = FakeRawStream()
+
+        class HangingResponse:
+            status = 200
+            fp = FakeStream()
+
+            def __enter__(self) -> "HangingResponse":
+                return self
+
+            def __exit__(self, *_args: object) -> None:
+                return None
+
+            def read(self) -> bytes:
+                response_started.set()
+                if not socket_shutdown.wait(5):
+                    raise AssertionError("fake response was not interrupted")
+                raise OSError("socket shut down")
+
+        class FakeOpener:
+            @staticmethod
+            def open(_request: object, timeout: int) -> HangingResponse:
+                return HangingResponse()
+
+        token = CancellationToken()
+        session = UrlSession(cancellation=token)
+        session.opener = FakeOpener()
+
+        def request() -> None:
+            try:
+                session.request("GET", "http://example.test/", timeout=10)
+            except Exception as exc:
+                request_error.append(exc)
+
+        request_thread = threading.Thread(target=request, daemon=True)
+        request_thread.start()
+        self.assertTrue(response_started.wait(2), f"response read did not start: {request_error!r}")
+        cancelled_at = time.monotonic()
+        token.cancel()
+        request_thread.join(1)
+        elapsed = time.monotonic() - cancelled_at
+
+        self.assertFalse(request_thread.is_alive(), "response read remained blocked after cancellation")
+        self.assertTrue(request_error)
+        self.assertIsInstance(request_error[0], BrushStopped)
+        self.assertLess(elapsed, 1)
+
+    def test_qbit_api_key_uses_bearer_authentication(self) -> None:
         driver = QBittorrentDriver({
             "qbit_url": "http://qbit.test",
             "qbit_api_key": "qbit-key",
         })
-        self.assertEqual(driver._headers()["X-API-Key"], "qbit-key")
+        self.assertEqual(driver._headers()["Authorization"], "Bearer qbit-key")
+        self.assertNotIn("X-API-Key", driver._headers())
+
+    def test_qbit_api_key_connection_skips_auth_login(self) -> None:
+        driver = QBittorrentDriver({
+            "qbit_url": "http://qbit.test",
+            "qbit_api_key": "qbit-key",
+        })
+        driver._request = Mock(return_value="5.2.0")
+
+        self.assertEqual(driver.login(), "5.2.0")
+        driver._request.assert_called_once_with("GET", "app/version")
+
+    def test_qbit_api_key_failure_does_not_fall_back_to_auth_login(self) -> None:
+        driver = QBittorrentDriver({
+            "qbit_url": "http://qbit.test",
+            "qbit_api_key": "qbit-key",
+            "qbit_username": "user",
+            "qbit_password": "password",
+        })
+        driver._request = Mock(side_effect=ApiError("upstream HTTP 401", 502))
+
+        with self.assertRaises(ApiError):
+            driver.login()
+        driver._request.assert_called_once_with("GET", "app/version")
+
+    def test_qbit_allows_anonymous_connection_without_login_request(self) -> None:
+        driver = QBittorrentDriver({"qbit_url": "http://qbit.test"})
+        driver._request = Mock(return_value="5.0.0")
+
+        self.assertEqual(driver.login(), "5.0.0")
+        driver._request.assert_called_once_with("GET", "app/version")
+
+    def test_qbit_requires_a_complete_pair_before_password_login(self) -> None:
+        driver = QBittorrentDriver({
+            "qbit_url": "http://qbit.test",
+            "qbit_username": "user",
+        })
+        unauthorized = ApiError("upstream HTTP 401", 502)
+        driver._request = Mock(side_effect=unauthorized)
+
+        with self.assertRaises(ApiError):
+            driver.login()
+        driver._request.assert_called_once_with("GET", "app/version")
+
+    def test_qbit_username_password_login_remains_available(self) -> None:
+        driver = QBittorrentDriver({
+            "qbit_url": "http://qbit.test",
+            "qbit_username": "user",
+            "qbit_password": "password",
+        })
+        driver._request = Mock(side_effect=[ApiError("upstream HTTP 401", 502), "Ok.", "5.0.0"])
+
+        self.assertEqual(driver.login(), "5.0.0")
+        self.assertEqual(driver._request.call_args_list[1].kwargs["form"], {
+            "username": "user",
+            "password": "password",
+        })
 
     def test_qbit_waits_for_a_delayed_task_and_accepts_id_prefix(self) -> None:
         driver = QBittorrentDriver({"qbit_url": "http://qbit.test"})

@@ -11,7 +11,9 @@ COPY webapp /app/webapp
 COPY start_web.sh VERSION README_WEB.md requirements-web.txt /app/
 
 # Ensure start script is executable and data directory exists
-RUN chmod +x /app/start_web.sh && mkdir -p /app/data
+RUN pip install --no-cache-dir -r /app/requirements-web.txt \
+    && chmod +x /app/start_web.sh \
+    && mkdir -p /app/data
 
 VOLUME ["/app/data"]
 

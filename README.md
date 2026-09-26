@@ -246,7 +246,9 @@ M-Team 精灵包含多个模块，各司其职，共同为您打造高效的 PT 
 
 网页服务的记录保存在 `data/brush_state.sqlite3`，qBittorrent 中手动删除任务后会同步清除活动任务记录。
 
-服务默认监听 `0.0.0.0`，不包含 Telegram Bot，也不会显示或回传已保存的密码/API key。网页没有登录验证，绑定到非本机地址时应限制网络访问。监听地址可以在“连接设置”中修改，保存后重启服务生效；端口仍可通过 `WEB_PORT` 或 `--port` 设置。`WEB_HOST` 只用于生成首次默认值，`--host` 优先于页面设置。设置保存于 `data/web_settings.json`，文件权限为仅当前用户可读写。可通过 `WEB_SETTINGS_PATH` 和 `WEB_BRUSH_DATABASE_PATH` 调整数据文件路径。已有 `tmp/` 文件不会被启动脚本删除或搬移。
+服务默认监听 `0.0.0.0`，不包含 Telegram Bot，也不会显示或回传已保存的 qBittorrent/M-Team 凭据。默认不启用网页登录验证，启用后所有业务 API、状态流和消息中心都需要登录会话或 `X-API-Key`。服务 API key 只在启用和轮换时显示一次；密码 verifier 和 API key 摘要保存在权限为仅当前用户可读写的 `data/web_auth.json`。登录失败达到最大重试次数后返回 `429` 和 `Retry-After: 30`，同一用户名在冷却期间不能继续猜测。
+
+通行密钥由 `requirements-web.txt` 固定的 Duo `webauthn` 服务器库完成 challenge、origin、RP ID、签名和用户验证检查。浏览器要求 HTTPS 或 localhost 安全上下文才能使用通行密钥；远程网页登录也应通过 HTTPS 反向代理提供传输加密。不要把 `data/` 目录发送给其他人。监听地址可以在“连接设置”中修改，保存后重启服务生效；端口仍可通过 `WEB_PORT` 或 `--port` 设置。`WEB_HOST` 只用于生成首次默认值，`--host` 优先于页面设置。设置保存于 `data/web_settings.json`，文件权限为仅当前用户可读写。可通过 `WEB_SETTINGS_PATH` 和 `WEB_BRUSH_DATABASE_PATH` 调整数据文件路径。已有 `tmp/` 文件不会被启动脚本删除或搬移。
 
 网页接口发生错误时会返回追踪编号、错误类型和经过脱敏的堆栈，页面会直接显示这些信息，便于复制给开发者定位。
 

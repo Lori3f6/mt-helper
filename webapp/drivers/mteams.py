@@ -5,14 +5,13 @@ from __future__ import annotations
 import json
 import math
 import os
-import random
 import threading
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
-from contextlib import contextmanager
 from typing import Any
 
+from ..cancellation import CancellationToken
 from ..errors import ApiError, WebAppError
 from .base import MagicDriver, SiteDriver, TorrentCandidate
 from .http import UrlSession
@@ -56,8 +55,6 @@ class MTeamsDriver(SiteDriver, MagicDriver):
     _last_request_at = 0.0
     _cooldown_until = 0.0
     _min_interval_seconds = 2.0  # 最小请求间隔：2秒，防止高频请求触发 WAF/IP 封禁
-    _shared_delay_min = _min_interval_seconds
-    _shared_delay_max = _min_interval_seconds
 
     @classmethod
     def set_cooldown(cls, seconds: float = 900.0) -> None:
@@ -70,45 +67,34 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             raise ApiError(f"M-Team 接口处于防护冷却中（剩余 {int(remaining)} 秒），请稍后重试", 429)
 
     @classmethod
-    def throttle(cls, minimum: float | None = None, maximum: float | None = None) -> None:
-        """Reserve one request slot for compatibility callers."""
-
-        with cls.request_slot(minimum, maximum):
-            return
-
-    @classmethod
-    @contextmanager
-    def request_slot(
-        cls,
-        minimum: float | None = None,
-        maximum: float | None = None,
-    ):
-        """Serialize M-Team requests and apply one shared interval policy.
-
-        The lock covers the real network operation, so brush and magic cannot
-        start overlapping requests from separate driver instances.
-        """
-
+    def throttle(cls, cancellation: CancellationToken | None = None) -> None:
+        if cancellation:
+            cancellation.raise_if_cancelled()
         cls.check_cooldown()
-        configured_min = cls._min_interval_seconds if minimum is None else float(minimum)
-        configured_max = configured_min if maximum is None else float(maximum)
-        min_interval = max(cls._min_interval_seconds, configured_min)
-        max_interval = max(min_interval, configured_max)
-        with cls._lock:
-            cls.check_cooldown()
+        while not cls._lock.acquire(timeout=0.1):
+            if cancellation:
+                cancellation.raise_if_cancelled()
+        try:
             now = time.monotonic()
             elapsed = now - cls._last_request_at
-            if cls._last_request_at:
-                interval = random.uniform(
-                    max(min_interval, cls._shared_delay_min),
-                    max(max_interval, cls._shared_delay_max),
-                )
-                if elapsed < interval:
-                    time.sleep(interval - elapsed)
+            if elapsed < cls._min_interval_seconds:
+                delay = cls._min_interval_seconds - elapsed
+                if cancellation:
+                    cancellation.wait(delay)
+                else:
+                    time.sleep(delay)
+            if cancellation:
+                cancellation.raise_if_cancelled()
+            cls.check_cooldown()
             cls._last_request_at = time.monotonic()
-            yield
+        finally:
+            cls._lock.release()
 
-    def __init__(self, settings: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        settings: dict[str, Any],
+        cancellation: CancellationToken | None = None,
+    ) -> None:
         host = str(settings.get("mt_host", "")).strip().rstrip("/")
         if not host:
             raise WebAppError("请先设置 M-Team API 地址")
@@ -120,35 +106,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         if not self.api_key:
             raise WebAppError("请先设置 M-Team API key")
         user_agent = str(settings.get("common_user_agent") or settings.get("user_agent") or "").strip()
-        self.session = UrlSession(user_agent=user_agent)
-        # The common settings are now the only delay source for M-Team calls.
-        # Keep the historical two-second floor when an old settings file has
-        # no common delay keys or contains zero.
-        configured_min = settings.get(
-            "common_api_delay_min_seconds",
-            settings.get("brush_api_request_delay_min", self._min_interval_seconds),
-        )
-        configured_max = settings.get(
-            "common_api_delay_max_seconds",
-            settings.get("brush_api_request_delay_max", configured_min),
-        )
-        try:
-            self.api_delay_min = max(self._min_interval_seconds, float(configured_min or 0))
-        except (TypeError, ValueError):
-            self.api_delay_min = self._min_interval_seconds
-        try:
-            self.api_delay_max = max(self.api_delay_min, float(configured_max or 0))
-        except (TypeError, ValueError):
-            self.api_delay_max = self.api_delay_min
-        with self._lock:
-            self.__class__._shared_delay_min = max(
-                self.__class__._shared_delay_min,
-                self.api_delay_min,
-            )
-            self.__class__._shared_delay_max = max(
-                self.__class__._shared_delay_max,
-                self.api_delay_max,
-            )
+        self.session = UrlSession(user_agent=user_agent, cancellation=cancellation)
 
     def _request(
         self,
@@ -157,22 +115,19 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         *,
         form: bool = False,
     ) -> dict[str, Any]:
+        self.throttle(self.session.cancellation)
         try:
-            with self.request_slot(self.api_delay_min, self.api_delay_max):
-                _status, body = self.session.request(
-                    "POST",
-                    f"{self.host}/{endpoint.lstrip('/')}",
-                    form=payload if form else None,
-                    json_body=None if form else payload,
-                    headers={
-                        "x-api-key": self.api_key,
-                        "Origin": self.web_origin,
-                        "Referer": f"{self.web_origin}/",
-                    },
-                    operation=f"mteam:{endpoint.lstrip('/')}",
-                    retry_transient=True,
-                    retry_delay=max(2.0, self.api_delay_min),
-                )
+            _status, body = self.session.request(
+                "POST",
+                f"{self.host}/{endpoint.lstrip('/')}",
+                form=payload if form else None,
+                json_body=None if form else payload,
+                headers={
+                    "x-api-key": self.api_key,
+                    "Origin": self.web_origin,
+                    "Referer": f"{self.web_origin}/",
+                },
+            )
         except ApiError as exc:
             self._mark_transport_cooldown(exc)
             raise
@@ -184,16 +139,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             raise ApiError("M-Team 返回格式无效")
         msg = str(data.get("message", ""))
         if msg.upper() != "SUCCESS":
-            normalized_msg = msg.upper()
-            if (
-                "TOO MANY" in normalized_msg
-                or "BAN" in normalized_msg
-                or "LIMIT" in normalized_msg
-                or "频繁" in msg
-                or "頻繁" in msg
-                or "请求过多" in msg
-                or "請求過多" in msg
-            ):
+            if "TOO MANY" in msg.upper() or "BAN" in msg.upper() or "LIMIT" in msg.upper():
                 self.set_cooldown(900.0)
             raise ApiError(f"M-Team API {endpoint} 返回错误：{data.get('message', '未知错误')}", 502)
         return data
@@ -247,39 +193,37 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         return self.download_url(torrent_id)
 
     def get_rss(self, url: str) -> tuple[int, str]:
+        self.throttle(self.session.cancellation)
         try:
-            with self.request_slot(self.api_delay_min, self.api_delay_max):
-                return self.session.request(
-                    "GET",
-                    url.strip(),
-                    headers={
-                        "x-api-key": self.api_key,
-                        "Origin": self.web_origin,
-                        "Referer": f"{self.web_origin}/",
-                    },
-                    timeout=45,
-                    operation="mteam:rss",
-                )
+            return self.session.request(
+                "GET",
+                url.strip(),
+                headers={
+                    "x-api-key": self.api_key,
+                    "Origin": self.web_origin,
+                    "Referer": f"{self.web_origin}/",
+                },
+                timeout=45,
+            )
         except ApiError as exc:
             self._mark_transport_cooldown(exc)
             raise
 
     def download_torrent(self, url: str, timeout: int = 60) -> bytes:
+        self.throttle(self.session.cancellation)
         try:
-            with self.request_slot(self.api_delay_min, self.api_delay_max):
-                _status, content = self.session.request_bytes(
-                    "GET",
-                    url,
-                    headers={
-                        "Accept": "application/x-bittorrent,application/octet-stream;q=0.9,*/*;q=0.8",
-                        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-                        "Origin": self.web_origin,
-                        "Referer": f"{self.web_origin}/",
-                        "x-api-key": self.api_key,
-                    },
-                    timeout=timeout,
-                    operation="mteam:torrent_file",
-                )
+            _status, content = self.session.request_bytes(
+                "GET",
+                url,
+                headers={
+                    "Accept": "application/x-bittorrent,application/octet-stream;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                    "Origin": self.web_origin,
+                    "Referer": f"{self.web_origin}/",
+                    "x-api-key": self.api_key,
+                },
+                timeout=timeout,
+            )
         except ApiError as exc:
             self._mark_transport_cooldown(exc)
             raise
@@ -398,6 +342,118 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             },
         )
 
+    def _mteam_io_member_post(self, endpoint: str, uid: int | str) -> dict[str, Any]:
+        member_id = str(uid).strip()
+        if not member_id:
+            raise ApiError("M-Team 账号查询缺少用户 ID")
+
+        boundary = "----WebKitFormBoundary" + os.urandom(12).hex()
+        fields = (
+            ("uid", member_id),
+            ("_timestamp", str(int(time.time() * 1000))),
+        )
+        body = "".join(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+            for name, value in fields
+        ) + f"--{boundary}--\r\n"
+
+        self.throttle(self.session.cancellation)
+        _status, response_body = self.session.request_bytes(
+            "POST",
+            f"https://api.m-team.io/api/{endpoint.lstrip('/')}",
+            body=body.encode("utf-8"),
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "x-api-key": self.api_key,
+                "Origin": self.web_origin,
+                "Referer": f"{self.web_origin}/",
+            },
+            timeout=15,
+        )
+        try:
+            response = json.loads(response_body.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError as exc:
+            raise ApiError("M-Team 账号接口返回了无法解析的 JSON") from exc
+        if not isinstance(response, dict) or str(response.get("message", "")).upper() != "SUCCESS":
+            raise ApiError("M-Team 账号接口查询失败")
+        return response
+
+    def get_member_profile(self, uid: int | str) -> dict[str, Any]:
+        """Fetch the member profile through the M-Team API host."""
+        response = self._mteam_io_member_post("member/profile", uid)
+        profile = response.get("data")
+        if not isinstance(profile, dict):
+            raise ApiError("M-Team 账号资料返回格式无效")
+        return profile
+
+    def get_member_profile_uid(self, uid: int | str) -> str:
+        """Return the UID from the M-Team API host's member profile."""
+
+        profile = self.get_member_profile(uid)
+        member_id = profile.get("id") or profile.get("userId") or profile.get("userid")
+        if not member_id:
+            raise ApiError("M-Team 账号资料缺少用户 ID")
+        return str(member_id)
+
+    @staticmethod
+    def _profile_display_details(*profiles: dict[str, Any]) -> dict[str, str]:
+        """Select safe, useful profile fields without exposing contact details."""
+
+        fields = {
+            "created_at": ("createdDate", "createdAt", "registerDate", "registerTime"),
+            "member_title": ("userTitle", "className", "groupName", "title"),
+            "country": ("countryName", "country"),
+            "last_login": ("lastLoginTime", "lastLoginDate", "lastActiveDate"),
+        }
+        details: dict[str, str] = {}
+        for output_key, candidates in fields.items():
+            for profile in profiles:
+                value = next(
+                    (profile.get(key) for key in candidates if profile.get(key) not in (None, "")),
+                    None,
+                )
+                if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+                    rendered = str(value).strip()
+                    if rendered:
+                        details[output_key] = rendered[:160]
+                        break
+        return details
+
+    def get_active_clients(self, uid: int | str) -> list[dict[str, Any]]:
+        """Return the current peer clients and their addresses for a member."""
+
+        response = self._mteam_io_member_post("tracker/clientList", uid)
+        rows = response.get("data")
+        if not isinstance(rows, list):
+            raise ApiError("M-Team 活动客户端列表返回格式无效")
+
+        return [
+            {
+                "agent": str(row.get("agent") or ""),
+                "ip": str(row.get("ip") or ""),
+                "ipv6": str(row.get("ipv6") or ""),
+                "ip_seedbox": self._flag_value(row.get("ipSeedbox")),
+                "ipv6_seedbox": self._flag_value(row.get("ipv6Seedbox")),
+            }
+            for row in rows
+            if isinstance(row, dict)
+        ]
+
+    @staticmethod
+    def _flag_value(value: Any) -> bool:
+        if value is None:
+            return False
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            value = value.strip().lower()
+            if value in {"true", "yes", "y"}:
+                return True
+        try:
+            return float(value) != 0
+        except (TypeError, ValueError):
+            return False
+
     def _profile_data(self) -> dict[str, Any]:
         profile = self._request("api/member/profile", {}).get("data")
         if not isinstance(profile, dict):
@@ -428,6 +484,27 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         if not isinstance(peer_status, dict):
             raise ApiError("M-Team 当前活动返回格式无效")
 
+        member_id = profile.get("id") or profile.get("userId") or profile.get("userid")
+        profile_uid: str | None = None
+        extended_profile: dict[str, Any] = {}
+        active_clients: list[dict[str, Any]] | None = None
+        if member_id:
+            try:
+                extended_profile = self.get_member_profile(member_id)
+                extended_uid = (
+                    extended_profile.get("id")
+                    or extended_profile.get("userId")
+                    or extended_profile.get("userid")
+                )
+                profile_uid = str(extended_uid) if extended_uid else None
+            except Exception:
+                profile_uid = None
+            try:
+                active_clients = self.get_active_clients(profile_uid or member_id)
+            except Exception:
+                # Optional endpoints should not hide basic metrics when unavailable.
+                active_clients = None
+
         uploaded = self._number_value(member_count, "uploaded")
         downloaded = self._number_value(member_count, "downloaded")
         share_rate = member_count.get("shareRate")
@@ -436,15 +513,20 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         elif share_rate is not None:
             share_rate = str(share_rate)
 
-        return {
+        result = {
             "username": str(profile.get("username") or ""),
+            "uid": str(profile_uid or member_id or ""),
             "bonus": self._number_value(member_count, "bonus"),
             "share_rate": share_rate,
             "uploaded": uploaded,
             "downloaded": downloaded,
             "uploading": self._number_value(peer_status, "seeder", "seeders", "uploading"),
             "downloading": self._number_value(peer_status, "leecher", "leechers", "downloading"),
+            "profile_details": self._profile_display_details(profile, extended_profile),
         }
+        if active_clients is not None:
+            result["active_clients"] = active_clients
+        return result
 
     def get_account_status(self) -> dict[str, Any]:
         return self.account_info()
@@ -516,10 +598,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             raise WebAppError("请先填写 RSS 地址")
         session = UrlSession()
         try:
-            with MTeamsDriver.request_slot():
-                _status, body = session.request(
-                    "GET", url.strip(), timeout=30, operation="mteam:rss:test"
-                )
+            _status, body = session.request("GET", url.strip(), timeout=30)
         except ApiError as exc:
             MTeamsDriver._mark_transport_cooldown(exc)
             raise
