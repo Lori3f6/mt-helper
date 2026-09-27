@@ -156,12 +156,15 @@ export function formatAccountNumber(value) {
 
 export function maskedAddressMarkup(address, family) {
   const value = String(address);
-  const firstSeparator = value.search(/[.:]/);
-  const lastSeparator = Math.max(value.lastIndexOf("."), value.lastIndexOf(":"));
-  let formatted = escapeHtml(value);
-  if (firstSeparator >= 0 && lastSeparator > firstSeparator) {
-    formatted = `${escapeHtml(value.slice(0, firstSeparator))}<span class="masked-address-segment">${escapeHtml(value.slice(firstSeparator, lastSeparator + 1))}</span>${escapeHtml(value.slice(lastSeparator + 1))}`;
-  }
+  const parts = value.split(/([.:])/);
+  const segments = parts.flatMap((part, index) => index % 2 === 0 && part ? [index] : []);
+  const first = segments[0];
+  const last = segments.at(-1);
+  const maskStart = first + 2;
+  const maskEnd = last - 1;
+  const formatted = maskStart < maskEnd
+    ? `${parts.slice(0, maskStart).map(escapeHtml).join("")}<span class="masked-address-segment">${parts.slice(maskStart, maskEnd).map(escapeHtml).join("")}</span>${parts.slice(maskEnd).map(escapeHtml).join("")}`
+    : escapeHtml(value);
   return `<button class="masked-address" type="button" data-family="${family}" aria-expanded="false" aria-label="显示完整 ${family} 地址" title="点击显示完整地址"><span>${formatted}</span></button>`;
 }
 
