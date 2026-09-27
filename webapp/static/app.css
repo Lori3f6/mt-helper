@@ -38,6 +38,7 @@
   --toast-bg: #263241;
   --toast-text: #ffffff;
   --glass-surface: rgba(255, 255, 255, .76);
+  --topbar-glass: rgba(255, 255, 255, .6);
   --modal-shade: rgba(17, 24, 39, .3);
 }
 
@@ -83,16 +84,22 @@ button, input, select { font: inherit; }
 button { cursor: pointer; }
 
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
   min-height: 72px;
   padding: 14px 28px;
-  background: var(--surface);
+  background: var(--topbar-glass);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   border-bottom: 1px solid var(--border);
+  box-shadow: 0 4px 18px rgba(15, 23, 42, .04);
 }
-.topbar-controls { display: flex; align-items: center; gap: 12px; }
+.topbar-controls { display: flex; align-items: center; gap: 12px; min-width: 0; }
 
 h1, h2, p { margin: 0; }
 h1 { font-size: 19px; }
@@ -569,8 +576,8 @@ dialog.delete-task-dialog { width: min(520px, calc(100vw - 32px)); }
   .status-summary-grid { grid-template-columns: 1fr; }
   .qbit-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .topbar { align-items: flex-start; flex-direction: column; gap: 8px; padding: 16px; }
-  .topbar-controls { width: 100%; align-items: flex-start; flex-direction: column; }
-  .nav { width: 100%; overflow-x: auto; }
+  .topbar-controls { width: 100%; align-items: center; flex-direction: row; flex-wrap: wrap; gap: 8px; }
+  .nav { width: 100%; min-width: 0; flex: 1 0 100%; overflow-x: auto; }
   .container { padding: 18px 12px; }
   .section-heading { flex-direction: column; }
   .grid.two { grid-template-columns: 1fr; }
@@ -636,6 +643,7 @@ dialog.delete-task-dialog { width: min(520px, calc(100vw - 32px)); }
     --toast-bg: #2a3849;
     --toast-text: #f4f7fb;
     --glass-surface: rgba(25, 34, 46, .78);
+    --topbar-glass: rgba(25, 34, 46, .64);
     --modal-shade: rgba(3, 7, 18, .5);
 }
 
