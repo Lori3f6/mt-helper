@@ -221,7 +221,33 @@ export function validateSettings(values) {
       return `${label}的最小值不能大于最大值`;
     }
   }
-  if (values.web_host !== undefined && !values.web_host.trim()) return "请填写网页监听地址";
+  if (values.web_host !== undefined) {
+    const host = values.web_host.trim();
+    if (!host) return "请填写网页监听地址";
+    if (/^[0-9.]+$/.test(host)) {
+      const octets = host.split(".");
+      const validIPv4 = octets.length === 4 && octets.every((octet) => {
+        const value = Number(octet);
+        return octet.length > 0 && !(octet.length > 1 && octet.startsWith("0"))
+          && Number.isInteger(value) && value >= 0 && value <= 255;
+      });
+      if (!validIPv4) return "IPv4 监听地址请填写完整地址，例如 192.168.1.10";
+    } else if (host.includes(":")) {
+      try {
+        new URL(`http://[${host}]/`);
+      } catch {
+        return "IPv6 监听地址格式无效，请填写有效的 IPv6 地址";
+      }
+    } else {
+      const hostname = host.endsWith(".") ? host.slice(0, -1) : host;
+      const labels = hostname.split(".");
+      const validHostname = hostname.length <= 253 && labels.every((label) => (
+        label.length > 0 && label.length <= 63
+        && /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label)
+      ));
+      if (!validHostname) return "网页监听地址格式无效，请填写 IP 地址或有效的主机名";
+    }
+  }
   return "";
 }
 

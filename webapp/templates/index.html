@@ -465,7 +465,7 @@
         </div>
         <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
         <fieldset>
-          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址和网段离开输入框后自动保存，监听地址需重启服务生效。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
+          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址须为有效的 IPv4/IPv6 地址或主机名，例如 0.0.0.0 或 localhost；离开输入框后自动保存，需重启生效。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
           <label>监听地址<input name="web_host" type="text" form="connection-settings-form" placeholder="0.0.0.0"></label>
           <label>允许访问网段（CIDR）<input name="web_allowed_subnets" type="text" form="connection-settings-form"></label>
           <div class="auth-security-block">
