@@ -4,7 +4,7 @@ let requestHooks = {};
 export function configureRequests(hooks) { requestHooks = hooks; }
 
 export async function requestJson(url, options = {}) {
-  const { allowNotFound = false, ...fetchOptions } = options;
+  const { allowNotFound = false, notifyErrors = true, ...fetchOptions } = options;
   let response;
   const method = String(fetchOptions.method || "GET").toUpperCase();
   const headers = { "Content-Type": "application/json", ...(fetchOptions.headers || {}) };
@@ -19,7 +19,7 @@ export async function requestJson(url, options = {}) {
       credentials: "same-origin",
     });
   } catch (error) {
-    requestHooks.onError?.(error);
+    if (notifyErrors) requestHooks.onError?.(error);
     if (error instanceof Error) error.notificationShown = true;
     throw error;
   }
@@ -40,7 +40,7 @@ export async function requestJson(url, options = {}) {
     error.errorType = data.error_type || "";
     error.traceback = data.traceback || "";
     error.messageId = data.message_id || null;
-    requestHooks.onErrorMessage?.({
+    if (notifyErrors) requestHooks.onErrorMessage?.({
       id: error.messageId,
       severity: "error",
       title: `请求失败（HTTP ${response.status}）`,

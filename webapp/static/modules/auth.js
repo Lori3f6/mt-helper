@@ -1,4 +1,5 @@
 import { requestJson } from "./api.js";
+import { autoSaveFor, bindAutoSave, resumeAutoSaves } from "./autosave.js";
 import { $, showToast } from "./dom.js";
 import { escapeHtml } from "./format.js";
 import { loadMessages } from "./messages.js";
@@ -7,6 +8,8 @@ import { state } from "./state.js";
 import { connectStatusEvents, disconnectStatusEvents } from "./streams.js";
 
 let startApp = async () => {};
+let savedAuthSettings = null;
+let authSettingsVersion = 0;
 export function configureAuth({ onAuthenticated }) { startApp = onAuthenticated; }
 
 export function setAuthTokens(tokens) {
@@ -19,6 +22,7 @@ export function setAuthTokens(tokens) {
   disconnectStatusEvents();
   connectStatusEvents();
   if (state.messagePanelOpen) loadMessages(1);
+  resumeAutoSaves();
 }
 
 export function showAuthLogin(note = "请输入用户名和密码。", isError = false) {
@@ -104,97 +108,100 @@ export async function logout() {
   showAuthLogin("已退出登录。", false);
 }
 
+function renderAuthSettings(settings, canApply = (name) => !autoSaveFor($("#auth-settings-form"))?.isDirty(name)) {
+  const form = $("#auth-settings-form");
+  for (const name of ["enabled", "username", "max_retries", "login_timeout_seconds"]) {
+    if (!canApply(name)) continue;
+    const field = form.elements.namedItem(name);
+    if (field.type === "checkbox") field.checked = settings[name] === true;
+    else field.value = settings[name] ?? "";
+  }
+  $("#auth-api-key-status").textContent = settings.api_key_configured
+    ? "已生成服务 API key；明文不会再次显示。"
+    : "尚未生成服务 API key。启用网页登录验证时会生成。";
+  renderPasskeys(settings.passkeys || []);
+  const canRegister = state.auth.status.webauthn_available
+    && window.isSecureContext && Boolean(navigator.credentials?.create);
+  $("#auth-passkey-add").disabled = !settings.enabled || !canRegister;
+  $("#auth-passkey-status").textContent = !state.auth.status.webauthn_available
+    ? "通行密钥依赖未安装。请安装 requirements-web.txt。"
+    : !window.isSecureContext
+      ? "当前来源不是安全上下文；请使用 HTTPS 或 localhost。"
+      : "当前浏览器支持安全上下文。";
+}
+
 export async function loadAuthSettings() {
+  const version = ++authSettingsVersion;
   try {
     const settings = await requestJson("/api/auth/settings");
-    const form = $("#auth-settings-form");
-    form.elements.namedItem("enabled").checked = settings.enabled === true;
-    form.elements.namedItem("username").value = settings.username || "";
-    form.elements.namedItem("password").value = "";
-    hideSecretField(form.elements.namedItem("username"));
-    hideSecretField(form.elements.namedItem("password"));
-    form.elements.namedItem("max_retries").value = settings.max_retries ?? 5;
-    form.elements.namedItem("login_timeout_seconds").value = settings.login_timeout_seconds ?? 0;
-    $("#auth-api-key-status").textContent = settings.api_key_configured
-      ? "已生成服务 API key；明文不会再次显示。"
-      : "尚未生成服务 API key。启用网页登录验证时会生成。";
-    renderPasskeys(settings.passkeys || []);
-    const canRegister = state.auth.status.webauthn_available
-      && window.isSecureContext
-      && Boolean(navigator.credentials?.create);
-    $("#auth-passkey-add").disabled = !settings.enabled || !canRegister;
-    if (!state.auth.status.webauthn_available) {
-      $("#auth-passkey-status").textContent = "通行密钥依赖未安装。请安装 requirements-web.txt。";
-    } else if (!window.isSecureContext) {
-      $("#auth-passkey-status").textContent = "当前来源不是安全上下文；请使用 HTTPS 或 localhost。";
-    } else {
-      $("#auth-passkey-status").textContent = "当前浏览器支持安全上下文。";
-    }
+    if (version !== authSettingsVersion) return;
+    savedAuthSettings = settings;
+    renderAuthSettings(settings);
+    autoSaveFor($("#auth-settings-form"))?.initialize();
   } catch (error) {
-    $("#auth-settings-status").textContent = error.message;
-    $("#auth-settings-status").className = "test-result error";
+    if (version === authSettingsVersion) autoSaveFor($("#auth-settings-form"))?.loadFailed(error.message);
   }
 }
 
-export async function saveAuthSettings(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const username = form.elements.namedItem("username").value.trim();
-  const passwordField = form.elements.namedItem("password");
-  const password = passwordField.value;
-  const wasAuthenticated = state.auth.authenticated;
-  const payload = {
-    enabled: form.elements.namedItem("enabled").checked,
-    username,
-    password,
-    max_retries: Number(form.elements.namedItem("max_retries").value),
-    login_timeout_seconds: Number(form.elements.namedItem("login_timeout_seconds").value),
-  };
-  const status = $("#auth-settings-status");
-  status.textContent = "正在保存…";
-  status.className = "test-result";
-  try {
-    const result = await requestJson("/api/auth/configure", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-    const settings = result.settings;
-    state.auth.enabled = settings.enabled === true;
-    state.auth.configured = settings.configured === true;
-    if (result.api_key) {
-      $("#auth-api-key-once").value = result.api_key;
-      hideSecretField($("#auth-api-key-once"));
-      $("#auth-api-key-result").hidden = false;
-    } else if (!settings.enabled) {
-      $("#auth-api-key-once").value = "";
-      $("#auth-api-key-result").hidden = true;
-    }
-    passwordField.value = "";
-    hideSecretField(passwordField);
-    hideSecretField(form.elements.namedItem("username"));
-    status.textContent = "登录设置已保存";
-    status.className = "test-result success";
-    if (settings.enabled && !wasAuthenticated) {
-      state.auth.status.enabled = true;
-      $("#auth-login-username").value = username;
-      if (password) {
-        $("#auth-login-password").value = password;
-        await submitPasswordLogin();
-      } else {
-        showAuthLogin("登录验证已启用，请重新登录。", false);
+export function bindAuthAutoSave() {
+  const form = $("#auth-settings-form");
+  bindAutoSave(form, {
+    blurFields: ["username", "password"],
+    load: loadAuthSettings,
+    ready: () => !savedAuthSettings?.enabled || state.auth.authenticated,
+    read: () => ({
+      enabled: form.elements.namedItem("enabled").checked,
+      username: form.elements.namedItem("username").value.trim(),
+      password: form.elements.namedItem("password").value,
+      max_retries: Number(form.elements.namedItem("max_retries").value),
+      login_timeout_seconds: Number(form.elements.namedItem("login_timeout_seconds").value),
+    }),
+    validate(values) {
+      if (values.enabled && !values.username) return "请填写用户名后自动保存";
+      if (values.password && values.password.length < 12) return "密码至少需要 12 个字符";
+      if (values.enabled && !savedAuthSettings?.configured && !values.password) return "请设置至少 12 个字符的密码后启用登录";
+      return "";
+    },
+    save: (_patch, values) => requestJson("/api/auth/configure", {
+      method: "POST", body: JSON.stringify(values), notifyErrors: false,
+    }),
+    async onSaved(result, { values, isCurrent }) {
+      authSettingsVersion += 1;
+      const wasAuthenticated = state.auth.authenticated;
+      const settings = result.settings;
+      savedAuthSettings = settings;
+      state.auth.enabled = settings.enabled === true;
+      state.auth.status.enabled = state.auth.enabled;
+      state.auth.configured = settings.configured === true;
+      renderAuthSettings(settings, isCurrent);
+      if (result.api_key) {
+        $("#auth-api-key-once").value = result.api_key;
+        hideSecretField($("#auth-api-key-once"));
+        $("#auth-api-key-result").hidden = false;
+      } else if (!settings.enabled) {
+        $("#auth-api-key-once").value = "";
+        $("#auth-api-key-result").hidden = true;
       }
-    } else if (!settings.enabled) {
-      state.auth.apiKey = "";
-      state.auth.csrfToken = "";
-      state.auth.authenticated = false;
-      $("#logout-button").hidden = true;
-      $("#auth-api-key-status").textContent = "登录验证已关闭，服务 API key 已撤销。";
-    }
-    if (settings.enabled) await loadAuthSettings();
-  } catch (error) {
-    status.textContent = error.message;
-    status.className = "test-result error";
-  }
+      if (isCurrent("password")) {
+        form.elements.namedItem("password").value = "";
+        hideSecretField(form.elements.namedItem("password"));
+      }
+      if (settings.enabled && !wasAuthenticated) {
+        $("#auth-login-username").value = values.username;
+        if (values.password) {
+          $("#auth-login-password").value = values.password;
+          await submitPasswordLogin();
+        } else showAuthLogin("登录验证已启用，请登录。", false);
+      } else if (!settings.enabled) {
+        state.auth.apiKey = "";
+        state.auth.csrfToken = "";
+        state.auth.authenticated = false;
+        $("#logout-button").hidden = true;
+        $("#auth-api-key-status").textContent = "登录验证已关闭，服务 API key 已撤销。";
+        resumeAutoSaves();
+      }
+    },
+  });
 }
 
 export function renderPasskeys(items) {
