@@ -582,10 +582,11 @@
             <label>最小种子大小（GB）<input name="brush_min_torrent_size_gb" type="number" min="0" step="any" value="0.1"></label>
             <label>最大种子大小（GB）<input name="brush_max_torrent_size_gb" type="number" min="0" step="any" value="150"></label>
             <label>发布时间范围（小时）<input name="brush_seed_publish_before_hours" type="number" min="1" step="1" value="24"></label>
-            <label>下载者/做种者最低比例<input name="brush_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="1"></label>
+            <label><span class="label-with-help">下载者/做种者最低比例 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">下载人数 ÷ 做种人数不得低于此值；做种人数为 0 时跳过比例检查。</span></span></span><input name="brush_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="1"></label>
             <label>刷流未完成任务数上限<input name="brush_max_unfinished_downloads" type="number" min="0" step="1" value="500"></label>
             <label>不符合候选缓存时间（分钟）<input name="brush_candidate_reject_cache_minutes" type="number" min="0" max="525600" step="1" value="480"></label>
           </div>
+          <label class="check"><input name="brush_rss_cache_reset_daily" type="checkbox" checked> 每日重置 RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">GMT+8 每天 0 点后首次请求时清空全部 RSS 判定缓存；关闭后仅按缓存时间过期。</span></span></label>
         </fieldset>
 
         <fieldset>

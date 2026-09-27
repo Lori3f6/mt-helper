@@ -16,12 +16,13 @@ from ..drivers.http_audit import request_scope
 from ..errors import ApiError, WebAppError
 from ..formatting import format_bytes, format_discount, make_torrent_name
 from ..settings_schema import is_qbit_configured
-from .constants import DETAIL_RETRY_COUNT, FREE_DISCOUNTS, ID_IN_NAME
+from .constants import DETAIL_RETRY_COUNT, FREE_DISCOUNTS, ID_IN_NAME, SHANGHAI_TIMEZONE
 from .policy import BrushPolicy
 from .report import BrushCycleReport
 from .retention import BrushRetention
 from .rss import parse_datetime
 from .runtime import BrushRuntime
+from .task_details import task_brief
 
 
 class BrushCycle:
@@ -111,6 +112,7 @@ class BrushCycle:
         try:
             qbit.test_connection()
             tasks = qbit.tasks()
+            tasks_observed_unix = datetime.now(timezone.utc).timestamp()
         except Exception as exc:
             raise self.runtime._qbit_connection_failure(
                 exc, "刷流周期启动时的 qBittorrent 连接检查"
@@ -124,11 +126,6 @@ class BrushCycle:
             str(row.get("qbit_hash", "")).lower(): row
             for row in self.state.rows()
             if row.get("qbit_hash")
-        }
-        queued_torrent_ids = {
-            torrent_id
-            for task in tasks
-            for torrent_id in ID_IN_NAME.findall(str(task.get("name", "")))
         }
         cooldown_hours = BrushPolicy._stall_dl_cooldown_hours(values)
         self.state.purge_expired_cooldowns(cooldown_hours=cooldown_hours)
@@ -188,9 +185,45 @@ class BrushCycle:
                 ),
             }
 
+        if evicted:
+            tasks = qbit.tasks()
+            tasks_observed_unix = datetime.now(timezone.utc).timestamp()
+        tasks_by_hash = {str(task.get("hash", "")).lower(): task for task in tasks}
+        queued_tasks = {
+            torrent_id: task
+            for task in tasks
+            for torrent_id in ID_IN_NAME.findall(str(task.get("name", "")))
+        }
+        tracked_by_id = {str(row["mteam_id"]): row for row in tracked_rows.values()}
+        for torrent_hash, row in tracked_rows.items():
+            if torrent_hash in tasks_by_hash:
+                queued_tasks[str(row["mteam_id"])] = tasks_by_hash[torrent_hash]
+        queued_torrent_ids = set(queued_tasks)
+        existing_task_details = {
+            torrent_id: task_brief(
+                task, tracked_by_id.get(torrent_id, {}), observed_unix=tasks_observed_unix
+            )
+            for torrent_id, task in queued_tasks.items()
+        }
+
         self.runtime._set_progress(28, "读取 M-Team RSS")
         mt = self.runtime._mteam_client(values)
         rss_url = str(values["mt_rss_url_brush"]).strip()
+        cache_day = None
+
+        def prepare_candidate_cache() -> datetime:
+            nonlocal cache_day
+            current = datetime.now(timezone.utc)
+            day = current.astimezone(SHANGHAI_TIMEZONE).date()
+            if day != cache_day:
+                self.state.prepare_rss_cache(
+                    reset_daily=bool(values.get("brush_rss_cache_reset_daily", True)),
+                    now_unix=current.timestamp(),
+                )
+                cache_day = day
+            return current
+
+        prepare_candidate_cache()
         rss_response = mt.get_rss(rss_url)
         # Existing tests and third-party integrations may provide a minimal
         # mock with only session.request. Keep that compatibility while real
@@ -208,7 +241,6 @@ class BrushCycle:
             return {"added": 0, "message": "RSS 中没有可处理的种子"}
 
         self.runtime._set_progress(33, f"筛选 RSS 候选（0/{len(items)}）")
-        now = datetime.now(timezone.utc)
         min_size_bytes = int(min_size * 1024**3)
         max_size_bytes = int(max_size * 1024**3)
         publish_before = int(values.get("brush_seed_publish_before_hours", 24)) * 3600
@@ -241,6 +273,7 @@ class BrushCycle:
             reason: str | None = None,
             cached: bool = False,
             qualified: bool | None = None,
+            existing_task: dict[str, Any] | None = None,
         ) -> None:
             if result is None:
                 result = (
@@ -276,6 +309,8 @@ class BrushCycle:
                 ),
                 "retry_total": DETAIL_RETRY_COUNT,
             }
+            if existing_task is not None:
+                candidate["existing_task"] = existing_task
             report.update(item_index, **candidate)
             updates: dict[str, Any] = {
                 "progress_percent": max(
@@ -294,24 +329,26 @@ class BrushCycle:
 
         for item_index, item in enumerate(items):
             self.runtime._check_stopped()
+            now = prepare_candidate_cache()
             torrent_id = str(item["id"])
             rss_name = str(item.get("title") or f"种子 {torrent_id}").strip()
             set_candidate_progress(item_index, rss_name, "判断中")
-            if torrent_id in queued_torrent_ids:
+            if torrent_id in queued_torrent_ids or self.state.has_id(torrent_id):
                 set_candidate_progress(
                     item_index,
                     rss_name,
                     "已存在：已经在 qBittorrent 任务列表",
                     result="existing",
-                )
-                continue
-            if self.state.has_id(torrent_id):
-                set_candidate_progress(
-                    item_index, rss_name, "已存在：已经加入刷流", result="existing"
+                    existing_task=existing_task_details.get(torrent_id)
+                    or task_brief(
+                        {}, tracked_by_id.get(torrent_id, {}), observed_unix=tasks_observed_unix
+                    ),
                 )
                 continue
             if self.state.is_in_cooldown(torrent_id, cooldown_hours=cooldown_hours):
-                set_candidate_progress(item_index, rss_name, "不符合：仍在冷却期")
+                set_candidate_progress(
+                    item_index, rss_name, f"不符合：仍在冷却期（删除后 {cooldown_hours:g} 小时）"
+                )
                 continue
             cached_reason = self.state.cached_rejection(torrent_id)
             if cached_reason:
@@ -319,7 +356,7 @@ class BrushCycle:
                     item_index, rss_name, f"不符合：{cached_reason}", cached=True
                 )
                 continue
-            if len(tasks) - evicted + added >= total_limit:
+            if len(tasks) + added >= total_limit:
                 set_candidate_progress(
                     item_index,
                     rss_name,
@@ -337,18 +374,27 @@ class BrushCycle:
                 continue
             published = item.get("publish_time")
             if published and (now - published).total_seconds() > publish_before:
-                reason = "发布时间超出限制"
+                age_hours = (now - published).total_seconds() / 3600
+                reason = (
+                    f"发布时间超出限制（已发布 {age_hours:.2f} 小时"
+                    f" > {publish_before / 3600:g} 小时）"
+                )
                 self.state.cache_rejection(torrent_id, reason, rejection_cache_minutes)
                 set_candidate_progress(item_index, rss_name, f"不符合：{reason}")
                 continue
             rss_size = int(item.get("size", -1) or -1)
             if rss_size > 0 and not min_size_bytes <= rss_size <= max_size_bytes:
-                reason = "种子大小超出限制"
+                reason = BrushPolicy._candidate_size_reason(
+                    rss_size, min_size_bytes, max_size_bytes
+                )
                 self.state.cache_rejection(torrent_id, reason, rejection_cache_minutes)
                 set_candidate_progress(item_index, rss_name, f"不符合：{reason}")
                 continue
-            if BrushPolicy._over_space_budget(brush_size, available, values, max(rss_size, 0)):
-                set_candidate_progress(item_index, rss_name, "不符合：刷流空间不足")
+            space_reason = BrushPolicy._space_rejection_reason(
+                brush_size, available, values, max(rss_size, 0)
+            )
+            if space_reason:
+                set_candidate_progress(item_index, rss_name, f"不符合：{space_reason}")
                 continue
 
             details = None
@@ -362,6 +408,7 @@ class BrushCycle:
                 )
                 set_candidate_progress(item_index, rss_name, request_label, retry_count=retry_count)
                 self.runtime._delay(delay_min, delay_max)
+                prepare_candidate_cache()
                 try:
                     details = mt.detail(torrent_id)
                     break
@@ -394,6 +441,7 @@ class BrushCycle:
                 continue
 
             self.runtime._check_stopped()
+            now = prepare_candidate_cache()
             status = details.get("status") if isinstance(details.get("status"), dict) else {}
             name = str(details.get("name") or details.get("smallDescr") or "未知名称")
             size = int(details.get("size") or 0)
@@ -401,19 +449,31 @@ class BrushCycle:
             seeders = int(status.get("seeders", details.get("seeders", 0)) or 0)
             leechers = int(status.get("leechers", details.get("leechers", 0)) or 0)
             reasons: list[str] = []
-            if size <= 0 or not min_size_bytes <= size <= max_size_bytes:
-                reasons.append("种子大小超出限制")
+            size_reason = BrushPolicy._candidate_size_reason(size, min_size_bytes, max_size_bytes)
+            if size_reason:
+                reasons.append(size_reason)
             if discount not in FREE_DISCOUNTS:
-                reasons.append("当前不是免费或 2X 免费")
+                reasons.append("非免费")
             free_end = parse_datetime(status.get("discountEndTime"))
-            if free_end and (free_end - now).total_seconds() < free_time_hours * 3600:
-                reasons.append("剩余免费时间不足")
-            ratio = leechers / max(seeders, 1)
-            swarm_reason = f"下载 {leechers} 人 / 做种 {seeders} 人，比值 {ratio:.2f}"
-            if ratio < ratio_limit:
-                reasons.append(f"下载/做种比例不足：{swarm_reason}，要求 ≥ {ratio_limit:g}")
-            if BrushPolicy._over_space_budget(brush_size, available, values, size):
-                reasons.append("刷流空间不足")
+            if free_end and free_end <= now:
+                reasons.append(
+                    f"免费期已结束（{free_end.astimezone(SHANGHAI_TIMEZONE):%m-%d %H:%M} GMT+8）"
+                )
+            elif free_end and (free_end - now).total_seconds() < free_time_hours * 3600:
+                remaining_hours = max(0, (free_end - now).total_seconds() / 3600)
+                reasons.append(
+                    f"剩余免费时间不足（{remaining_hours:.2f} 小时 < {free_time_hours:g} 小时）"
+                )
+            swarm_reason = f"{seeders} 做种 / {leechers} 下载"
+            if seeders > 0:
+                ratio = leechers / seeders
+                if ratio < ratio_limit:
+                    reasons.append(
+                        f"下载比例不足（{swarm_reason}；下载/做种 {ratio:g} < {ratio_limit:g}）"
+                    )
+                swarm_reason += f"，下载/做种 {ratio:g}（要求 ≥ {ratio_limit:g}）"
+            else:
+                swarm_reason += "，零做种免检下载比例"
 
             if reasons:
                 reason_text = "、".join(reasons)
@@ -428,9 +488,13 @@ class BrushCycle:
                 continue
 
             self.state.cache_rejection(torrent_id, "", 0)
+            space_reason = BrushPolicy._space_rejection_reason(brush_size, available, values, size)
+            if space_reason:
+                set_candidate_progress(item_index, name, f"不符合：{space_reason}")
+                continue
             qualification_reason = (
                 f"{format_discount(discount)}，大小 {format_bytes(size)}；"
-                f"{swarm_reason}（要求 ≥ {ratio_limit:g}），已通过筛选条件"
+                f"{swarm_reason}，已通过筛选条件"
             )
             set_candidate_progress(
                 item_index,
@@ -448,8 +512,10 @@ class BrushCycle:
             )
             try:
                 self.runtime._delay(delay_min, delay_max)
+                prepare_candidate_cache()
                 download_url = mt.download_url(torrent_id)
                 self.runtime._check_stopped()
+                prepare_candidate_cache()
                 torrent_file = self._download_torrent(mt, download_url, torrent_dir, torrent_name)
                 self.runtime._check_stopped()
                 response = qbit.add_torrent_file(
@@ -492,6 +558,11 @@ class BrushCycle:
                 reason=f"{qualification_reason}；qBittorrent 已接受添加",
             )
             matching = find_added_task(qbit, torrent_name, prefix=f"[{torrent_id}]")
+            existing_task_details[torrent_id] = task_brief(
+                matching or {},
+                {"name": torrent_name},
+                observed_unix=datetime.now(timezone.utc).timestamp(),
+            )
             qbit_hash = str(matching.get("hash", "")) if matching else ""
             self.state.record_added(
                 mteam_id=torrent_id,

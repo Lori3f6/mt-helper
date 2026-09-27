@@ -59,6 +59,7 @@ BOOLEAN_SETTINGS = frozenset(
         "brush_incomplete_timeout_same_as_free_time",
         "brush_delete_unfinished_not_free",
         "brush_check_tracker_status",
+        "brush_rss_cache_reset_daily",
     }
 )
 
@@ -216,6 +217,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "brush_candidate_reject_cache_minutes": int(
         os.environ.get("WEB_BRUSH_CANDIDATE_REJECT_CACHE_MINUTES", "480")
     ),
+    "brush_rss_cache_reset_daily": os.environ.get("WEB_BRUSH_RSS_CACHE_RESET_DAILY", "true").lower()
+    != "false",
     "brush_incomplete_timeout_same_as_free_time": os.environ.get(
         "WEB_BRUSH_INCOMPLETE_TIMEOUT_SAME_AS_FREE_TIME", "true"
     ).lower()

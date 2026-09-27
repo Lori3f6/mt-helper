@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +15,8 @@ from .messages import MessageStore
 from .reannounce import ReannounceStateStore
 
 ID_IN_NAME = re.compile(r"\[(\d+)\]")
+RSS_CACHE_TIMEZONE = timezone(timedelta(hours=8))
+RSS_REJECTION_RULES_VERSION = "2"
 
 
 class BrushStateStore(Repository):
@@ -50,6 +52,35 @@ class BrushStateStore(Repository):
                 connection.execute("DELETE FROM brush_rss_rejections WHERE mteam_id = ?", (key,))
                 return None
             return str(row["reason"] or "")
+
+    def prepare_rss_cache(self, *, reset_daily: bool, now_unix: float | None = None) -> None:
+        """Invalidate old rules once and, optionally, clear once per GMT+8 calendar day."""
+        now = time.time() if now_unix is None else now_unix
+        day = datetime.fromtimestamp(now, RSS_CACHE_TIMEZONE).date().isoformat()
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            metadata = dict(
+                connection.execute(
+                    "SELECT key, value FROM brush_meta WHERE key IN (?, ?)",
+                    ("rss_rejection_rules_version", "rss_cache_reset_day"),
+                ).fetchall()
+            )
+            rules_changed = (
+                metadata.get("rss_rejection_rules_version") != RSS_REJECTION_RULES_VERSION
+            )
+            new_day = reset_daily and metadata.get("rss_cache_reset_day") != day
+            if rules_changed or new_day:
+                connection.execute("DELETE FROM brush_rss_rejections")
+            if rules_changed:
+                connection.execute(
+                    "INSERT OR REPLACE INTO brush_meta (key, value) VALUES (?, ?)",
+                    ("rss_rejection_rules_version", RSS_REJECTION_RULES_VERSION),
+                )
+            if new_day:
+                connection.execute(
+                    "INSERT OR REPLACE INTO brush_meta (key, value) VALUES (?, ?)",
+                    ("rss_cache_reset_day", day),
+                )
 
     def cache_rejection(
         self,

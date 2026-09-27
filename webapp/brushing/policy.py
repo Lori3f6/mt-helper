@@ -343,6 +343,12 @@ class BrushPolicy:
         `extra` 是准备新增任务的体积，用来判断加进去之后是否越线。任一为 0 表示不启用
         该条，两条都为 0 时不做任何限制。
         """
+        return bool(BrushPolicy._space_rejection_reason(brush_size, available, values, extra))
+
+    @staticmethod
+    def _space_rejection_reason(
+        brush_size: int, available: int, values: dict[str, Any], extra: int = 0
+    ) -> str:
         max_space = int(float(values.get("brush_max_space_gb", 0) or 0) * 1024**3)
         min_free = int(
             float(
@@ -351,11 +357,28 @@ class BrushPolicy:
             )
             * 1024**3
         )
+        reasons = []
         if max_space > 0 and brush_size + extra > max_space:
-            return True
+            reasons.append(
+                f"刷流空间超出上限（添加后 {format_bytes(brush_size + extra)}"
+                f" > {format_bytes(max_space)}）"
+            )
         if min_free > 0 and available - extra < min_free:
-            return True
-        return False
+            reasons.append(
+                f"剩余刷流空间不足（添加后预算 {format_bytes(available - extra)}"
+                f" < {format_bytes(min_free)}）"
+            )
+        return "；".join(reasons)
+
+    @staticmethod
+    def _candidate_size_reason(size: int, minimum: int, maximum: int) -> str:
+        if size <= 0:
+            return f"种子大小无效（{format_bytes(size)}）"
+        if size < minimum:
+            return f"种子大小超出限制（{format_bytes(size)} < {format_bytes(minimum)}）"
+        if size > maximum:
+            return f"种子大小超出限制（{format_bytes(size)} > {format_bytes(maximum)}）"
+        return ""
 
     @staticmethod
     def _task_size_bytes(task: dict[str, Any]) -> int:
