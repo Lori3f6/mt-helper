@@ -35,6 +35,8 @@ DEFAULT_DATA_PATH = PROJECT_ROOT / "data"
 DEFAULT_SETTINGS_PATH = DEFAULT_DATA_PATH / "web_settings.json"
 DEFAULT_BRUSH_DATABASE_PATH = DEFAULT_DATA_PATH / "brush_state.sqlite3"
 ACCOUNT_CACHE_INTERVAL_SECONDS = 60
+ACCOUNT_INFO_RETRY_COUNT = 3
+ACCOUNT_INFO_RETRY_DELAY_SECONDS = 1
 
 SECRET_KEYS = frozenset({
     "qbit_username",
@@ -57,6 +59,7 @@ BOOLEAN_SETTINGS = frozenset({
     "seedbox_auto_pause_tasks",
     "bark_enabled",
     "bark_seedbox_enabled",
+    "bark_account_info_failure_enabled",
     "bark_brush_failure_enabled",
     "bark_download_complete_enabled",
     "brush_incomplete_timeout_same_as_free_time",
@@ -192,6 +195,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "bark_enabled": False,
     "bark_api_key": os.environ.get("BARK_API_KEY", ""),
     "bark_seedbox_enabled": False,
+    "bark_account_info_failure_enabled": False,
     "bark_brush_failure_enabled": False,
     "bark_download_complete_enabled": False,
     "web_host": os.environ.get("WEB_HOST", "0.0.0.0"),
@@ -631,6 +635,7 @@ class WebBackend:
                 )
             except Exception:
                 pass
+            self._notify_bark_account_info_failure(values)
 
     def _fetch_account_info(self, *, force: bool = True) -> dict[str, Any]:
         values = self.settings.load()
@@ -648,7 +653,17 @@ class WebBackend:
             if not is_mt_configured(values):
                 result = self._empty_account_info()
             else:
-                result = self._site_driver(values).get_account_status()
+                site = None
+                for attempt in range(ACCOUNT_INFO_RETRY_COUNT + 1):
+                    try:
+                        if site is None:
+                            site = self._site_driver(values)
+                        result = site.get_account_status()
+                        break
+                    except Exception:
+                        if attempt >= ACCOUNT_INFO_RETRY_COUNT:
+                            raise
+                        time.sleep(ACCOUNT_INFO_RETRY_DELAY_SECONDS)
             self._handle_seedbox_detection(result, values)
             with self._account_cache_lock:
                 self._account_cache = dict(result)
@@ -688,26 +703,11 @@ class WebBackend:
         ):
             return
         try:
-            api_key = str(values["bark_api_key"]).strip()
-            endpoint = f"https://api.day.app/{urllib.parse.quote(api_key, safe='')}"
-            body = urllib.parse.urlencode({
-                "title": "检测到 Seedbox",
-                "body": "活动客户端存在 Seedbox 标识，请检查流量统计。",
-            }).encode("utf-8")
-            request = urllib.request.Request(
-                endpoint,
-                data=body,
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
-                method="POST",
+            self._send_bark_notification(
+                values,
+                "检测到 Seedbox",
+                "活动客户端存在 Seedbox 标识，请检查流量统计。",
             )
-            with urllib.request.urlopen(request, timeout=10) as response:
-                response_body = response.read(4096)
-            try:
-                result = json.loads(response_body.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                result = None
-            if isinstance(result, dict) and "code" in result and str(result["code"]) != "200":
-                raise WebAppError("Bark 返回了失败状态")
         except Exception as exc:
             try:
                 self.record_message(
@@ -715,6 +715,58 @@ class WebBackend:
                     event_type="bark_seedbox_failed",
                     severity="error",
                     title="Seedbox Bark 推送失败",
+                    message=str(exc) or type(exc).__name__,
+                    error_type=type(exc).__name__,
+                )
+            except Exception:
+                pass
+
+    @staticmethod
+    def _send_bark_notification(
+        values: dict[str, Any],
+        title: str,
+        body_text: str,
+    ) -> None:
+        api_key = str(values.get("bark_api_key", "")).strip()
+        if not api_key:
+            raise WebAppError("请先设置 Bark API Key")
+        endpoint = f"https://api.day.app/{urllib.parse.quote(api_key, safe='')}"
+        body = urllib.parse.urlencode({"title": title, "body": body_text}).encode("utf-8")
+        request = urllib.request.Request(
+            endpoint,
+            data=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            response_body = response.read(4096)
+        try:
+            result = json.loads(response_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            result = None
+        if isinstance(result, dict) and "code" in result and str(result["code"]) != "200":
+            raise WebAppError("Bark 返回了失败状态")
+
+    def _notify_bark_account_info_failure(self, values: dict[str, Any]) -> None:
+        if not (
+            values.get("bark_enabled")
+            and values.get("bark_account_info_failure_enabled")
+            and str(values.get("bark_api_key", "")).strip()
+        ):
+            return
+        try:
+            self._send_bark_notification(
+                values,
+                "M-Team 账号信息读取失败",
+                f"连续 {ACCOUNT_INFO_RETRY_COUNT + 1} 次请求失败，详情请查看网页通知中心。",
+            )
+        except Exception as exc:
+            try:
+                self.record_message(
+                    source="Bark 推送",
+                    event_type="bark_account_info_failure_failed",
+                    severity="error",
+                    title="账号信息失败通知发送失败",
                     message=str(exc) or type(exc).__name__,
                     error_type=type(exc).__name__,
                 )
@@ -954,6 +1006,13 @@ class WebBackend:
 
     def test_service(self, service: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         values = self.settings.resolve_request(payload)
+        if service == "bark":
+            self._send_bark_notification(
+                values,
+                "mt-helper Bark 测试推送",
+                "Bark 测试推送成功。",
+            )
+            return {"message": "Bark 测试推送已发送"}
         if service == "qbit":
             client = self._bt_client(values)
             status = client.test_connection()

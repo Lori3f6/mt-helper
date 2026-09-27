@@ -398,14 +398,19 @@
         </fieldset>
 
         <fieldset>
-          <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">目前支持 Seedbox 检测推送；其他推送项尚未完成。</span></span></legend>
+          <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">目前支持 Seedbox 检测和账号信息读取失败推送；其他推送项尚未完成。</span></span></legend>
           <label class="check"><input name="bark_enabled" type="checkbox"> 启用 Bark 推送</label>
           <label><span class="label-with-help">Bark API Key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改或清空 Key 后保存即可更新。</span></span></span>
             <span class="secret-control"><input name="bark_api_key" data-secret-name="bark_api_key" type="password" autocomplete="new-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
             <small class="field-help field-help-inline" id="bark-api-key-status">API Key 尚未设置</small>
           </label>
+          <div class="test-line">
+            <button class="button secondary" type="button" data-test="bark">测试 Bark 推送</button>
+            <span id="test-bark" class="test-result"></span>
+          </div>
           <div class="settings-suboptions">
             <label class="check"><input name="bark_seedbox_enabled" type="checkbox"> Seedbox 检测</label>
+            <label class="check"><input name="bark_account_info_failure_enabled" type="checkbox"> 账号信息读取失败</label>
             <label class="check"><input name="bark_brush_failure_enabled" type="checkbox" disabled> 刷流失败检测 <span class="field-help-inline">（未完成）</span></label>
             <label class="check"><input name="bark_download_complete_enabled" type="checkbox" disabled> 种子下载完成检测 <span class="field-help-inline">（未完成）</span></label>
           </div>

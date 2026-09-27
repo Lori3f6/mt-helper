@@ -1544,7 +1544,7 @@ const COMMON_SETTING_FIELDS = [
   "common_auto_reannounce_interval_min_seconds", "common_auto_reannounce_interval_max_seconds",
   "common_auto_reannounce_peer_growth_percent", "common_auto_reannounce_max_attempts",
   "seedbox_auto_pause_tasks",
-  "bark_enabled", "bark_api_key", "bark_seedbox_enabled",
+  "bark_enabled", "bark_api_key", "bark_seedbox_enabled", "bark_account_info_failure_enabled",
   "bark_brush_failure_enabled", "bark_download_complete_enabled",
   "common_qbit_healthy_empty_confirmations", "common_api_delay_min_seconds", "common_api_delay_max_seconds",
   "common_free_remaining_hours", "common_incomplete_timeout_hours",
@@ -1729,12 +1729,19 @@ async function testService(service) {
   const resultId = service === "rss" ? "test-rss" : `test-${service}`;
   setTestResult(resultId, "测试中…");
   try {
+    const formId = service === "bark" ? "common-settings-form" : "connection-settings-form";
     const data = await requestJson(`/api/test/${service}`, {
       method: "POST",
-      body: JSON.stringify(readSettingsForm("connection-settings-form")),
+      body: JSON.stringify(readSettingsForm(formId)),
     });
-    const detail = service === "qbit" ? `版本：${data.version}` : service === "rss" ? `条目：${data.items}` : `结果数：${data.total}`;
-    setTestResult(resultId, `${data.message}（${detail}）`, true);
+    const detail = service === "qbit"
+      ? `版本：${data.version}`
+      : service === "rss"
+        ? `条目：${data.items}`
+        : service === "mteam"
+          ? `结果数：${data.total}`
+          : "";
+    setTestResult(resultId, detail ? `${data.message}（${detail}）` : data.message, true);
   } catch (error) {
     setTestResult(resultId, errorText(error), false);
   }
