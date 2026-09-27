@@ -36,7 +36,6 @@ qBittorrent 运维脚本 ──────────────────�
 ├── PROJECT_COMPONENTS.md              # 本文档
 ├── requirements.txt                   # Python 第三方依赖
 ├── .gitignore                         # 日志、JSON 等运行时文件忽略规则
-├── MTeam-Genie-main-local-vs-main.patch # 功能差异补丁归档，不是运行入口
 ├── loop_brush.sh                      # 综合调度：空间回收→错误恢复→刷流
 ├── start_brush.sh                     # 刷流启动包装脚本
 ├── reannounce.py                      # 对符合条件的任务执行 reannounce
@@ -64,7 +63,6 @@ qBittorrent 运维脚本 ──────────────────�
 | `PROJECT_COMPONENTS.md` | 当前项目的组件职责和运行说明。 |
 | `requirements.txt` | Python 依赖清单，包含 `requests`、`pytz`、`qbittorrent-api`、`python-telegram-bot`、`Pillow` 等。 |
 | `.gitignore` | 忽略日志、JSON 配置/状态文件及通知脚本样例等非源码文件；`package.json` 以 `!` 规则例外保留，并忽略 `node_modules/`。 |
-| `MTeam-Genie-main-local-vs-main.patch` | 一份功能变更补丁归档，记录空间回收、错误恢复、调度和刷流增强等改动；不需要直接运行。 |
 | `loop_brush.sh` | 将多个自动化步骤组合成一个可循环执行的任务。 |
 | `start_brush.sh` | 初始化刷流运行环境、导出非敏感默认配置并启动 `mteam/brush.py`。 |
 | `start_web.sh` | 使用项目虚拟环境启动独立本地网页服务。 |
@@ -463,7 +461,7 @@ python -m pip install -r requirements.txt
 
 ## 9. 安全和运维注意事项
 
-1. 所有凭据必须放在环境变量、受保护的服务配置或秘密管理系统中，不要写入 `.py`、`.sh`、README 或 patch。
+1. 所有凭据必须放在环境变量、受保护的服务配置或秘密管理系统中，不要写入源代码、脚本或 README。
 2. 如果历史版本中的密码、API key 或 Bot token 曾经真实有效，即使现在已经从工作区删除，也应立即在对应服务中轮换。
 3. `tasks_cleanup.py`、`qbittorrent_space_reclaimer.py` 和 Telegram 删除功能可能删除任务或文件。首次运行应使用 `DRY_RUN`/`--dry-run`，确认日志后再启用实际删除。
 4. `mteam/brush.py` 的磁盘空间保护逻辑当前部分条件带有 `and False`，因此开始前及单个候选筛选阶段不会按 `DISK_SPACE_LIMIT_GB` 拦截；添加任务后仍会根据累计空间停止继续添加。需要严格磁盘保护时应先审查该逻辑。
