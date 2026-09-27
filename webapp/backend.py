@@ -51,6 +51,8 @@ from .tasks import TaskService
 from .notifications import BarkNotifier
 from .seedbox import SeedboxGuard
 from .drivers.bark import send_bark_notification
+from .reannounce import ReannounceService
+from .storage.reannounce import ReannounceStateStore
 
 class WebBackend:
     """Composition root and compatibility facade for HTTP and local commands."""
@@ -61,6 +63,7 @@ class WebBackend:
         self.message_store = MessageStore(self.database)
         self.brush = BrushService(self.settings, state=BrushStateStore(database=self.database))
         self.magic = MagicService(self.settings, message_store=self.message_store, state=MagicStateStore(database=self.database))
+        self.reannounce = ReannounceService(self.settings, ReannounceStateStore(self.database), self.message_store, self._bt_client)
         self.notifier = BarkNotifier(self.record_message)
         self.seedbox = SeedboxGuard(self._bt_client, self.record_message, self.notifier)
         self.account = AccountService(self.settings, self._site_driver, self.record_message,
@@ -72,12 +75,14 @@ class WebBackend:
     def start(self) -> None:
         self.brush.start()
         self.magic.start()
+        self.reannounce.start()
         self.account.start()
 
     def stop(self) -> None:
         self.account.stop()
         self.brush.stop()
         self.magic.stop()
+        self.reannounce.stop()
 
     def public_settings(self) -> dict[str, Any]:
         return self.settings.public()
@@ -96,6 +101,7 @@ class WebBackend:
         else:
             self.magic.set_enabled(False)
         self.magic.wake()
+        self.reannounce.wake()
         return result
 
 
