@@ -1,5 +1,7 @@
 """New stalled-task reannounce worker, independent of brush scheduling."""
 from __future__ import annotations
+
+from .workers import worker_thread
 import threading
 import time
 import random
@@ -27,7 +29,7 @@ class ReannounceService:
             return
         self.cancellation = CancellationToken()
         self._stop.clear()
-        self._thread = threading.Thread(target=self._auto_reannounce_loop, name="auto-reannounce", daemon=True)
+        self._thread = worker_thread("auto-reannounce", self._auto_reannounce_loop, self._stop)
         self._thread.start()
 
     def stop(self):

@@ -1,6 +1,8 @@
 """Account refresh lifecycle, retry policy and cached account reads."""
 from __future__ import annotations
 
+from .workers import worker_thread
+
 import threading
 import time
 from typing import Any
@@ -40,10 +42,8 @@ class AccountService:
             return
         self.cancellation = CancellationToken()
         self._account_refresh_stop.clear()
-        self._account_refresh_thread = threading.Thread(
-            target=self._refresh_account_info_loop,
-            name="mteam-account-cache",
-            daemon=True,
+        self._account_refresh_thread = worker_thread(
+            "mteam-account-cache", self._refresh_account_info_loop, self._account_refresh_stop
         )
         self._account_refresh_thread.start()
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .workers import worker_thread
+
 import math
 import os
 import random
@@ -77,7 +79,7 @@ class MagicService:
             self.runtime.cancellation = CancellationToken()
             self.runtime._stop.clear()
             self.runtime._wake.clear()
-            self._thread = threading.Thread(target=self._run_loop, name="web-magic", daemon=True)
+            self._thread = worker_thread("web-magic", self._run_loop, self.runtime._stop)
             self._thread.start()
 
 

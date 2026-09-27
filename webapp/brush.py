@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .workers import worker_thread
+
 import json
 import os
 import random
@@ -67,10 +69,8 @@ class BrushService:
             return
         self._stop.clear()
         self._cycle_stop.clear()
-        self._thread = threading.Thread(target=self._run_loop, name="web-brush", daemon=True)
-        self._retention_thread = threading.Thread(
-            target=self._retention_loop, name="web-brush-retention", daemon=True
-        )
+        self._thread = worker_thread("web-brush", self._run_loop, self._stop)
+        self._retention_thread = worker_thread("web-brush-retention", self._retention_loop, self._stop)
         self._thread.start()
         self._retention_thread.start()
 
