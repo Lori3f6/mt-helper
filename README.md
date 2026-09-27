@@ -18,18 +18,17 @@ Bark 的 Seedbox 通知已实现；刷流失败和下载完成两类 Bark 开关
 
 0.4.0 当前在 `anchey-dev`，对 `main` 的 PR 仍为 draft。完整安装、旧版升级、Docker 与 systemd 步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
 
-需要 Python 3.11 或更高版本。Linux/macOS 可在仓库根目录运行：
+需要标准 Python 3.11+（包含 SSL、SQLite）和首次安装时的网络连接。Linux/macOS 在项目目录运行启动脚本即可；它会自动创建或修复 `.venv`、安装依赖，并复用已就绪的环境：
 
 ~~~sh
 git clone --branch anchey-dev --single-branch https://github.com/Lori3f6/mt-helper.git
 cd mt-helper
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements-web.txt
 ./start_web.sh
 ~~~
 
-浏览器打开 <http://127.0.0.1:8765>。服务默认监听 <code>0.0.0.0:8765</code>。通行密钥需要 <code>requirements-web.txt</code> 中的 WebAuthn 依赖；按上面的步骤安装后即可配置。
+浏览器打开 <http://127.0.0.1:8765>。服务默认监听 <code>0.0.0.0:8765</code>。启动脚本自动安装 <code>requirements-web.txt</code> 中的 WebAuthn 依赖；系统缺少 venv/ensurepip 时，自动使用 PyPA virtualenv 引导包初始化。
+
+只准备环境可运行 `./start_web.sh --prepare-only`；指定初始化解释器可使用 `MT_HELPER_PYTHON=/路径/python3.11 ./start_web.sh`，已有健康虚拟环境会继续复用。`--host`、`--port` 等服务参数照常传入。项目目录需要可写，完整说明见 [DEPLOYMENT.md](DEPLOYMENT.md)。
 
 Windows 或没有 Bash 的环境可从仓库根目录启动：
 
@@ -103,7 +102,7 @@ CLI 通过网页 API 控制现有调度器。服务地址可用 `--url` 或 `MT_
 | --- | --- |
 | <code>webapp/</code> | 网页服务、前端、qBittorrent 与 M-Team 驱动，以及刷流/刷魔后台任务。 |
 | <code>archive/legacy/</code> | 尚未迁入新版的旧功能参考代码，不参与安装、启动或发布。 |
-| <code>start_web.sh</code> | 启动网页服务。 |
+| <code>start_web.sh</code> | 自动准备虚拟环境与依赖，并启动网页服务。 |
 | <code>build_web_release.sh</code> | 打包独立网页发布版。 |
 | <code>requirements-web.txt</code> | 网页发布版依赖，包含通行密钥所需的 WebAuthn 库。 |
 | <code>MILESTONES.md</code> | 新版功能迁移与后续里程碑待办。 |

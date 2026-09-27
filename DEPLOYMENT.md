@@ -4,19 +4,34 @@
 
 新版仍使用 `start_web.sh`，一个进程同时提供网页与后台调度。刷流、刷魔和自动 reannounce 在网页中启停，无需旧的刷流 Shell 循环。
 
-## 1. 新安装：源码与虚拟环境
+## 1. 新安装：一键启动
 
-需要 Python 3.11+、Git，以及能访问 M-Team 和 qBittorrent Web UI 的网络。先用 `python3 --version` 确认版本；如果系统默认版本较旧，请用已安装的 `python3.11` 或更高版本创建虚拟环境。
+需要标准 Python 3.11+（含 SSL、SQLite）和可写项目目录。源码克隆需要 Git，使用 tar 包时无需 Git。首次初始化需要访问 Python 包索引；缺少系统 venv/ensurepip 时还需访问 `bootstrap.pypa.io`。服务运行时需要能访问 M-Team 和 qBittorrent Web UI。
 
 ```sh
 git clone --branch anchey-dev --single-branch https://github.com/Lori3f6/mt-helper.git
 cd mt-helper
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-web.txt
 ./start_web.sh --port 8765
 ```
 
 访问 `http://服务器IP:8765`，本机访问为 `http://127.0.0.1:8765`。默认监听 `0.0.0.0`；仅本机访问可使用 `./start_web.sh --host 127.0.0.1 --port 8765`。
+
+启动脚本会选择可用的 Python 3.11+，创建项目 `.venv` 并安装 `requirements-web.txt`；启动前校验环境、依赖版本、导入和依赖关系，环境完整时直接启动。缺失 pip 会自动补齐；损坏环境保留到 `.venv.backup-<时间>/` 后重建。标准 venv/ensurepip 不可用时，使用 [PyPA 官方 virtualenv 引导包](https://virtualenv.pypa.io/en/latest/how-to/install.html)。
+
+仅初始化环境，适合提前安装或升级准备：
+
+```sh
+./start_web.sh --prepare-only
+```
+
+指定解释器或包索引：
+
+```sh
+MT_HELPER_PYTHON=/usr/local/bin/python3.11 ./start_web.sh
+PIP_INDEX_URL=https://pypi.org/simple ./start_web.sh
+```
+
+引导程序保留 `PIP_INDEX_URL`、`PIP_EXTRA_INDEX_URL`、代理和离线 wheel 环境设置；为确保安装到项目虚拟环境，会忽略全局 pip 配置文件和安装目标覆盖。包索引设置不改变 PyPA 引导包下载地址，可通过标准 HTTPS 代理连接。安装中断或失败时，处理提示的问题后重新执行启动脚本即可。
 
 在连接设置中填写 qBittorrent、M-Team API key 和 RSS；在网页服务区域配置登录验证与允许访问的网段，再配置需要启用的后台功能。首次全新配置默认启用刷流与刷魔；暂不使用时请关闭对应开关。
 
@@ -40,10 +55,9 @@ git switch anchey-dev
 git pull --ff-only origin anchey-dev
 ```
 
-已有 Python 3.11+ 虚拟环境时继续使用；没有时先执行 `python3 -m venv .venv`。
+更新后直接启动，脚本会检查已有环境并补齐新版依赖：
 
 ```sh
-.venv/bin/python -m pip install -r requirements-web.txt
 ./start_web.sh --port 8765
 ```
 
@@ -56,7 +70,7 @@ git pull --ff-only origin anchey-dev
 3. 在新目录中指定旧数据的绝对路径，直接复用原设置和状态：
 
 ```sh
-.venv/bin/python -m webapp --data-dir /absolute/path/to/old/data serve --port 8765
+WEB_SETTINGS_PATH=/absolute/path/to/old/data/web_settings.json ./start_web.sh --port 8765
 ```
 
 同一数据目录只启动一个新版服务。首次启动会自动执行 SQLite 迁移，迁移前生成备份。旧 CLI 的 `brush_data.json` 不是网页数据库；如需导入，按 [MIGRATION.md](MIGRATION.md) 显式执行。
@@ -79,8 +93,6 @@ git pull --ff-only origin anchey-dev
 sha256sum -c mt-helper-web-0.4.0.tar.gz.sha256
 tar -xzf mt-helper-web-0.4.0.tar.gz
 cd mt-helper-web-0.4.0
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-web.txt
 ./start_web.sh --port 8765
 ```
 
@@ -95,13 +107,13 @@ docker compose up -d --build
 docker compose logs -f mt-helper
 ```
 
-项目 `data/` 会挂载到容器 `/app/data`。Compose 使用 host 网络，服务端口默认为 `8765`，容器可以通过 `127.0.0.1` 访问宿主机上的 qBittorrent；其他容器或远程机器请使用实际可达的 Web UI 地址。此 Compose 配置不额外映射端口。
+镜像构建时通过 `start_web.sh --prepare-only` 安装依赖，正常容器启动复用已就绪的环境。项目 `data/` 会挂载到容器 `/app/data`。Compose 使用 host 网络，服务端口默认为 `8765`，容器可以通过 `127.0.0.1` 访问宿主机上的 qBittorrent；其他容器或远程机器请使用实际可达的 Web UI 地址。此 Compose 配置不额外映射端口。
 
 升级前执行 `docker compose stop`、备份 `data/`，更新代码后再次执行 `docker compose up -d --build`。不要同时运行本机 Python 服务和使用相同数据目录的容器。
 
 ## 4. systemd 常驻运行（Linux）
 
-以下示例假定项目位于 `/opt/mt-helper`。将 `YOUR_USER` 替换为运行项目的实际 Linux 用户，修改所有路径以匹配安装位置；该用户应能读取代码、执行虚拟环境 Python，并写入数据目录。
+以下示例假定项目位于 `/opt/mt-helper`。将 `YOUR_USER` 替换为运行项目的实际 Linux 用户，修改所有路径以匹配安装位置；该用户应能执行 Python，并写入项目和数据目录。可先以该用户运行 `./start_web.sh --prepare-only` 完成下载与安装。
 
 创建 `/etc/systemd/system/mt-helper.service`：
 
@@ -116,7 +128,7 @@ Type=simple
 User=YOUR_USER
 WorkingDirectory=/opt/mt-helper
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/opt/mt-helper/.venv/bin/python -m webapp --data-dir /opt/mt-helper/data serve --port 8765
+ExecStart=/opt/mt-helper/start_web.sh --port 8765
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=45
@@ -162,4 +174,4 @@ journalctl -u mt-helper -f
 REMOTE_HOST=user@server REMOTE_DIR=/opt/mt-helper ./deploy_remote.sh
 ```
 
-脚本只安装代码并备份目标目录的 `data/`，保留旧 `webapp/`，将废弃入口移到 `retired_code_<时间>/`。它不会安装 Python 依赖、调整 systemd 或重启服务；随后在服务器按上述步骤更新依赖并启动。自定义数据路径请使用手动升级流程。
+SSH 部署脚本安装代码并备份目标目录的 `data/`，保留旧 `webapp/`，将废弃入口移到 `retired_code_<时间>/`。随后在服务器运行 `start_web.sh` 或重启上面的 systemd 服务，即会自动准备依赖并启动。自定义数据路径请使用手动升级流程。

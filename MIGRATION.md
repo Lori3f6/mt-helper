@@ -6,6 +6,8 @@
 
 网页继续使用 `./start_web.sh`，统一入口是 `python -m webapp serve`。安装源码或 wheel 后可用 `mt-helper serve`。Python 最低版本为 3.11。
 
+源码/tar 启动脚本会自动创建或修复 `.venv` 并安装依赖；升级后直接运行即可。可先执行 `./start_web.sh --prepare-only` 只准备环境。
+
 `start_brush.sh`、`loop_brush.sh` 已移除；重复的 `mteam/brush.py` 已移除。升级前请停止旧脚本，并删除相应 cron/systemd 定时项。0.4.0 的进程锁无法约束旧版本已经启动的进程。
 
 服务启动后使用网页或 CLI 控制刷流：
