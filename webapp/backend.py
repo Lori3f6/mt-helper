@@ -7,6 +7,8 @@ independent local process.
 
 from __future__ import annotations
 
+from .settings_schema import resolve_database_path
+
 import ipaddress
 import json
 import os
@@ -59,7 +61,7 @@ class WebBackend:
 
     def __init__(self, settings: SettingsStore | None = None, *, database: Database | None = None) -> None:
         self.settings = settings or SettingsStore()
-        self.database = database or Database(os.environ.get("WEB_BRUSH_DATABASE_PATH") or self.settings.path.parent / "brush_state.sqlite3")
+        self.database = database or Database(resolve_database_path(self.settings.path))
         self.message_store = MessageStore(self.database)
         self.brush = BrushService(self.settings, state=BrushStateStore(database=self.database))
         self.magic = MagicService(self.settings, message_store=self.message_store, state=MagicStateStore(database=self.database))

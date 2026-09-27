@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .settings_schema import resolve_database_path
+
 from .workers import worker_thread
 
 import json
@@ -48,7 +50,7 @@ class BrushService:
 
     def __init__(self, settings: SettingsStore, *, state: BrushStateStore | None = None) -> None:
         self.settings = settings
-        self.state = state or BrushStateStore()
+        self.state = state or BrushStateStore(resolve_database_path(getattr(settings, "path", None)))
         self.runtime = BrushRuntime(settings, self.state,
             lambda values, cancellation: QBitClient(values, cancellation=cancellation),
             lambda values, cancellation: MTeamClient(values, cancellation=cancellation))

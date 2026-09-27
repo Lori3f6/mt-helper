@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .settings_schema import resolve_database_path
+
 import argparse
 import json
 import logging
@@ -384,7 +386,7 @@ def main(argv=None) -> None:
     if not 1 <= args.port <= 65535:
         raise SystemExit("端口必须在 1-65535 范围内")
     settings = SettingsStore()
-    database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH") or settings.path.parent / "brush_state.sqlite3"
+    database_path = resolve_database_path(settings.path)
     with ProcessLease(database_path):
         backend = WebBackend(settings)
         server = None

@@ -1,6 +1,8 @@
 """Offline migration and online-safe snapshots of application data."""
 from __future__ import annotations
 
+from .settings_schema import resolve_database_path
+
 import os
 import shutil
 import sqlite3
@@ -15,7 +17,7 @@ from .version import get_version
 
 def runtime_paths() -> tuple[Path, Path]:
     settings = Path(os.environ.get("WEB_SETTINGS_PATH") or DEFAULT_SETTINGS_PATH).expanduser()
-    database = Path(os.environ.get("WEB_BRUSH_DATABASE_PATH") or settings.parent / "brush_state.sqlite3").expanduser()
+    database = resolve_database_path(settings)
     return settings, database
 
 

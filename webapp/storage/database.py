@@ -1,6 +1,8 @@
 """SQLite connection lifecycle, ordered migrations and consistent backups."""
 from __future__ import annotations
 
+from ..settings_schema import resolve_database_path
+
 import os
 import sqlite3
 import threading
@@ -15,7 +17,7 @@ _MIGRATION_LOCK = threading.RLock()
 
 class Database:
     def __init__(self, path: Path | str | None = None) -> None:
-        self.path = Path(path or os.environ.get("WEB_BRUSH_DATABASE_PATH") or DEFAULT_BRUSH_DATABASE_PATH).expanduser()
+        self.path = Path(path or resolve_database_path()).expanduser()
         self.lock = threading.RLock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         from .migrations import migrate

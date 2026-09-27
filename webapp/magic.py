@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .settings_schema import resolve_database_path
+
 from .workers import worker_thread
 
 import math
@@ -56,10 +58,7 @@ class MagicService:
     def __init__(self, settings: Any, message_store: Any | None = None, *, state: MagicStateStore | None = None) -> None:
         self.settings = settings
         self.message_store = message_store
-        database_path = str(DEFAULT_BRUSH_DATABASE_PATH)
-        if getattr(settings, "path", None):
-            database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH", database_path)
-        self.state = state or MagicStateStore(database_path)
+        self.state = state or MagicStateStore(resolve_database_path(getattr(settings, "path", None)))
         self._thread = None
         self._run_lock = threading.Lock()
         self.runtime = MagicRuntime(settings, self.state, message_store,

@@ -19,6 +19,11 @@ ACCOUNT_CACHE_INTERVAL_SECONDS = 60
 ACCOUNT_INFO_RETRY_COUNT = 3
 ACCOUNT_INFO_RETRY_DELAY_SECONDS = 1
 
+
+def resolve_database_path(settings_path: Path | str | None = None) -> Path:
+    settings = Path(settings_path or os.environ.get("WEB_SETTINGS_PATH") or DEFAULT_SETTINGS_PATH)
+    return Path(os.environ.get("WEB_BRUSH_DATABASE_PATH") or settings.with_name("brush_state.sqlite3")).expanduser()
+
 SECRET_KEYS = frozenset({
     "qbit_username",
     "qbit_password",
