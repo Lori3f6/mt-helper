@@ -10,14 +10,14 @@ else
 fi
 for candidate in "${PYTHON_CANDIDATES[@]}"; do
   candidate_path="$(command -v "$candidate" 2>/dev/null || true)"
-  if [[ -n "$candidate_path" ]] && "$candidate_path" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+  if [[ -n "$candidate_path" ]] && "$candidate_path" -I -c 'import sqlite3, ssl, sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
     BOOTSTRAP_PYTHON="$candidate_path"
     break
   fi
 done
 
 if [[ -z "$BOOTSTRAP_PYTHON" ]]; then
-  echo "错误：需要 Python 3.11 或更高版本。可用 MT_HELPER_PYTHON=/路径/python 指定解释器。" >&2
+  echo "错误：需要包含 SSL 和 SQLite 的 Python 3.11+。可用 MT_HELPER_PYTHON=/路径/python 指定解释器。" >&2
   exit 1
 fi
 
