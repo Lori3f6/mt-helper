@@ -200,16 +200,18 @@ tr:last-child td { border-bottom: 0; }
 .status-title-group { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .status-title-group strong { color: var(--text); font-size: 14px; }
 .status-title-group .task-meta { margin: 0; }
-.brush-cycle-progress { margin: 0 0 10px; padding: 9px 10px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 5px; }
+.brush-cycle-progress { display: block; width: 100%; margin: 0 0 10px; padding: 9px 10px; color: inherit; font: inherit; text-align: left; cursor: pointer; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 5px; transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease; }
+.brush-cycle-progress:hover { background: var(--surface-hover); border-color: var(--primary); box-shadow: 0 3px 12px rgba(37, 99, 235, .14); transform: translateY(-1px); }
+.brush-cycle-progress:active { transform: translateY(0); }
 .brush-cycle-progress-header, .brush-cycle-next { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .brush-cycle-progress-header { color: var(--muted); font-size: 12px; }
-.brush-candidate-trigger { width: 100%; padding: 0; text-align: left; background: transparent; border: 0; }
+.brush-candidate-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .brush-candidate-trigger:hover #brush-progress-label { color: var(--primary); }
-.brush-candidate-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; border-radius: 3px; }
 #brush-progress-label { min-width: 0; overflow-wrap: anywhere; }
 .brush-candidate-name { display: block; margin-bottom: 5px; }
 #brush-progress-percent { flex: 0 0 auto; color: var(--text); font-variant-numeric: tabular-nums; }
-.brush-progress-track { height: 8px; margin: 6px 0 7px; overflow: hidden; background: var(--progress-track); border-radius: 99px; }
+.brush-progress-track { display: block; height: 8px; margin: 6px 0 7px; overflow: hidden; background: var(--progress-track); border-radius: 99px; transition: height 160ms ease; }
+.brush-cycle-progress:hover .brush-progress-track { height: 10px; }
 .brush-progress-track > span { display: block; width: 0; height: 100%; background: var(--primary); border-radius: inherit; transition: width 250ms ease; }
 .brush-cycle-next { color: var(--muted); font-size: 12px; }
 .brush-cycle-next + .brush-cycle-next { margin-top: 4px; }
@@ -574,7 +576,7 @@ dialog.delete-task-dialog { width: min(520px, calc(100vw - 32px)); }
 @keyframes toast-enter { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
 
 @media (prefers-reduced-motion: reduce) {
-  body::before, .message-panel, .nav-button, .help-popover, .qbit-dashboard-summary::after, :root.theme-transition, :root.theme-transition * { transition-duration: 0.01ms; }
+  body::before, .message-panel, .nav-button, .help-popover, .brush-cycle-progress, .brush-progress-track, .qbit-dashboard-summary::after, :root.theme-transition, :root.theme-transition * { transition-duration: 0.01ms; }
   dialog[open], dialog::backdrop, .auth-login-overlay:not([hidden]), .auth-login-overlay:not([hidden]) .auth-login-card, .toast.show, .error-toast { animation-duration: 0.01ms; }
   .view.active, .task-tab-panel:not([hidden]), .qbit-dashboard[open] .qbit-dashboard-details, .qbit-dashboard:not([open]) .qbit-summary-line { animation-duration: 0.01ms; }
   .task-tab { transition-duration: 0.01ms; }

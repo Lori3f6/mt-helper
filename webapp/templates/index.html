@@ -63,23 +63,23 @@
             </div>
             <span id="brush-count" class="task-meta"></span>
           </div>
-          <div class="brush-cycle-progress">
-            <button class="brush-cycle-progress-header brush-candidate-trigger" id="brush-candidate-trigger" type="button" aria-haspopup="dialog" aria-controls="brush-candidate-dialog" title="查看本轮全部 RSS 候选与添加结果">
+          <button class="brush-cycle-progress brush-candidate-trigger" id="brush-candidate-trigger" type="button" aria-haspopup="dialog" aria-controls="brush-candidate-dialog" title="查看本轮全部 RSS 候选与添加结果">
+            <span class="brush-cycle-progress-header">
               <span id="brush-progress-label">等待读取进度…</span>
               <span id="brush-progress-percent">0%</span>
-            </button>
-            <div id="brush-progress-track" class="brush-progress-track" role="progressbar" aria-label="刷流进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            </span>
+            <span id="brush-progress-track" class="brush-progress-track" role="progressbar" aria-label="刷流进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
               <span id="brush-progress-bar"></span>
-            </div>
-            <div class="brush-cycle-next">
+            </span>
+            <span class="brush-cycle-next">
               <span>本次刷流预计剩余</span>
               <strong id="brush-cycle-eta">—</strong>
-            </div>
-            <div class="brush-cycle-next">
+            </span>
+            <span class="brush-cycle-next">
               <span>距离下次刷流</span>
               <strong id="brush-next-run">—</strong>
-            </div>
-          </div>
+            </span>
+          </button>
           <div class="status-metrics-grid">
             <div><span>已追踪任务</span><strong id="brush-count-val">0 个</strong></div>
             <div><span>磁盘占用</span><strong id="brush-disk-stats">0 B / 0 B</strong></div>
