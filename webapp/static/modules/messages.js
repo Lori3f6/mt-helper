@@ -4,6 +4,7 @@ import { renderDeletionReport } from "./deletion-report.js";
 import { closeDialog, openDialog } from "./dialogs.js";
 import { $, showToast } from "./dom.js";
 import { escapeHtml } from "./format.js";
+import { setPaginationLoading, updatePagination } from "./pagination.js";
 import { state } from "./state.js";
 
 export function errorText(error) {
@@ -99,9 +100,7 @@ export function renderMessages(data) {
   state.messagePages = Number(data.total_pages || 0);
   const total = Number(data.total || 0);
   $("#message-total").textContent = `${total} 条消息`;
-  $("#message-page").textContent = `第 ${state.messagePages ? state.messagePage : 0} / ${state.messagePages} 页`;
-  $("#message-prev").disabled = state.messagePage <= 1;
-  $("#message-next").disabled = !state.messagePages || state.messagePage >= state.messagePages;
+  updatePagination("message", state.messagePage, state.messagePages);
   const list = $("#message-list");
   if (!data.items?.length) {
     list.innerHTML = '<div class="empty">没有符合条件的消息。</div>';
@@ -134,6 +133,7 @@ export async function loadMessages(page = state.messagePage) {
     return;
   }
   state.messagesLoading = true;
+  setPaginationLoading("message", true);
   const list = $("#message-list");
   list.setAttribute("aria-busy", "true");
   list.innerHTML = '<div class="empty">正在加载消息…</div>';
@@ -152,6 +152,7 @@ export async function loadMessages(page = state.messagePage) {
   } finally {
     list.removeAttribute("aria-busy");
     state.messagesLoading = false;
+    setPaginationLoading("message", false);
     if (state.messagesRefreshPending) {
       state.messagesRefreshPending = false;
       if (state.messagePanelOpen) loadMessages(1);

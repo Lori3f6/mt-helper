@@ -2,6 +2,7 @@ import { requestJson } from "./api.js";
 import { $, showNotice, showToast } from "./dom.js";
 import { escapeHtml } from "./format.js";
 import { errorText, notifyErrorToast } from "./messages.js";
+import { setPaginationLoading, updatePagination } from "./pagination.js";
 import { state } from "./state.js";
 import { loadTasks } from "./tasks.js";
 
@@ -32,9 +33,8 @@ export function categoryOptions(selected = "") {
 export function renderSearch(data) {
   state.searchPage = Number(data.page || 1);
   state.searchPages = Number(data.total_pages || 0);
-  $("#search-page").textContent = `第 ${state.searchPages ? state.searchPage : 0} / ${state.searchPages} 页（共 ${data.total || 0} 个）`;
-  $("#search-prev").disabled = state.searchPage <= 1;
-  $("#search-next").disabled = !state.searchPages || state.searchPage >= state.searchPages;
+  updatePagination("search", state.searchPage, state.searchPages);
+  $("#search-total").textContent = `共 ${data.total || 0} 个`;
   const container = $("#search-results");
   if (!data.items || !data.items.length) {
     container.innerHTML = '<div class="empty panel">没有找到结果。</div>';
@@ -57,6 +57,7 @@ export function renderSearch(data) {
 }
 
 export async function loadSearch(page = 1) {
+  setPaginationLoading("search", true);
   showNotice("search-notice", "正在搜索…");
   try {
     const query = new URLSearchParams({ keyword: state.searchKeyword, page: String(Math.max(1, page)) });
@@ -66,6 +67,8 @@ export async function loadSearch(page = 1) {
   } catch (error) {
     showNotice("search-notice", errorText(error), true);
     $("#search-results").innerHTML = '<div class="empty panel">搜索失败，请检查 M-Team 设置。</div>';
+  } finally {
+    setPaginationLoading("search", false);
   }
 }
 

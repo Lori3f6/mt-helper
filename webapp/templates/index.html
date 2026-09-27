@@ -207,11 +207,12 @@
             </div>
             <div class="brush-task-pager" id="brush-task-pager" hidden>
               <label>每页<select id="brush-task-page-size"><option value="5">5 条</option><option value="10" selected>10 条</option><option value="20">20 条</option></select></label>
-              <span id="brush-task-page-info" class="task-meta"></span>
-              <div class="pager-actions">
+              <div class="pager-controls">
                 <button class="button secondary small" id="brush-task-prev" type="button">上一页</button>
+                <span class="page-number-group"><input id="brush-task-page" class="page-number" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="1" aria-label="刷流任务页码" title="回车或移出输入框跳转"> / <span id="brush-task-pages">1</span></span>
                 <button class="button secondary small" id="brush-task-next" type="button">下一页</button>
               </div>
+              <span id="brush-task-page-info" class="task-meta"></span>
             </div>
           </section>
         </div>
@@ -281,7 +282,7 @@
               </div>
               <div class="pager magic-candidate-pager">
                 <button class="button secondary" id="magic-candidate-prev" type="button">上一页</button>
-                <span id="magic-candidate-page">第 0 / 0 页</span>
+                <span class="page-number-group"><input id="magic-candidate-page" class="page-number" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="0" aria-label="刷魔候选页码" title="回车或移出输入框跳转" disabled> / <span id="magic-candidate-pages">0</span></span>
                 <button class="button secondary" id="magic-candidate-next" type="button">下一页</button>
               </div>
             </div>
@@ -357,8 +358,9 @@
       </div>
       <div class="pager">
         <button class="button secondary" id="search-prev">上一页</button>
-        <span id="search-page">第 0 / 0 页</span>
+        <span class="page-number-group"><input id="search-page" class="page-number" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="0" aria-label="搜索结果页码" title="回车或移出输入框跳转" disabled> / <span id="search-pages">0</span></span>
         <button class="button secondary" id="search-next">下一页</button>
+        <span id="search-total" class="task-meta"></span>
       </div>
     </section>
 
@@ -741,7 +743,7 @@
       </div>
       <footer class="message-pager">
         <button class="button secondary small" id="message-prev" type="button">上一页</button>
-        <span id="message-page">第 0 / 0 页</span>
+        <span class="page-number-group"><input id="message-page" class="page-number" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="0" aria-label="通知页码" title="回车或移出输入框跳转" disabled> / <span id="message-pages">0</span></span>
         <button class="button secondary small" id="message-next" type="button">下一页</button>
       </footer>
     </section>

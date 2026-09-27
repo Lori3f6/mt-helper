@@ -5,6 +5,7 @@ import { openDialog } from "./dialogs.js";
 import { $, showNotice, showToast } from "./dom.js";
 import { discountBadge, escapeHtml, formatBytes, formatMagicCount, formatSpeed, scoreText } from "./format.js";
 import { errorText, notifyErrorToast } from "./messages.js";
+import { updatePagination } from "./pagination.js";
 import { TASK_GROUPS, state } from "./state.js";
 
 export function replacementMeta(task) {
@@ -106,10 +107,9 @@ export function renderTaskGroup(bodySelector, items, sortState, table = "brush")
     if (pager) {
       pager.hidden = ordered.length === 0;
       $("#brush-task-page-info").textContent = ordered.length
-        ? `${state.brushTaskPage}/${pages} · ${ordered.length} 个任务`
+        ? `共 ${ordered.length} 个任务`
         : "暂无任务";
-      $("#brush-task-prev").disabled = state.brushTaskPage <= 1;
-      $("#brush-task-next").disabled = state.brushTaskPage >= pages;
+      updatePagination("brush-task", state.brushTaskPage, ordered.length ? pages : 0);
       $("#brush-task-page-size").value = String(pageSize);
     }
   }

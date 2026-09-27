@@ -3,6 +3,7 @@ import { nextServiceToggleAction, renderServiceToggle } from "./controls.js";
 import { $, showToast } from "./dom.js";
 import { discountTag, escapeHtml, formatBytes, formatMagicCount, formatSeedingWeeks, magicNumber } from "./format.js";
 import { errorText, notifyErrorToast } from "./messages.js";
+import { updatePagination } from "./pagination.js";
 import { state } from "./state.js";
 
 export function magicStateLabel(value) {
@@ -42,14 +43,7 @@ export function renderMagicCandidatePage() {
   const start = (state.magicCandidatePage - 1) * pageSize;
   const items = ordered.slice(start, start + pageSize);
   if (count) count.textContent = `可用候选 ${ordered.length} 个`;
-  const pageLabel = $("#magic-candidate-page");
-  if (pageLabel) {
-    pageLabel.textContent = `第 ${state.magicCandidatePages ? state.magicCandidatePage : 0} / ${state.magicCandidatePages} 页`;
-  }
-  const previous = $("#magic-candidate-prev");
-  const next = $("#magic-candidate-next");
-  if (previous) previous.disabled = state.magicCandidatePage <= 1;
-  if (next) next.disabled = !state.magicCandidatePages || state.magicCandidatePage >= state.magicCandidatePages;
+  updatePagination("magic-candidate", state.magicCandidatePage, state.magicCandidatePages);
   if (!items.length) {
     body.innerHTML = '<tr><td colspan="9" class="empty">暂无候选。</td></tr>';
     return;
