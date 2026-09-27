@@ -1,6 +1,7 @@
 import { requestJson } from "./api.js";
 import { renderCycleReport } from "./cycle-report.js";
 import { renderDeletionReport } from "./deletion-report.js";
+import { closeDialog, openDialog } from "./dialogs.js";
 import { $, showToast } from "./dom.js";
 import { escapeHtml } from "./format.js";
 import { state } from "./state.js";
@@ -237,8 +238,7 @@ export async function openMessageDetail(messageId) {
     $("#message-detail-stack").hidden = !stack;
     $("#message-copy-stack").disabled = !stack;
     const dialog = $("#message-detail-dialog");
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.hidden = false;
+    openDialog(dialog);
   } catch (_error) {
     showToast("无法读取消息详情");
   }
@@ -246,8 +246,7 @@ export async function openMessageDetail(messageId) {
 
 export function closeMessageDetail() {
   const dialog = $("#message-detail-dialog");
-  if (dialog.open && typeof dialog.close === "function") dialog.close();
-  else dialog.hidden = true;
+  closeDialog(dialog);
 }
 
 export async function copyMessageStack() {

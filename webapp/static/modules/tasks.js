@@ -1,6 +1,7 @@
 import { loadMTeamInfo } from "./account.js";
 import { requestJson } from "./api.js";
 import { renderCycleReport } from "./cycle-report.js";
+import { openDialog } from "./dialogs.js";
 import { $, showNotice, showToast } from "./dom.js";
 import { discountBadge, escapeHtml, formatBytes, formatMagicCount, formatSpeed, scoreText } from "./format.js";
 import { errorText, notifyErrorToast } from "./messages.js";
@@ -300,12 +301,16 @@ export async function reannounceTasks(hashes, button = null) {
 
 export async function deleteTask(button) {
   const hash = button.dataset.hash;
-  let deleteFiles = false;
-  if (window.confirm("是否同时删除任务和文件？\n点击“确定”将删除文件。")) {
-    deleteFiles = true;
-  } else if (!window.confirm("改为仅删除任务并保留文件？")) {
-    return;
-  }
+  const dialog = $("#delete-task-dialog");
+  if (dialog.open || dialog.hasAttribute("open")) return;
+  const task = Object.values(state.taskItems).flat().find(item => item.hash === hash);
+  $("#delete-task-name").textContent = task?.name || hash;
+  const choice = new Promise(resolve => dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true }));
+  openDialog(dialog);
+  const action = await choice;
+  if (!["task", "files"].includes(action)) return;
+  const deleteFiles = action === "files";
+  button.disabled = true;
   try {
     await requestJson(`/api/tasks/${encodeURIComponent(hash)}`, {
       method: "DELETE",
@@ -315,5 +320,7 @@ export async function deleteTask(button) {
     await loadTasks();
   } catch (error) {
     notifyErrorToast(error);
+  } finally {
+    button.disabled = false;
   }
 }

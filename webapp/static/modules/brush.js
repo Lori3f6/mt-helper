@@ -1,6 +1,7 @@
 import { requestJson } from "./api.js";
 import { nextServiceToggleAction, renderServiceToggle } from "./controls.js";
 import { renderCandidateJudgment, renderCycleReport } from "./cycle-report.js";
+import { closeDialog, openDialog } from "./dialogs.js";
 import { $, setTestResult, showToast } from "./dom.js";
 import { escapeHtml, formatDuration } from "./format.js";
 import { errorText, notifyErrorToast } from "./messages.js";
@@ -158,16 +159,14 @@ export function renderBrushCandidateDialog() {
 
 export function openBrushCandidateDialog() {
   const dialog = $("#brush-candidate-dialog");
-  if (typeof dialog.showModal === "function") dialog.showModal();
-  else dialog.setAttribute("open", "");
+  openDialog(dialog);
   renderBrushCandidateDialog();
   loadTasks();
 }
 
 export function closeBrushCandidateDialog() {
   const dialog = $("#brush-candidate-dialog");
-  if (typeof dialog.close === "function") dialog.close();
-  else dialog.removeAttribute("open");
+  closeDialog(dialog);
 }
 
 export async function toggleBrush() {

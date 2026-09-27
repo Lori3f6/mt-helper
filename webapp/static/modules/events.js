@@ -153,9 +153,6 @@ export function bindEvents() {
   $("#brush-candidate-trigger").addEventListener("click", openBrushCandidateDialog);
   $("#brush-candidate-close").addEventListener("click", closeBrushCandidateDialog);
   $("#brush-candidate-done").addEventListener("click", closeBrushCandidateDialog);
-  $("#brush-candidate-dialog").addEventListener("click", (event) => {
-    if (event.target === event.currentTarget) closeBrushCandidateDialog();
-  });
   document.querySelectorAll(".nav-button").forEach((button) => {
     button.addEventListener("click", () => switchView(button.dataset.view));
   });
@@ -195,6 +192,7 @@ export function bindEvents() {
   $("#refresh-magic").addEventListener("click", refreshMagic);
   $("#add-manual-magic").addEventListener("click", addManualMagic);
   $("#magic-manual-cancel").addEventListener("click", closeManualPreview);
+  $("#magic-manual-dialog").addEventListener("close", () => { state.magicManualPreview = null; });
   $("#magic-manual-confirm").addEventListener("click", () => {
     if (state.magicManualPreview) submitManualMagic(state.magicManualPreview, "keep");
   });

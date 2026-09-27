@@ -1,4 +1,5 @@
 import { requestJson } from "./api.js";
+import { closeDialog, openDialog } from "./dialogs.js";
 import { $, showToast } from "./dom.js";
 import { magicNumber } from "./format.js";
 import { loadMagicStatus } from "./magic.js";
@@ -46,15 +47,13 @@ export function openManualPreview(preview) {
   $("#magic-manual-cleanup").hidden = !options.includes("cleanup");
   $("#magic-manual-expand").hidden = !options.includes("expand");
   if (preview.status === "ready") $("#magic-manual-cleanup").hidden = true;
-  if (typeof dialog.showModal === "function") dialog.showModal();
-  else dialog.hidden = false;
+  openDialog(dialog);
 }
 
 export function closeManualPreview() {
   const dialog = $("#magic-manual-dialog");
   state.magicManualPreview = null;
-  if (dialog.open && typeof dialog.close === "function") dialog.close();
-  else dialog.hidden = true;
+  closeDialog(dialog);
 }
 
 export async function submitManualMagic(preview, mode) {

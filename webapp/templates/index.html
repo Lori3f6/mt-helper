@@ -692,8 +692,8 @@
 
   </main>
 
-  <dialog id="magic-manual-dialog" class="magic-manual-dialog">
-    <h3>确认添加刷魔任务</h3>
+  <dialog id="magic-manual-dialog" class="magic-manual-dialog" aria-labelledby="magic-manual-title">
+    <h3 id="magic-manual-title">确认添加刷魔任务</h3>
     <div id="magic-manual-preview" class="magic-manual-preview"></div>
     <div class="dialog-actions">
       <button class="button secondary" id="magic-manual-cancel" type="button">取消</button>
@@ -747,7 +747,7 @@
     </section>
   </div>
 
-  <dialog id="message-detail-dialog" class="message-detail-dialog">
+  <dialog id="message-detail-dialog" class="message-detail-dialog" aria-labelledby="message-detail-title">
     <div class="message-detail-header">
       <div><p id="message-detail-meta" class="task-meta"></p><h2 id="message-detail-title">消息详情</h2></div>
       <button class="button secondary small" id="message-detail-close" type="button" aria-label="关闭消息详情">关闭</button>
@@ -761,6 +761,16 @@
     <div class="dialog-actions">
       <button class="button secondary" id="message-copy-stack" type="button" disabled>复制错误堆栈</button>
       <button class="button primary" id="message-detail-done" type="button">完成</button>
+    </div>
+  </dialog>
+
+  <dialog id="delete-task-dialog" class="delete-task-dialog" aria-labelledby="delete-task-title" aria-describedby="delete-task-name">
+    <h2 id="delete-task-title">删除任务</h2>
+    <p id="delete-task-name" class="message-detail-message"></p>
+    <div class="dialog-actions">
+      <button class="button secondary" type="button" data-dialog-close="" autofocus>取消</button>
+      <button class="button secondary" type="button" data-dialog-close="task">仅删除任务</button>
+      <button class="button danger" type="button" data-dialog-close="files">删除任务和文件</button>
     </div>
   </dialog>
 
