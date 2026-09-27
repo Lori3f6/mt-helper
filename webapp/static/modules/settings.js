@@ -13,7 +13,8 @@ export const CONNECTION_SETTING_FIELDS = [
 
 export const BRUSH_SETTING_FIELDS = [
   "brush_enabled", "brush_interval_seconds", "brush_category", "brush_tags",
-  "brush_candidate_reject_cache_minutes", "brush_rss_cache_reset_daily", "brush_check_tracker_status",
+  "brush_candidate_reject_cache_minutes", "brush_rss_cache_reset_daily", "brush_rss_cache_reset_on_start",
+  "brush_check_tracker_status",
   "brush_min_torrent_size_gb", "brush_max_torrent_size_gb",
   "brush_seed_publish_before_hours",
   "brush_downloaders_to_seeders_ratio",
