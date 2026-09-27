@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mt-helper-web"
+dynamic = ["version"]
+description = "M-Team and qBittorrent automation with a local web interface"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["webauthn==3.0.0"]
+
+[project.scripts]
+mt-helper = "webapp.cli:main"
+mt-helper-web = "webapp.server:main"
+
+[tool.setuptools.dynamic]
+version = {file = "VERSION"}
+
+[tool.setuptools.packages.find]
+include = ["webapp*"]
+
+[tool.setuptools.package-data]
+webapp = ["static/*.js", "static/*.css", "static/modules/*.js", "templates/*.html"]

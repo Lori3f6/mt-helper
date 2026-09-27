@@ -10,7 +10,7 @@ mt-helper 是面向自托管环境的 M-Team 与 qBittorrent 管理工具。当�
 - **账号与 Seedbox 提醒**：读取账号资料和活动客户端；发现 Seedbox 时可在首页提示，并可选择暂停全部任务或通过 Bark 推送通知。账号信息请求失败后会静默重试，再记录通知；Bark 可单独推送该类失败，也可发送测试消息。
 - **自动 reannounce**：可选检测刚加入且停滞的任务，按可调间隔重试；任务开始下载、peer 增长未达门槛或达到尝试上限时停止。此功能默认关闭。
 - **网页体验与访问控制**：支持日夜主题、通知中心、可选网页登录验证、通行密钥、服务 API key 和按子网限制访问。
-- **独立脚本**：仓库还包含 Telegram Bot、RSS 通知、命令行刷流、qBittorrent 清理、空间回收、错误任务恢复和速度调整工具。
+- **命令行与可选工具**：CLI 可控制正在运行的服务；Telegram Bot、RSS 通知和 qBittorrent 运维工具使用独立入口。
 
 Bark 的 Seedbox 通知已实现；刷流失败和下载完成两类 Bark 开关目前显示为未完成并保持禁用。网页服务不需要 Telegram Bot 才能运行；Telegram 相关脚本是独立组件。
 
@@ -64,7 +64,7 @@ Docker 容器使用主机网络，服务默认端口为 8765。容器连接 qBit
 - <code>web_auth.json</code>：启用网页登录验证时的密码校验信息、API key 摘要和通行密钥公钥资料。
 - <code>brush_state.sqlite3</code>：刷流、刷魔、通知和任务历史等状态。
 
-请备份整个 <code>data/</code> 目录，并限制其文件访问权限。可通过环境变量 <code>WEB_SETTINGS_PATH</code> 和 <code>WEB_BRUSH_DATABASE_PATH</code> 将设置文件和 SQLite 数据库放到其他位置。
+使用 `python -m webapp backup --destination /path/to/new-backup` 备份设置、认证与数据库；此命令支持正在运行的 SQLite/WAL 数据库。可通过环境变量 <code>WEB_SETTINGS_PATH</code> 和 <code>WEB_BRUSH_DATABASE_PATH</code> 指定位置；仅指定设置路径时，数据库默认与设置文件放在同一目录。
 
 端口可通过 <code>WEB_PORT</code> 或启动参数 <code>--port</code> 指定；监听地址可通过 <code>--host</code> 指定。页面保存的监听地址在重启服务后生效。启用访问限制时，可在网页服务设置中填写 IPv4/IPv6 子网范围。
 
@@ -74,12 +74,31 @@ Docker 容器使用主机网络，服务默认端口为 8765。容器连接 qBit
 
 不要提交或分享 <code>data/</code> 目录，其中可能包含 qBittorrent 密码、M-Team API Key、身份验证材料和运行记录。网页端会遮蔽已保存的连接凭据，不会在普通设置响应中回显完整秘密。
 
+## 命令行控制与旧入口迁移
+
+网页服务运行后，可使用以下命令；安装 `python -m pip install .` 后也可使用 `mt-helper` 命令。
+
+```sh
+python -m webapp brush status
+python -m webapp brush start
+python -m webapp brush stop
+python -m webapp brush run
+python -m webapp magic status
+python -m webapp tasks reannounce TORRENT_HASH
+```
+
+CLI 通过网页 API 控制现有调度器。服务地址可用 `--url` 或 `MT_HELPER_URL` 设置；启用认证后，使用 `MT_HELPER_API_KEY` 或 `--api-key-file` 提供服务 API key。
+
+`loop_brush.sh`、`start_brush.sh` 已停用，调用时会提示迁移并以状态码 2 退出；原 `mteam/brush.py` 实现已移除。请移除旧 cron/systemd 调度项，在网页配置刷流、保种、空间规则和自动 reannounce。同一数据目录只允许一个服务进程。
+
+升级保留现有设置、SQLite 表和消息编号。旧 CLI 的 JSON 状态不会自动导入；需要迁移时，停服后显式执行 `python -m webapp import-legacy --source /path/to/brush_data.json`，再启动服务。
+
 ## 仓库组件
 
 | 路径 | 内容 |
 | --- | --- |
 | <code>webapp/</code> | 网页服务、前端、qBittorrent 与 M-Team 驱动，以及刷流/刷魔后台任务。 |
-| <code>mteam/</code> | 命令行刷流和 M-Team RSS 监控脚本。 |
+| <code>mteam/</code> | M-Team RSS 监控脚本；旧刷流状态可显式迁移。 |
 | <code>qbittorrent/</code> | qBittorrent 清理、限速、错误任务恢复和空间回收工具。 |
 | <code>telegram/</code> | Telegram Bot 与 RSS/新闻通知脚本。 |
 | <code>start_web.sh</code> | 启动网页服务。 |
