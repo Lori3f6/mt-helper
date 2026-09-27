@@ -1,6 +1,6 @@
 # mt-helper
 
-mt-helper 是面向自托管环境的 M-Team 与 qBittorrent 管理工具。当前主要使用方式是本地网页服务：在浏览器里查看和管理任务、搜索 M-Team 种子，并按设置运行刷流或刷魔任务。仓库也保留独立的 RSS、Telegram 和 qBittorrent 运维脚本。
+mt-helper 是面向自托管环境的 M-Team 与 qBittorrent 管理工具。当前主要使用方式是本地网页服务：在浏览器里查看和管理任务、搜索 M-Team 种子，并按设置运行刷流或刷魔任务。尚未迁入新版的 Telegram、RSS 通知和运维工具保存在 `archive/legacy/`。
 
 ## 功能
 
@@ -10,16 +10,18 @@ mt-helper 是面向自托管环境的 M-Team 与 qBittorrent 管理工具。当�
 - **账号与 Seedbox 提醒**：读取账号资料和活动客户端；发现 Seedbox 时可在首页提示，并可选择暂停全部任务或通过 Bark 推送通知。账号信息请求失败后会静默重试，再记录通知；Bark 可单独推送该类失败，也可发送测试消息。
 - **自动 reannounce**：可选检测刚加入且停滞的任务，按可调间隔重试；任务开始下载、peer 增长未达门槛或达到尝试上限时停止。此功能默认关闭。
 - **网页体验与访问控制**：支持日夜主题、通知中心、可选网页登录验证、通行密钥、服务 API key 和按子网限制访问。
-- **命令行与可选工具**：CLI 可控制正在运行的服务；Telegram Bot、RSS 通知和 qBittorrent 运维工具使用独立入口。
+- **命令行管理**：CLI 控制正在运行的服务，提供数据备份与旧状态导入。
 
-Bark 的 Seedbox 通知已实现；刷流失败和下载完成两类 Bark 开关目前显示为未完成并保持禁用。网页服务不需要 Telegram Bot 才能运行；Telegram 相关脚本是独立组件。
+Bark 的 Seedbox 通知已实现；刷流失败和下载完成两类 Bark 开关目前显示为未完成并保持禁用。网页服务不需要 Telegram Bot 才能运行；Telegram 等旧功能目前仅归档，后续计划见 [MILESTONES.md](MILESTONES.md)。
 
 ## 启动网页服务
+
+0.4.0 当前在 `anchey-dev`，对 `main` 的 PR 仍为 draft。完整安装、旧版升级、Docker 与 systemd 步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
 
 需要 Python 3.11 或更高版本。Linux/macOS 可在仓库根目录运行：
 
 ~~~sh
-git clone https://github.com/Lori3f6/mt-helper.git
+git clone --branch anchey-dev --single-branch https://github.com/Lori3f6/mt-helper.git
 cd mt-helper
 python3 -m venv .venv
 source .venv/bin/activate
@@ -45,7 +47,7 @@ docker run -d --name mt-helper-web --restart unless-stopped \
   --network host -v "$PWD/data:/app/data" mt-helper-web
 ~~~
 
-Docker 容器使用主机网络，服务默认端口为 8765。容器连接 qBittorrent 时，请在网页的连接设置中填写容器能访问到的地址；容器内的 <code>localhost</code> 指向容器本身。
+Docker 容器使用主机网络，服务默认端口为 8765。容器连接 qBittorrent 时，请在网页的连接设置中填写容器能访问到的地址；在这里的 Linux host 网络模式下，<code>127.0.0.1</code> 可以访问宿主机服务。
 
 ## 首次配置
 
@@ -98,12 +100,10 @@ CLI 通过网页 API 控制现有调度器。服务地址可用 `--url` 或 `MT_
 | 路径 | 内容 |
 | --- | --- |
 | <code>webapp/</code> | 网页服务、前端、qBittorrent 与 M-Team 驱动，以及刷流/刷魔后台任务。 |
-| <code>mteam/</code> | M-Team RSS 监控脚本；旧刷流状态可显式迁移。 |
-| <code>qbittorrent/</code> | qBittorrent 清理、限速、错误任务恢复和空间回收工具。 |
-| <code>telegram/</code> | Telegram Bot 与 RSS/新闻通知脚本。 |
+| <code>archive/legacy/</code> | 尚未迁入新版的旧功能参考代码，不参与安装、启动或发布。 |
 | <code>start_web.sh</code> | 启动网页服务。 |
 | <code>build_web_release.sh</code> | 打包独立网页发布版。 |
 | <code>requirements-web.txt</code> | 网页发布版依赖，包含通行密钥所需的 WebAuthn 库。 |
-| <code>requirements.txt</code> | 独立脚本所需的 Python 依赖。 |
+| <code>MILESTONES.md</code> | 新版功能迁移与后续里程碑待办。 |
 
 更多网页发布和数据目录说明见 [README_WEB.md](README_WEB.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)，详细模块说明见 [PROJECT_COMPONENTS.md](PROJECT_COMPONENTS.md)，旧入口与数据升级见 [MIGRATION.md](MIGRATION.md)。

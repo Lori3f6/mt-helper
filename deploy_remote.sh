@@ -66,7 +66,13 @@ with ProcessLease(os.environ["WEB_BRUSH_DATABASE_PATH"]):
     # the exact files for rollback without leaving runnable scripts at old paths.
     retired = target / f"retired_code_{stamp}"
     for relative in ("start_brush.sh", "loop_brush.sh", "mteam/brush.py",
-                     "telegram/mt_helper_bak.py"):
+                     "telegram/mt_helper_bak.py", "reannounce.py",
+                     "qbittorrent/tasks_cleanup.py", "qbittorrent/run_tasks_cleanup.sh",
+                     "telegram/mt_helper.py", "telegram/daily_news_dayu.py",
+                     "mteam/rss_monitor.py", "qbittorrent/speeds_set_download.py",
+                     "qbittorrent/speeds_set_upload.py", "qbittorrent/speeds_set_manual.py",
+                     "qbittorrent/qbit_error_autostart.py",
+                     "qbittorrent/qbittorrent_space_reclaimer.py", "requirements.txt"):
         source = target / relative
         if source.is_file() and source.resolve().is_relative_to(target):
             retired.mkdir(mode=0o700, exist_ok=True)

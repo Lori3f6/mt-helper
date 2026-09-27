@@ -25,6 +25,7 @@ cp "$PROJECT_ROOT/start_web.sh" "$PROJECT_ROOT/README_WEB.md" \
   "$PROJECT_ROOT/requirements-web.txt" "$PROJECT_ROOT/pyproject.toml" \
   "$PROJECT_ROOT/README.md" "$PROJECT_ROOT/CHANGELOG.md" \
   "$PROJECT_ROOT/PROJECT_COMPONENTS.md" "$PROJECT_ROOT/MIGRATION.md" \
+  "$PROJECT_ROOT/DEPLOYMENT.md" "$PROJECT_ROOT/MILESTONES.md" \
   "$PROJECT_ROOT/Dockerfile" "$PROJECT_ROOT/docker-compose.yml" "$PACKAGE_PATH/"
 printf '%s\n' "$VERSION" > "$PACKAGE_PATH/VERSION"
 cp "$PROJECT_ROOT/Dockerfile" "$PROJECT_ROOT/docker-compose.yml" "$PROJECT_ROOT/deploy_remote.sh" "$DIST_PATH/"
@@ -37,7 +38,7 @@ ARCHIVE_PATH="$DIST_PATH/$PACKAGE_NAME.tar.gz"
 CHECKSUM_PATH="$ARCHIVE_PATH.sha256"
 rm -f "$ARCHIVE_PATH" "$CHECKSUM_PATH"
 tar -C "$STAGE_PATH" -czf "$ARCHIVE_PATH" "$PACKAGE_NAME"
-(cd "$PROJECT_ROOT" && sha256sum "dist/$(basename "$ARCHIVE_PATH")" > "dist/$(basename "$CHECKSUM_PATH")")
+(cd "$DIST_PATH" && sha256sum "$(basename "$ARCHIVE_PATH")" > "$(basename "$CHECKSUM_PATH")")
 
 echo "已生成：$ARCHIVE_PATH"
 echo "校验文件：$CHECKSUM_PATH"

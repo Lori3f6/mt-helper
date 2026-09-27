@@ -4,6 +4,8 @@
 
 ## 启动
 
+首次部署先创建 Python 虚拟环境并安装 `requirements-web.txt`。新安装、旧版升级、Docker 和 systemd 的完整步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
+
 Linux 或 macOS 在发布版目录执行：
 
 ```bash
