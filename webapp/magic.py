@@ -65,13 +65,13 @@ class MagicStopped(Exception):
 class MagicService:
     """Run magic farming independently of the brush service."""
 
-    def __init__(self, settings: Any, message_store: Any | None = None) -> None:
+    def __init__(self, settings: Any, message_store: Any | None = None, *, state: MagicStateStore | None = None) -> None:
         self.settings = settings
         self.message_store = message_store
         database_path = str(DEFAULT_BRUSH_DATABASE_PATH)
         if getattr(settings, "path", None):
             database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH", database_path)
-        self.state = MagicStateStore(database_path)
+        self.state = state or MagicStateStore(database_path)
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._wake = threading.Event()

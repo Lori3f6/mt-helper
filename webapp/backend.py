@@ -32,6 +32,10 @@ from .errors import ApiError, WebAppError
 
 from .brush import BrushService
 from .magic import MagicService
+from .storage.database import Database
+from .storage.brush import BrushStateStore
+from .storage.magic import MagicStateStore
+from .storage.messages import MessageStore
 from .settings import SettingsStore
 from .settings_schema import (
     PROJECT_ROOT, DEFAULT_DATA_PATH, DEFAULT_SETTINGS_PATH, DEFAULT_BRUSH_DATABASE_PATH,
@@ -45,10 +49,12 @@ from .formatting import to_int, format_bytes, format_discount, make_torrent_name
 class WebBackend:
     """Application-level operations exposed by the HTTP API."""
 
-    def __init__(self, settings: SettingsStore | None = None) -> None:
+    def __init__(self, settings: SettingsStore | None = None, *, database: Database | None = None) -> None:
         self.settings = settings or SettingsStore()
-        self.brush = BrushService(self.settings)
-        self.magic = MagicService(self.settings, message_store=self.brush.state)
+        self.database = database or Database(os.environ.get("WEB_BRUSH_DATABASE_PATH") or self.settings.path.parent / "brush_state.sqlite3")
+        self.message_store = MessageStore(self.database)
+        self.brush = BrushService(self.settings, state=BrushStateStore(database=self.database))
+        self.magic = MagicService(self.settings, message_store=self.message_store, state=MagicStateStore(database=self.database))
         self._account_cache_lock = threading.RLock()
         self._account_refresh_lock = threading.Lock()
         self._account_refresh_stop = threading.Event()
@@ -389,22 +395,22 @@ class WebBackend:
             values.get("brush_log_retention_days", 30),
         ) or 0))
         self.brush.state.purge_logs(retention_days)
-        return self.brush.state.messages(page, page_size, severity)
+        return self.message_store.messages(page, page_size, severity)
 
     def message(self, message_id: int) -> dict[str, Any]:
-        result = self.brush.state.message(message_id)
+        result = self.message_store.message(message_id)
         if result is None:
             raise WebAppError("消息不存在", 404)
         return result
 
     def messages_after(self, message_id: int) -> list[dict[str, Any]]:
-        return self.brush.state.messages_after(message_id)
+        return self.message_store.messages_after(message_id)
 
     def latest_message_id(self) -> int:
-        return self.brush.state.latest_message_id()
+        return self.message_store.latest_message_id()
 
     def record_message(self, **values: Any) -> int:
-        return self.brush.state.record_message(**values)
+        return self.message_store.record_message(**values)
 
     def _record_info_message(
         self,
