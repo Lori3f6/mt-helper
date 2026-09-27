@@ -494,9 +494,9 @@ class BrushCycle:
                 ratio = leechers / seeders
                 if ratio < ratio_limit:
                     reasons.append(
-                        f"下载比例不足（{swarm_reason}；下载/做种 {ratio:g} < {ratio_limit:g}）"
+                        f"下载比例不足（{swarm_reason}；下载/做种 {ratio:.3f} < {ratio_limit:g}）"
                     )
-                swarm_reason += f"，下载/做种 {ratio:g}（要求 ≥ {ratio_limit:g}）"
+                swarm_reason += f"，下载/做种 {ratio:.3f}（要求 ≥ {ratio_limit:g}）"
             else:
                 swarm_reason += "，零做种免检下载比例"
 

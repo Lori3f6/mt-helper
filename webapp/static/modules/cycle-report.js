@@ -15,6 +15,9 @@ function candidateInfo(item) {
   if (result === "not_qualified" && ["已经在 qBittorrent 任务列表", "已经加入刷流"].includes(reason)) result = "existing";
   const legacyCache = reason.match(/^缓存判定（([\s\S]*)）$/);
   if (legacyCache) reason = legacyCache[1];
+  // Cached judgments and historical notifications may use the old precision.
+  reason = reason.replace(/下载\/做种 (\d+(?:\.\d+)?(?:e[+-]?\d+)?)/g, (match, value) =>
+    Number.isFinite(Number(value)) ? `下载/做种 ${Number(value).toFixed(3)}` : match);
   const qualified = result === "existing" ? null
     : typeof item.qualified === "boolean" ? item.qualified
       : ["qualified", "adding", "added"].includes(result) ? true
