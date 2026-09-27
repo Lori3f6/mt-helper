@@ -11,7 +11,7 @@
     uploading: "上传中",
     pausedUP: "已暂停（做种）",
     queuedUP: "排队做种",
-    stalledUP: "Stall",
+    stalledUP: "做种",
     checkingUP: "校验中（做种）",
     forcedUP: "强制做种",
     allocating: "分配空间",
