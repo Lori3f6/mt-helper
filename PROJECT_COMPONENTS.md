@@ -74,6 +74,8 @@ flowchart TD
 
 `dashboard.js` 管理任务标签页和键盘导航；`cycle-report.js` 为 RSS 实时弹窗和通知详情提供已添加、未添加、已存在三组列表，并与首页进度共用判定标签。后台 `brushing/cycle.py` 按 RSS 顺序逐项筛选，合格即添加并更新空间与任务数量；`brushing/report.py` 记录完整候选状态、是否合格及是否命中缓存，通过状态流提供运行中快照，并在周期结束时写入通知 payload；通知列表和通知增量流省略完整报告，详情按需读取。
 
+`brushing/task_details.py` 为 RSS 已存在任务和删除通知提供共用的数据快照；`rss-task-details.js` 展示已有任务进度、添加时间与流量，实时弹窗叠加首页已读取的任务数据，历史通知保持当轮快照。`storage/brush.py` 将 RSS 判定缓存的规则版本与 GMT+8 清理日期写入 `brush_meta`，按设置在当天首次请求前原子清空缓存；跨午夜时重新检查日期，重启后复用清理标记。
+
 `brushing/deletion_report.py` 从保种检查已读取的 qBittorrent 任务中提取删除前快照，不额外请求客户端；删除成功后，`storage/brush_history.py` 将快照随通知原子写入。`deletion-report.js` 展示基本信息、流量和 Peer/Seeder 明细，区分连接数与 Tracker 总数。完整快照仅随通知详情返回；缺失字段保留为空，旧记录不回填推测数据。
 
 ## 分发与可选工具
