@@ -1,0 +1,327 @@
+import { requestJson } from "./api.js";
+import { $, showToast } from "./dom.js";
+import { escapeHtml } from "./format.js";
+import { loadMessages } from "./messages.js";
+import { hideSecretField } from "./settings.js";
+import { state } from "./state.js";
+import { connectStatusEvents, disconnectStatusEvents } from "./streams.js";
+
+let startApp = async () => {};
+export function configureAuth({ onAuthenticated }) { startApp = onAuthenticated; }
+
+export function setAuthTokens(tokens) {
+  state.auth.apiKey = tokens.api_key || "";
+  state.auth.csrfToken = tokens.csrf_token || "";
+  state.auth.authenticated = true;
+  state.auth.enabled = true;
+  $("#auth-login-overlay").hidden = true;
+  $("#logout-button").hidden = false;
+  disconnectStatusEvents();
+  connectStatusEvents();
+  if (state.messagePanelOpen) loadMessages(1);
+}
+
+export function showAuthLogin(note = "请输入用户名和密码。", isError = false) {
+  const overlay = $("#auth-login-overlay");
+  overlay.hidden = false;
+  $("#auth-login-note").textContent = note;
+  $("#auth-login-error").textContent = isError ? note : "";
+  $("#logout-button").hidden = true;
+  const canPasskey = state.auth.status.has_passkeys
+    && state.auth.status.webauthn_available
+    && window.isSecureContext
+    && Boolean(navigator.credentials?.get);
+  $("#auth-passkey-login").hidden = !canPasskey;
+}
+
+export async function submitPasswordLogin(event) {
+  event?.preventDefault();
+  const username = $("#auth-login-username").value.trim();
+  const passwordField = $("#auth-login-password");
+  const password = passwordField.value;
+  $("#auth-login-error").textContent = "正在验证…";
+  try {
+    const result = await requestJson("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    });
+    state.auth.status.enabled = true;
+    setAuthTokens(result);
+    $("#auth-login-error").textContent = "";
+    await startApp();
+  } catch (error) {
+    const suffix = error.status === 429 ? `（请等待 ${error.retryAfter || 30} 秒）` : "";
+    $("#auth-login-error").textContent = `${error.message}${suffix}`;
+  } finally {
+    passwordField.value = "";
+    hideSecretField(passwordField);
+  }
+}
+
+export async function submitPasskeyLogin() {
+  const username = $("#auth-login-username").value.trim();
+  if (!username) {
+    $("#auth-login-error").textContent = "请先填写用户名。";
+    return;
+  }
+  if (!window.isSecureContext || !navigator.credentials?.get) {
+    $("#auth-login-error").textContent = "通行密钥登录需要 HTTPS 或 localhost 安全上下文。";
+    return;
+  }
+  try {
+    $("#auth-login-error").textContent = "正在等待通行密钥…";
+    const result = await requestJson("/api/auth/passkeys/login/options", {
+      method: "POST",
+      body: JSON.stringify({ username }),
+    });
+    const options = result.options;
+    options.challenge = base64UrlToBuffer(options.challenge);
+    for (const item of options.allowCredentials || []) {
+      item.id = base64UrlToBuffer(item.id);
+    }
+    const credential = await navigator.credentials.get({ publicKey: options });
+    const session = await requestJson("/api/auth/passkeys/login/verify", {
+      method: "POST",
+      body: JSON.stringify({ credential: serializeAssertion(credential) }),
+    });
+    setAuthTokens(session);
+    await startApp();
+  } catch (error) {
+    $("#auth-login-error").textContent = error.message || "通行密钥登录失败。";
+  }
+}
+
+export async function logout() {
+  try {
+    await requestJson("/api/auth/logout", { method: "POST", body: "{}" });
+  } catch (_error) {
+    // Clearing the local browser key is sufficient if the session already expired.
+  }
+  state.auth.apiKey = "";
+  state.auth.csrfToken = "";
+  state.auth.authenticated = false;
+  disconnectStatusEvents();
+  showAuthLogin("已退出登录。", false);
+}
+
+export async function loadAuthSettings() {
+  try {
+    const settings = await requestJson("/api/auth/settings");
+    const form = $("#auth-settings-form");
+    form.elements.namedItem("enabled").checked = settings.enabled === true;
+    form.elements.namedItem("username").value = settings.username || "";
+    form.elements.namedItem("password").value = "";
+    hideSecretField(form.elements.namedItem("username"));
+    hideSecretField(form.elements.namedItem("password"));
+    form.elements.namedItem("max_retries").value = settings.max_retries ?? 5;
+    form.elements.namedItem("login_timeout_seconds").value = settings.login_timeout_seconds ?? 0;
+    $("#auth-api-key-status").textContent = settings.api_key_configured
+      ? "已生成服务 API key；明文不会再次显示。"
+      : "尚未生成服务 API key。启用网页登录验证时会生成。";
+    renderPasskeys(settings.passkeys || []);
+    const canRegister = state.auth.status.webauthn_available
+      && window.isSecureContext
+      && Boolean(navigator.credentials?.create);
+    $("#auth-passkey-add").disabled = !settings.enabled || !canRegister;
+    if (!state.auth.status.webauthn_available) {
+      $("#auth-passkey-status").textContent = "通行密钥依赖未安装。请安装 requirements-web.txt。";
+    } else if (!window.isSecureContext) {
+      $("#auth-passkey-status").textContent = "当前来源不是安全上下文；请使用 HTTPS 或 localhost。";
+    } else {
+      $("#auth-passkey-status").textContent = "当前浏览器支持安全上下文。";
+    }
+  } catch (error) {
+    $("#auth-settings-status").textContent = error.message;
+    $("#auth-settings-status").className = "test-result error";
+  }
+}
+
+export async function saveAuthSettings(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const username = form.elements.namedItem("username").value.trim();
+  const passwordField = form.elements.namedItem("password");
+  const password = passwordField.value;
+  const wasAuthenticated = state.auth.authenticated;
+  const payload = {
+    enabled: form.elements.namedItem("enabled").checked,
+    username,
+    password,
+    max_retries: Number(form.elements.namedItem("max_retries").value),
+    login_timeout_seconds: Number(form.elements.namedItem("login_timeout_seconds").value),
+  };
+  const status = $("#auth-settings-status");
+  status.textContent = "正在保存…";
+  status.className = "test-result";
+  try {
+    const result = await requestJson("/api/auth/configure", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    const settings = result.settings;
+    state.auth.enabled = settings.enabled === true;
+    state.auth.configured = settings.configured === true;
+    if (result.api_key) {
+      $("#auth-api-key-once").value = result.api_key;
+      hideSecretField($("#auth-api-key-once"));
+      $("#auth-api-key-result").hidden = false;
+    } else if (!settings.enabled) {
+      $("#auth-api-key-once").value = "";
+      $("#auth-api-key-result").hidden = true;
+    }
+    passwordField.value = "";
+    hideSecretField(passwordField);
+    hideSecretField(form.elements.namedItem("username"));
+    status.textContent = "登录设置已保存";
+    status.className = "test-result success";
+    if (settings.enabled && !wasAuthenticated) {
+      state.auth.status.enabled = true;
+      $("#auth-login-username").value = username;
+      if (password) {
+        $("#auth-login-password").value = password;
+        await submitPasswordLogin();
+      } else {
+        showAuthLogin("登录验证已启用，请重新登录。", false);
+      }
+    } else if (!settings.enabled) {
+      state.auth.apiKey = "";
+      state.auth.csrfToken = "";
+      state.auth.authenticated = false;
+      $("#logout-button").hidden = true;
+      $("#auth-api-key-status").textContent = "登录验证已关闭，服务 API key 已撤销。";
+    }
+    if (settings.enabled) await loadAuthSettings();
+  } catch (error) {
+    status.textContent = error.message;
+    status.className = "test-result error";
+  }
+}
+
+export function renderPasskeys(items) {
+  const list = $("#auth-passkey-list");
+  if (!items.length) {
+    list.innerHTML = '<li class="task-meta">尚未注册通行密钥。</li>';
+    return;
+  }
+  list.innerHTML = items.map((item) => `<li>
+    <span>${escapeHtml(item.name || "通行密钥")}</span>
+    <button class="button danger small auth-passkey-remove" type="button" data-id="${escapeHtml(item.id)}">删除</button>
+  </li>`).join("");
+}
+
+export function base64UrlToBuffer(value) {
+  const normalized = String(value).replaceAll("-", "+").replaceAll("_", "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+export function bufferToBase64Url(value) {
+  const bytes = new Uint8Array(value);
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 1) binary += String.fromCharCode(bytes[index]);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+export function serializeAssertion(credential) {
+  return {
+    id: credential.id,
+    rawId: bufferToBase64Url(credential.rawId),
+    type: credential.type,
+    authenticatorAttachment: credential.authenticatorAttachment,
+    clientExtensionResults: credential.getClientExtensionResults(),
+    response: {
+      authenticatorData: bufferToBase64Url(credential.response.authenticatorData),
+      clientDataJSON: bufferToBase64Url(credential.response.clientDataJSON),
+      signature: bufferToBase64Url(credential.response.signature),
+      userHandle: credential.response.userHandle
+        ? bufferToBase64Url(credential.response.userHandle)
+        : null,
+    },
+  };
+}
+
+export function serializeAttestation(credential) {
+  return {
+    id: credential.id,
+    rawId: bufferToBase64Url(credential.rawId),
+    type: credential.type,
+    authenticatorAttachment: credential.authenticatorAttachment,
+    clientExtensionResults: credential.getClientExtensionResults(),
+    response: {
+      attestationObject: bufferToBase64Url(credential.response.attestationObject),
+      clientDataJSON: bufferToBase64Url(credential.response.clientDataJSON),
+      transports: credential.response.getTransports?.() || [],
+    },
+  };
+}
+
+export async function registerPasskey() {
+  if (!window.isSecureContext || !navigator.credentials?.create) {
+    $("#auth-passkey-status").textContent = "通行密钥注册需要 HTTPS 或 localhost 安全上下文。";
+    return;
+  }
+  try {
+    $("#auth-passkey-status").textContent = "请在浏览器提示中确认通行密钥…";
+    const data = await requestJson("/api/auth/passkeys/register/options", {
+      method: "POST",
+      body: "{}",
+    });
+    const options = data.options;
+    options.challenge = base64UrlToBuffer(options.challenge);
+    options.user.id = base64UrlToBuffer(options.user.id);
+    for (const item of options.excludeCredentials || []) item.id = base64UrlToBuffer(item.id);
+    const credential = await navigator.credentials.create({ publicKey: options });
+    const result = await requestJson("/api/auth/passkeys/register/verify", {
+      method: "POST",
+      body: JSON.stringify({
+        name: $("#auth-passkey-name").value.trim(),
+        credential: serializeAttestation(credential),
+      }),
+    });
+    renderPasskeys(result.passkeys || []);
+    state.auth.status.has_passkeys = true;
+    $("#auth-passkey-status").textContent = "通行密钥已注册。";
+  } catch (error) {
+    $("#auth-passkey-status").textContent = error.message || "通行密钥注册失败。";
+  }
+}
+
+export async function removePasskey(id) {
+  try {
+    const result = await requestJson("/api/auth/passkeys/remove", {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    });
+    renderPasskeys(result.passkeys || []);
+    state.auth.status.has_passkeys = Boolean(result.passkeys?.length);
+  } catch (error) {
+    $("#auth-passkey-status").textContent = error.message;
+  }
+}
+
+export async function rotateServiceApiKey() {
+  try {
+    const result = await requestJson("/api/auth/api-key/rotate", {
+      method: "POST",
+      body: "{}",
+    });
+    $("#auth-api-key-once").value = result.api_key;
+    hideSecretField($("#auth-api-key-once"));
+    $("#auth-api-key-result").hidden = false;
+    $("#auth-api-key-status").textContent = "API key 已轮换。旧 key 已撤销；新 key 只显示这一次。";
+  } catch (error) {
+    $("#auth-api-key-status").textContent = error.message;
+  }
+}
+
+export async function copyServiceApiKey() {
+  const input = $("#auth-api-key-once");
+  try {
+    await navigator.clipboard.writeText(input.value);
+  } catch (_error) {
+    input.focus();
+    input.select();
+    document.execCommand("copy");
+  }
+  showToast("API key 已复制");
+}

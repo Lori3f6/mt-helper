@@ -18,7 +18,6 @@ from urllib.parse import urlsplit
 
 from .errors import WebAppError
 
-
 PASSWORD_ITERATIONS = 600_000
 LOGIN_LOCK_SECONDS = 30
 CHALLENGE_TTL_SECONDS = 300
@@ -37,9 +36,7 @@ def _b64url_decode(value: str) -> bytes:
 
 
 def _password_hash(password: str, salt: bytes) -> str:
-    return hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt, PASSWORD_ITERATIONS
-    ).hex()
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PASSWORD_ITERATIONS).hex()
 
 
 def _api_key_hash(key: str) -> str:
@@ -292,7 +289,10 @@ class AuthManager:
                 self._config["api_key_hash"] = ""
                 self._sessions.clear()
             self._persist()
-            result = {"settings": self.public_settings(authenticated=True), "api_key": generated_key}
+            result = {
+                "settings": self.public_settings(authenticated=True),
+                "api_key": generated_key,
+            }
         self._log_auth(
             "auth_settings_changed",
             "登录设置已更新",
@@ -384,7 +384,9 @@ class AuthManager:
                 self._attempts[source_key] = (attempts, blocked_until, now)
                 self._account_attempts[account_key] = (account_attempts, blocked_until, now)
                 self._prune_attempts_locked(now)
-            self._log_auth("auth_login_failed", "登录失败", "用户名或密码验证失败", severity="error")
+            self._log_auth(
+                "auth_login_failed", "登录失败", "用户名或密码验证失败", severity="error"
+            )
             raise AuthenticationFailed()
 
     def _get_account_lock(self, account_key: str) -> threading.Lock:
@@ -397,7 +399,11 @@ class AuthManager:
 
     def _prune_attempts_locked(self, now: float) -> None:
         for trackers in (self._attempts, self._account_attempts):
-            stale_keys = [key for key, (_count, blocked, touched) in trackers.items() if now - touched > 3600 and blocked <= now]
+            stale_keys = [
+                key
+                for key, (_count, blocked, touched) in trackers.items()
+                if now - touched > 3600 and blocked <= now
+            ]
             for key in stale_keys:
                 trackers.pop(key, None)
             if len(trackers) > MAX_LOGIN_TRACKERS:
@@ -595,7 +601,14 @@ class AuthManager:
     ) -> dict[str, Any]:
         challenge = self._take_challenge("registration", str(session_id))
         try:
-            _generate_authentication_options, _generate_registration_options, _options_to_json, _verify_authentication_response, verify_registration_response, *_ = self._webauthn_functions()
+            (
+                _generate_authentication_options,
+                _generate_registration_options,
+                _options_to_json,
+                _verify_authentication_response,
+                verify_registration_response,
+                *_,
+            ) = self._webauthn_functions()
             verified = verify_registration_response(
                 credential=credential,
                 expected_challenge=challenge["challenge"],
@@ -618,18 +631,21 @@ class AuthManager:
             raise AuthenticationFailed() from exc
         with self._lock:
             credentials = [
-                item for item in self._config.get("passkeys", [])
+                item
+                for item in self._config.get("passkeys", [])
                 if isinstance(item, dict) and item.get("id") != credential_id
             ]
             response = credential.get("response", {}) if isinstance(credential, dict) else {}
             transports = response.get("transports", []) if isinstance(response, dict) else []
-            credentials.append({
-                "id": credential_id,
-                "public_key": credential_key,
-                "sign_count": int(verified.sign_count),
-                "transports": [str(item) for item in transports if isinstance(item, str)],
-                "name": str(name or "通行密钥").strip()[:64] or "通行密钥",
-            })
+            credentials.append(
+                {
+                    "id": credential_id,
+                    "public_key": credential_key,
+                    "sign_count": int(verified.sign_count),
+                    "transports": [str(item) for item in transports if isinstance(item, str)],
+                    "name": str(name or "通行密钥").strip()[:64] or "通行密钥",
+                }
+            )
             self._config["passkeys"] = credentials
             self._persist()
         self._log_auth("auth_passkey_registered", "已添加通行密钥", "已注册新的通行密钥")
@@ -657,15 +673,22 @@ class AuthManager:
             account_key = expected_user.casefold()
             source_key = (account_key, str(source)[:64])
             now = time.time()
-            retry_after = max(
-                self._account_attempts.get(account_key, (0, 0.0, now))[1],
-                self._attempts.get(source_key, (0, 0.0, now))[1],
-            ) - now
+            retry_after = (
+                max(
+                    self._account_attempts.get(account_key, (0, 0.0, now))[1],
+                    self._attempts.get(source_key, (0, 0.0, now))[1],
+                )
+                - now
+            )
         if retry_after > 0:
             raise LoginThrottled(max(1, int(retry_after + 0.999)))
-        if not enabled or not hmac.compare_digest(
-            str(username or "").strip().encode("utf-8"), expected_user.encode("utf-8")
-        ) or not passkeys:
+        if (
+            not enabled
+            or not hmac.compare_digest(
+                str(username or "").strip().encode("utf-8"), expected_user.encode("utf-8")
+            )
+            or not passkeys
+        ):
             self._record_failed_login(expected_user.casefold(), source)
             self._log_auth(
                 "auth_passkey_login_failed",
@@ -701,10 +724,13 @@ class AuthManager:
         with self._lock:
             now = time.time()
             source_key = (account_key, source)
-            retry_after = max(
-                self._account_attempts.get(account_key, (0, 0.0, now))[1],
-                self._attempts.get(source_key, (0, 0.0, now))[1],
-            ) - now
+            retry_after = (
+                max(
+                    self._account_attempts.get(account_key, (0, 0.0, now))[1],
+                    self._attempts.get(source_key, (0, 0.0, now))[1],
+                )
+                - now
+            )
         if retry_after > 0:
             raise LoginThrottled(max(1, int(retry_after + 0.999)))
         credential_id = str(credential.get("id", "")) if isinstance(credential, dict) else ""
@@ -713,18 +739,29 @@ class AuthManager:
                 (
                     dict(item)
                     for item in self._config.get("passkeys", [])
-                    if isinstance(item, dict) and hmac.compare_digest(str(item.get("id", "")), credential_id)
+                    if isinstance(item, dict)
+                    and hmac.compare_digest(str(item.get("id", "")), credential_id)
                 ),
                 None,
             )
         if stored is None:
             self._record_failed_login(account_key, source)
             self._log_auth(
-                "auth_passkey_login_failed", "通行密钥登录失败", "WebAuthn 凭据未通过验证", severity="error"
+                "auth_passkey_login_failed",
+                "通行密钥登录失败",
+                "WebAuthn 凭据未通过验证",
+                severity="error",
             )
             raise AuthenticationFailed()
         try:
-            _generate_authentication_options, _generate_registration_options, _options_to_json, verify_authentication_response, _verify_registration_response, *_ = self._webauthn_functions()
+            (
+                _generate_authentication_options,
+                _generate_registration_options,
+                _options_to_json,
+                verify_authentication_response,
+                _verify_registration_response,
+                *_,
+            ) = self._webauthn_functions()
             verified = verify_authentication_response(
                 credential=credential,
                 expected_challenge=challenge["challenge"],
@@ -779,7 +816,8 @@ class AuthManager:
     def remove_passkey(self, credential_id: str) -> dict[str, Any]:
         with self._lock:
             credentials = [
-                item for item in self._config.get("passkeys", [])
+                item
+                for item in self._config.get("passkeys", [])
                 if isinstance(item, dict) and item.get("id") != credential_id
             ]
             if len(credentials) == len(self._config.get("passkeys", [])):

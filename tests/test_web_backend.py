@@ -533,7 +533,7 @@ class WebBackendTests(unittest.TestCase):
                 with patch("webapp.brush.QBitClient", return_value=qbit), \
                     patch("webapp.brush.MTeamClient", return_value=mt), \
                     patch("webapp.brush.parse_rss_items", return_value=rss_items), \
-                    patch.object(service, "_download_torrent", return_value=Path(directory) / "test.torrent"):
+                    patch.object(service.cycle, "_download_torrent", return_value=Path(directory) / "test.torrent"):
                     result = service._execute_cycle()
 
                 self.assertEqual(result["added"], 2)

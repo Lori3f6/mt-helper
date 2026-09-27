@@ -54,7 +54,7 @@ function makeTable(table, keys = SORT_KEYS) {
   return { thead, headers, actions };
 }
 
-function createApp() {
+async function createApp() {
   const brush = makeTable("brush");
   const other = makeTable("other");
   const candidates = makeTable("magic-candidates", CANDIDATE_SORT_KEYS);
@@ -93,13 +93,29 @@ function createApp() {
 
   const context = vm.createContext({ document, window, console, TaskSort: undefined });
   vm.runInContext(fs.readFileSync(path.join(STATIC_ROOT, "task-sort.js"), "utf8"), context);
-  vm.runInContext(
-    fs.readFileSync(path.join(STATIC_ROOT, "app.js"), "utf8") +
-      "\n;globalThis.__app = { state, renderTasks, bindSortHandlers, formatBytes, formatSpeed, discountBadge, renderMagicCandidates, formatSeedingWeeks };",
-    context,
-  );
-
-  const app = context.__app;
+  const modules = new Map();
+  function loadModule(filename) {
+    if (!modules.has(filename)) {
+      modules.set(filename, new vm.SourceTextModule(fs.readFileSync(filename, "utf8"), {
+        context, identifier: filename,
+      }));
+    }
+    return modules.get(filename);
+  }
+  const entry = loadModule(path.join(STATIC_ROOT, "app.js"));
+  await entry.link((specifier, parent) => loadModule(path.resolve(path.dirname(parent.identifier), specifier)));
+  await entry.evaluate();
+  const namespace = (name) => modules.get(path.join(STATIC_ROOT, "modules", `${name}.js`)).namespace;
+  const app = {
+    state: namespace("state").state,
+    renderTasks: namespace("tasks").renderTasks,
+    bindSortHandlers: namespace("events").bindSortHandlers,
+    formatBytes: namespace("format").formatBytes,
+    formatSpeed: namespace("format").formatSpeed,
+    discountBadge: namespace("format").discountBadge,
+    renderMagicCandidates: namespace("magic").renderMagicCandidates,
+    formatSeedingWeeks: namespace("format").formatSeedingWeeks,
+  };
   return {
     app,
     brush,
@@ -146,8 +162,8 @@ function clickHeader(table, key) {
   return header;
 }
 
-test("点击表头三次依次为降序、升序、取消排序", () => {
-  const { app, brush, brushBody } = createApp();
+test("点击表头三次依次为降序、升序、取消排序", async () => {
+  const { app, brush, brushBody } = await createApp();
   app.bindSortHandlers();
   app.renderTasks(payload(BRUSH_ITEMS, []));
 
@@ -163,8 +179,8 @@ test("点击表头三次依次为降序、升序、取消排序", () => {
   assert.deepEqual(rowNames(brushBody), ["乙", "甲", "丙"], "取消排序后应回到后端原始顺序");
 });
 
-test("排序结果在重新渲染后保持", () => {
-  const { app, brush, brushBody } = createApp();
+test("排序结果在重新渲染后保持", async () => {
+  const { app, brush, brushBody } = await createApp();
   app.bindSortHandlers();
   app.renderTasks(payload(BRUSH_ITEMS, []));
   clickHeader(brush, "size");
@@ -176,8 +192,8 @@ test("排序结果在重新渲染后保持", () => {
   assert.deepEqual(rowNames(brushBody), ["甲", "丙", "乙"], "自动刷新后升序必须保持");
 });
 
-test("两张任务表的排序互不影响", () => {
-  const { app, brush, other, brushBody, otherBody } = createApp();
+test("两张任务表的排序互不影响", async () => {
+  const { app, brush, other, brushBody, otherBody } = await createApp();
   app.bindSortHandlers();
   const otherItems = [
     task({ hash: "o1", name: "子", size: 10 }),
@@ -194,8 +210,8 @@ test("两张任务表的排序互不影响", () => {
   assert.deepEqual(rowNames(brushBody), ["乙", "丙", "甲"], "其他表排序不应影响已经降序的刷流表");
 });
 
-test("表头 aria-sort 反映当前排序方向", () => {
-  const { app, brush } = createApp();
+test("表头 aria-sort 反映当前排序方向", async () => {
+  const { app, brush } = await createApp();
   app.bindSortHandlers();
   app.renderTasks(payload(BRUSH_ITEMS, []));
   const size = brush.headers.find((item) => item.dataset.sortKey === "size");
@@ -212,8 +228,8 @@ test("表头 aria-sort 反映当前排序方向", () => {
   assert.equal(size.attributes["aria-sort"], undefined);
 });
 
-test("切换到其他列时只保留一个 aria-sort", () => {
-  const { app, brush } = createApp();
+test("切换到其他列时只保留一个 aria-sort", async () => {
+  const { app, brush } = await createApp();
   app.bindSortHandlers();
   app.renderTasks(payload(BRUSH_ITEMS, []));
   const size = brush.headers.find((item) => item.dataset.sortKey === "size");
@@ -225,8 +241,8 @@ test("切换到其他列时只保留一个 aria-sort", () => {
   assert.equal(name.attributes["aria-sort"], "descending");
 });
 
-test("点击操作列表头不改变排序", () => {
-  const { app, brush, brushBody } = createApp();
+test("点击操作列表头不改变排序", async () => {
+  const { app, brush, brushBody } = await createApp();
   app.bindSortHandlers();
   app.renderTasks(payload(BRUSH_ITEMS, []));
   clickHeader(brush, "size");
@@ -236,8 +252,8 @@ test("点击操作列表头不改变排序", () => {
   assert.equal(brush.headers.find((item) => item.dataset.sortKey === "size").attributes["aria-sort"], "descending");
 });
 
-test("状态列渲染为中文", () => {
-  const { app, brushBody } = createApp();
+test("状态列渲染为中文", async () => {
+  const { app, brushBody } = await createApp();
   app.renderTasks(payload(BRUSH_ITEMS, []));
   assert.ok(brushBody.innerHTML.includes("下载中"));
   assert.ok(brushBody.innerHTML.includes("错误"));
@@ -245,8 +261,8 @@ test("状态列渲染为中文", () => {
   assert.ok(!brushBody.innerHTML.includes("downloading"));
 });
 
-test("速度与累积流量按后端同款单位标签渲染", () => {
-  const { app, brushBody } = createApp();
+test("速度与累积流量按后端同款单位标签渲染", async () => {
+  const { app, brushBody } = await createApp();
   app.renderTasks(payload([task({ hash: "x", name: "甲", dlspeed: 1024 * 1024, upspeed: 0, downloaded: 1024 * 1024 * 1024, uploaded: 512 })], []));
 
   assert.ok(brushBody.innerHTML.includes("1.00 MB/s"), "下载速度应与后端 format_bytes 一致使用 MB");
@@ -256,8 +272,8 @@ test("速度与累积流量按后端同款单位标签渲染", () => {
   assert.ok(!brushBody.innerHTML.includes("MiB") && !brushBody.innerHTML.includes("GiB"), "不应混用二进制单位标签");
 });
 
-test("优惠状态在任务名旁渲染为徽章", () => {
-  const { app, brushBody } = createApp();
+test("优惠状态在任务名旁渲染为徽章", async () => {
+  const { app, brushBody } = await createApp();
   app.renderTasks(payload([
     task({ hash: "a", name: "甲", discount_display: "免费", discount_expired: false }),
     task({ hash: "b", name: "乙", discount_display: "2X 免费", discount_expired: false }),
@@ -277,16 +293,16 @@ test("优惠状态在任务名旁渲染为徽章", () => {
   );
 });
 
-test("已完成任务不显示已结束的免费标签", () => {
-  const { app } = createApp();
+test("已完成任务不显示已结束的免费标签", async () => {
+  const { app } = await createApp();
   assert.equal(
     app.discountBadge({ discount_display: "免费", discount_expired: true, progress: 100 }),
     "",
   );
 });
 
-test("刷魔候选使用统一免费标签并显示基础信息", () => {
-  const { app, magicCandidatesBody } = createApp();
+test("刷魔候选使用统一免费标签并显示基础信息", async () => {
+  const { app, magicCandidatesBody } = await createApp();
   app.renderMagicCandidates([{
     name: "甲",
     mteam_id: "101",
@@ -309,8 +325,8 @@ test("刷魔候选使用统一免费标签并显示基础信息", () => {
   assert.ok(magicCandidatesBody.innerHTML.includes("已计算"));
 });
 
-test("刷魔候选在前端分页并保持排序状态", () => {
-  const { app, candidates, magicCandidatesBody, magicCandidatePage, magicCandidateNext } = createApp();
+test("刷魔候选在前端分页并保持排序状态", async () => {
+  const { app, candidates, magicCandidatesBody, magicCandidatePage, magicCandidateNext } = await createApp();
   app.bindSortHandlers();
   const items = Array.from({ length: 11 }, (_, index) => ({
     name: `任务${index}`,
@@ -335,8 +351,8 @@ test("刷魔候选在前端分页并保持排序状态", () => {
   assert.ok(magicCandidatesBody.innerHTML.indexOf("任务10") < magicCandidatesBody.innerHTML.indexOf("任务9"));
 });
 
-test("收益分渲染在任务名右侧，缺失时显示占位符", () => {
-  const { app, brushBody } = createApp();
+test("收益分渲染在任务名右侧，缺失时显示占位符", async () => {
+  const { app, brushBody } = await createApp();
   app.renderTasks(payload([
     task({ hash: "a", name: "甲", score: 708 }),
     task({ hash: "b", name: "乙", score: 10.5 }),
@@ -348,8 +364,8 @@ test("收益分渲染在任务名右侧，缺失时显示占位符", () => {
   assert.deepEqual(cells, ["708", "10.5", "—"], "整数不带小数位，缺失分数显示破折号");
 });
 
-test("formatBytes 与后端 format_bytes 输出一致", () => {
-  const { app } = createApp();
+test("formatBytes 与后端 format_bytes 输出一致", async () => {
+  const { app } = await createApp();
   assert.equal(app.formatBytes(0), "0 B");
   assert.equal(app.formatBytes(null), "—");
   assert.equal(app.formatBytes(undefined), "—");

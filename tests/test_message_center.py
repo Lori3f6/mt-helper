@@ -48,12 +48,14 @@ class MessageCenterTests(unittest.TestCase):
             store = BrushStateStore(path)
             store.record_log_event("deleted", source="保种检查", reason="任务超时")
             with store._lock, store._connection() as connection:
+                connection.execute("PRAGMA user_version = 0")
+                connection.execute("DROP TABLE schema_migrations")
                 connection.execute("DELETE FROM messages")
                 connection.execute("DELETE FROM brush_meta WHERE key = 'message_center_backfilled'")
 
-            store._initialize()
+            store = BrushStateStore(path)
             self.assertEqual(store.messages(page=1)["total"], 1)
-            store._initialize()
+            store = BrushStateStore(path)
             self.assertEqual(store.messages(page=1)["total"], 1)
 
 

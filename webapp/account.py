@@ -1,0 +1,209 @@
+"""Account refresh lifecycle, retry policy and cached account reads."""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+
+from .cancellation import CancellationToken, OperationCancelled
+from .errors import WebAppError
+from .settings_schema import (
+    ACCOUNT_CACHE_INTERVAL_SECONDS,
+    ACCOUNT_INFO_RETRY_COUNT,
+    ACCOUNT_INFO_RETRY_DELAY_SECONDS,
+    is_mt_configured,
+)
+from .workers import worker_thread
+
+
+class AccountRefreshStopped(OperationCancelled):
+    pass
+
+
+class AccountService:
+    def __init__(self, settings, site_driver, record_message, guard, notifier, snapshot_provider):
+        self.cancellation = CancellationToken()
+        self.settings = settings
+        self._site_driver = site_driver
+        self.record_message = record_message
+        self.guard = guard
+        self.evaluate = guard.evaluate
+        self.account_failure = notifier.account_failure
+        self._snapshot_provider = snapshot_provider
+        self._account_cache_lock = threading.RLock()
+        self._account_refresh_lock = threading.Lock()
+        self._account_refresh_stop = threading.Event()
+        self._account_refresh_thread: threading.Thread | None = None
+        self._account_cache: dict[str, Any] | None = None
+        self._account_cache_key: tuple[str, str] | None = None
+        self._account_cache_updated_at = 0.0
+        self._account_cache_attempted_at = 0.0
+        self._account_cache_error: str | None = None
+        self._account_cache_error_key: tuple[str, str] | None = None
+
+    def start(self) -> None:
+        if self._account_refresh_thread and self._account_refresh_thread.is_alive():
+            return
+        self.cancellation = CancellationToken()
+        self._account_refresh_stop.clear()
+        self._account_refresh_thread = worker_thread(
+            "mteam-account-cache", self._refresh_account_info_loop, self._account_refresh_stop
+        )
+        self._account_refresh_thread.start()
+
+    def stop(self) -> None:
+        self._account_refresh_stop.set()
+        self.cancellation.cancel()
+        if self._account_refresh_thread and self._account_refresh_thread.is_alive():
+            self._account_refresh_thread.join(timeout=2)
+
+    @staticmethod
+    def _account_settings_key(values: dict[str, Any]) -> tuple[str, str]:
+        # Keep the API key only in memory; it is never sent to the browser.
+        return str(values.get("mt_host", "")), str(values.get("mt_api_key", ""))
+
+    @staticmethod
+    def _empty_account_info(hourly: Any = 0.0) -> dict[str, Any]:
+        return {
+            "username": "",
+            "user_id": "",
+            "share_ratio": 0.0,
+            "uploaded_bytes": 0,
+            "downloaded_bytes": 0,
+            "bonus": 0.0,
+            "hourly_bonus": hourly,
+            "configured": False,
+        }
+
+    def _refresh_account_info_loop(self) -> None:
+        while not self._account_refresh_stop.is_set():
+            try:
+                self._fetch_account_info()
+            except OperationCancelled:
+                return
+            except Exception as exc:
+                self._record_account_refresh_error(exc)
+            if self._account_refresh_stop.wait(ACCOUNT_CACHE_INTERVAL_SECONDS):
+                return
+
+    def _record_account_refresh_error(self, exc: Exception) -> None:
+        values = self.settings.load()
+        key = self._account_settings_key(values)
+        message = str(exc) or type(exc).__name__
+        with self._account_cache_lock:
+            should_log = (
+                self._account_cache_error_key != key or self._account_cache_error != message
+            )
+            self._account_cache_error = message
+            self._account_cache_error_key = key
+        if should_log:
+            try:
+                self.record_message(
+                    source="M-Team 账号信息",
+                    event_type="account_refresh_failed",
+                    severity="error",
+                    title="账号信息刷新失败",
+                    message=message,
+                    error_type=type(exc).__name__,
+                    payload={"account_cache": True},
+                )
+            except Exception:
+                pass
+            self.account_failure(values)
+
+    def _fetch_account_info(self, *, force: bool = True) -> dict[str, Any]:
+        values = self.settings.load()
+        key = self._account_settings_key(values)
+        with self._account_refresh_lock:
+            with self._account_cache_lock:
+                if (
+                    not force
+                    and self._account_cache is not None
+                    and self._account_cache_key == key
+                    and time.monotonic() - self._account_cache_updated_at
+                    < ACCOUNT_CACHE_INTERVAL_SECONDS
+                ):
+                    return dict(self._account_cache)
+                self._account_cache_attempted_at = time.monotonic()
+            if not is_mt_configured(values):
+                result = self._empty_account_info()
+            else:
+                site = None
+                for attempt in range(ACCOUNT_INFO_RETRY_COUNT + 1):
+                    try:
+                        if site is None:
+                            site = self._site_driver(values, cancellation=self.cancellation)
+                        result = site.get_account_status()
+                        break
+                    except OperationCancelled:
+                        raise
+                    except Exception:
+                        if attempt >= ACCOUNT_INFO_RETRY_COUNT:
+                            raise
+                        if self._account_refresh_stop.wait(ACCOUNT_INFO_RETRY_DELAY_SECONDS):
+                            raise AccountRefreshStopped()
+            self.evaluate(result, values)
+            with self._account_cache_lock:
+                self._account_cache = dict(result)
+                self._account_cache_key = key
+                self._account_cache_updated_at = time.monotonic()
+                self._account_cache_error = None
+                self._account_cache_error_key = None
+            return dict(result)
+
+    def account_info(self, *, force_refresh: bool = False) -> dict[str, Any]:
+        values = self.settings.load()
+        key = self._account_settings_key(values)
+        now = time.monotonic()
+        with self._account_cache_lock:
+            cache_is_current = self._account_cache is not None and self._account_cache_key == key
+            cache_is_fresh = (
+                cache_is_current
+                and now - self._account_cache_updated_at < ACCOUNT_CACHE_INTERVAL_SECONDS
+            )
+            cached = dict(self._account_cache) if cache_is_current and self._account_cache else None
+            recent_error = (
+                self._account_cache_error
+                if self._account_cache_error_key == key
+                and now - self._account_cache_attempted_at < ACCOUNT_CACHE_INTERVAL_SECONDS
+                else None
+            )
+        if force_refresh:
+            try:
+                cached = self._fetch_account_info(force=True)
+            except Exception as exc:
+                self._record_account_refresh_error(exc)
+                raise
+        elif not cache_is_fresh and not recent_error:
+            try:
+                cached = self._fetch_account_info(force=False)
+            except Exception as exc:
+                self._record_account_refresh_error(exc)
+                if cached is None:
+                    raise
+        elif cached is None and recent_error:
+            raise WebAppError(recent_error, 502)
+
+        snapshot = self._snapshot_provider() or {}
+        info = dict(cached if cached is not None else self._empty_account_info())
+        if snapshot.get("site_final_bs") is not None:
+            info["hourly_bonus"] = snapshot.get("site_final_bs")
+        return info
+
+    def active_examinations(self) -> dict[str, Any]:
+        values = self.settings.load()
+        if not is_mt_configured(values):
+            return {"items": []}
+        return {
+            "items": self._site_driver(
+                values, cancellation=self.cancellation
+            ).get_active_examinations()
+        }
+
+    def settings_changed(self, values, payload):
+        if values.get("seedbox_auto_pause_tasks") and "seedbox_auto_pause_tasks" in payload:
+            with self._account_cache_lock:
+                cached = dict(self._account_cache) if self._account_cache else None
+            if cached is not None:
+                self.guard.evaluate(cached, values, force_pause=True)
