@@ -25,6 +25,7 @@ export const state = {
   settings: {},
   themeTransitionTimer: 0,
   tasksLoaded: false,
+  tasksReadAt: null,
   tasksLoading: false,
   taskItems: { brush: [], magic: [], other: [] },
   selectedBrushHashes: new Set(),

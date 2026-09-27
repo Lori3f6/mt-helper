@@ -151,15 +151,17 @@ export function renderBrushCandidateDialog() {
   const report = state.brushCycleReport;
   $("#brush-candidate-position").textContent = report?.run_id ? `刷流周期 #${report.run_id}` : "RSS 候选筛选";
   const dialog = $("#brush-candidate-dialog");
-  if (dialog.open || dialog.hasAttribute("open")) renderCycleReport($("#brush-cycle-report"), report);
+  if (dialog.open || dialog.hasAttribute("open")) renderCycleReport($("#brush-cycle-report"), report, {
+    liveTasks: Object.values(state.taskItems).flat(), liveTasksAt: state.tasksReadAt,
+  });
 }
 
 export function openBrushCandidateDialog() {
-  renderCycleReport($("#brush-cycle-report"), state.brushCycleReport);
-  renderBrushCandidateDialog();
   const dialog = $("#brush-candidate-dialog");
   if (typeof dialog.showModal === "function") dialog.showModal();
   else dialog.setAttribute("open", "");
+  renderBrushCandidateDialog();
+  loadTasks();
 }
 
 export function closeBrushCandidateDialog() {
