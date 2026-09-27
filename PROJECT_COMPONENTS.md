@@ -46,7 +46,7 @@ flowchart TD
 | `brush_score.py`、`magic_score.py` | 纯计算规则，不执行网络或文件操作。 |
 | `drivers/` | M-Team、qBittorrent、Bark 适配；HTTP 传输、取消和审计分别实现。 |
 | `storage/` | 数据库连接、迁移、任务/历史/消息/候选/替换等持久化操作。 |
-| `process_lock.py`、`cancellation.py` | 单服务进程约束、取消信号。 |
+| `process_lock.py`、`cancellation.py`、`workers.py` | 单服务进程约束、取消信号及工作循环的异常恢复。 |
 | `maintenance.py`、`files.py` | 备份与原子文件写入。 |
 
 服务通过构造参数接收存储、驱动工厂或回调；业务模块不导入 `backend.py` 或 HTTP 路由。调度器组合工作对象，不使用继承或动态属性转发拼接功能。`BrushRuntime`、`MagicRuntime` 只共享所属功能的状态、取消、进度和驱动依赖，不反向引用调度器。
@@ -84,3 +84,12 @@ flowchart TD
 | 根目录 `reannounce.py` | 独立 reannounce 脚本。 |
 
 这些工具使用根目录 `requirements.txt`。网页服务不依赖或导入它们；新功能应在网页应用的服务与驱动中实现，避免继续复制一套刷流引擎。旧入口及数据迁移见 [MIGRATION.md](MIGRATION.md)。
+
+
+## 开发约定
+
+安装 `python -m pip install '.[dev]'` 后，使用 `ruff check webapp` 和 `ruff format --check webapp` 检查静态问题与格式。可用 `python -m compileall -q webapp` 编译检查，再通过 `python -m pip wheel --no-deps .` 和 `./build_web_release.sh` 构建包。这些命令不访问配置中的外部服务或运行真实刷流。
+
+已有 Python 用例位于 `tests/`，前端用例位于 `tests/frontend/`；需要回归验证时可分别使用 `python -m unittest discover -s tests` 和 `npm test`。前端用例通过 Node 的 VM 模块加载器执行真实 ES modules，npm 脚本已包含所需标志。
+
+新增功能按“服务策略 → 驱动 / 存储”依赖，不让驱动或存储回调 HTTP 层；新增数据库变更追加迁移，不修改已发布迁移；新增浏览器功能使用命名导入导出，避免引入循环依赖。外部网络操作应支持取消，只有可安全重复的请求才能开启传输层重试。

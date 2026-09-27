@@ -4,6 +4,9 @@
 !.env.example
 data/*
 !data/.gitkeep
+/data_backup_*/
+/.deploy.*/
+/webapp_previous_*/
 config.local.json
 settings.local.json
 
@@ -14,6 +17,8 @@ settings.local.json
 *.sqlite-*
 *.sqlite3
 *.sqlite3-*
+*.sqlite3.lock
+*.sqlite3.pre-*.bak
 
 # Python runtime artifacts
 __pycache__/
