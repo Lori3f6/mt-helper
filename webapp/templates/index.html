@@ -369,6 +369,7 @@
             <h2>通用设置</h2>
           </div>
         </div>
+        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
 
         <fieldset>
           <legend>qBittorrent 资源 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">任务上限统计全部任务；剩余空间下限保护 qBittorrent 所在磁盘。</span></span></legend>
@@ -447,8 +448,8 @@
           <label class="check"><input name="common_delete_unfinished_not_free" type="checkbox" checked> 未完成且失去免费优惠时删除</label>
         </fieldset>
 
-        <div class="form-actions">
-          <span id="settings-status-common" class="settings-status test-result" data-autosave-status role="status" aria-live="polite">更改后自动保存</span>
+        <div class="form-actions" data-autosave-feedback hidden>
+          <span id="settings-status-common" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
@@ -461,6 +462,7 @@
             <h2>连接设置</h2>
           </div>
         </div>
+        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
         <fieldset>
           <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址和网段离开输入框后自动保存，监听地址需重启服务生效。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
           <label>监听地址<input name="web_host" type="text" form="connection-settings-form" placeholder="0.0.0.0"></label>
@@ -482,8 +484,8 @@
                     <button class="button secondary small" id="auth-api-key-copy" type="button">复制</button>
                   </div>
                 </div>
-                <div class="test-line">
-                  <span id="auth-settings-status" class="settings-status test-result" data-autosave-status role="status" aria-live="polite">更改后自动保存</span>
+                <div class="test-line" data-autosave-feedback hidden>
+                  <span id="auth-settings-status" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
                   <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
                 </div>
               </fieldset>
@@ -541,8 +543,8 @@
           </div>
         </fieldset>
 
-        <div class="form-actions">
-          <span id="settings-status-connection" class="settings-status test-result" data-autosave-status role="status" aria-live="polite">更改后自动保存</span>
+        <div class="form-actions" data-autosave-feedback hidden>
+          <span id="settings-status-connection" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
@@ -557,6 +559,7 @@
             <h2>刷流设置</h2>
           </div>
         </div>
+        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
 
         <fieldset>
           <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">空间上限按刷流任务总大小计算；0 表示不限，通用设置的磁盘下限仍生效。</span></span></legend>
@@ -600,8 +603,8 @@
           <div class="test-line"><span id="brush-settings-status" class="test-result"></span></div>
         </fieldset>
 
-        <div class="form-actions">
-          <span id="settings-status-brush" class="settings-status test-result" data-autosave-status role="status" aria-live="polite">更改后自动保存</span>
+        <div class="form-actions" data-autosave-feedback hidden>
+          <span id="settings-status-brush" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
@@ -614,6 +617,7 @@
             <h2>刷魔设置</h2>
           </div>
         </div>
+        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
 
         <fieldset>
           <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">目标为 0 时只读取并显示网站数据，不自动新增或删除任务。</span></span></legend>
@@ -677,8 +681,8 @@
           </div>
         </fieldset>
 
-        <div class="form-actions">
-          <span id="settings-status-magic" class="settings-status test-result" data-autosave-status role="status" aria-live="polite">更改后自动保存</span>
+        <div class="form-actions" data-autosave-feedback hidden>
+          <span id="settings-status-magic" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>

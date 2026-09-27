@@ -144,6 +144,7 @@ h2 { font-size: 18px; }
 .notice { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .notice.warning { background: var(--warning-bg); border-color: var(--warning-border); color: var(--warning-text); }
 .notice.error { color: var(--danger); border-color: var(--danger-border); background: var(--danger-bg); }
+.notice.settings-autosave-banner { color: var(--muted); background: var(--bg); font-size: 13px; }
 
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 table { width: 100%; border-collapse: collapse; min-width: 1180px; }
@@ -620,7 +621,7 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
 .settings-status.warning { color: var(--warning-text); }
 .settings-form [aria-invalid="true"] { border-color: var(--danger); }
 .settings-form .form-actions { position: sticky; bottom: 0; z-index: 3; padding: 12px 0; background: var(--surface); border-top: 1px solid var(--border); }
-[data-autosave-retry][hidden] { display: none; }
+[data-autosave-feedback][hidden], [data-autosave-retry][hidden] { display: none; }
 [data-auth-enabled][hidden], #auth-passkey-help[hidden], #auth-passkey-controls[hidden] { display: none; }
 .cycle-report-summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .cycle-report-summary > span { padding: 4px 10px; border-radius: 20px; background: var(--surface-muted); color: var(--muted); font-size: 12px; }
