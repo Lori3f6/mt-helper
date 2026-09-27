@@ -16,6 +16,7 @@ export function bindAutoSave(form, options) {
   const dirty = new Map();
   const composing = new Set();
   const status = form.querySelector("[data-autosave-status]");
+  const feedback = status.closest("[data-autosave-feedback]");
   const retry = form.querySelector("[data-autosave-retry]");
   let revision = 0;
   let timer = null;
@@ -29,6 +30,7 @@ export function bindAutoSave(form, options) {
   function display(message, kind = "") {
     status.textContent = message;
     status.className = `settings-status test-result ${kind}`.trim();
+    if (feedback) feedback.hidden = !message;
     form.dataset.saveState = kind || "pending";
     if (retry) retry.hidden = kind !== "error";
   }
@@ -101,7 +103,7 @@ export function bindAutoSave(form, options) {
       failures = 0;
       loadError = "";
       saved = true;
-      display(dirty.size ? "等待自动保存…" : "已自动保存", dirty.size ? "" : "success");
+      display(dirty.size ? "等待自动保存…" : "", dirty.size ? "" : "success");
     } catch (error) {
       display(`未保存：${error.message || "请求失败"}`, "error");
       // Retrying a settings patch is safe; keep draft values out of persistent browser storage.
@@ -123,7 +125,7 @@ export function bindAutoSave(form, options) {
       initialized = true;
       loadError = "";
       if (dirty.size) schedule();
-      else display("更改后自动保存");
+      else display("", "idle");
     },
     loadFailed(message) {
       loadError = `读取设置失败：${message}，点击重试`;
