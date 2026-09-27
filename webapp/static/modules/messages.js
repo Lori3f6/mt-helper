@@ -1,9 +1,13 @@
 import { requestJson } from "./api.js";
 import { renderCycleReport } from "./cycle-report.js";
 import { renderDeletionReport } from "./deletion-report.js";
+import { closeDialog, openDialog } from "./dialogs.js";
 import { $, showToast } from "./dom.js";
 import { escapeHtml } from "./format.js";
+import { setPaginationLoading, updatePagination } from "./pagination.js";
 import { state } from "./state.js";
+
+let pendingMessagePage = null;
 
 export function errorText(error) {
   const lines = [error.message || String(error)];
@@ -98,9 +102,7 @@ export function renderMessages(data) {
   state.messagePages = Number(data.total_pages || 0);
   const total = Number(data.total || 0);
   $("#message-total").textContent = `${total} 条消息`;
-  $("#message-page").textContent = `第 ${state.messagePages ? state.messagePage : 0} / ${state.messagePages} 页`;
-  $("#message-prev").disabled = state.messagePage <= 1;
-  $("#message-next").disabled = !state.messagePages || state.messagePage >= state.messagePages;
+  updatePagination("message", state.messagePage, state.messagePages);
   const list = $("#message-list");
   if (!data.items?.length) {
     list.innerHTML = '<div class="empty">没有符合条件的消息。</div>';
@@ -130,9 +132,11 @@ export function renderMessages(data) {
 export async function loadMessages(page = state.messagePage) {
   if (state.messagesLoading) {
     state.messagesRefreshPending = true;
+    pendingMessagePage = page;
     return;
   }
   state.messagesLoading = true;
+  setPaginationLoading("message", true);
   const list = $("#message-list");
   list.setAttribute("aria-busy", "true");
   list.innerHTML = '<div class="empty">正在加载消息…</div>';
@@ -151,9 +155,12 @@ export async function loadMessages(page = state.messagePage) {
   } finally {
     list.removeAttribute("aria-busy");
     state.messagesLoading = false;
+    setPaginationLoading("message", false);
     if (state.messagesRefreshPending) {
       state.messagesRefreshPending = false;
-      if (state.messagePanelOpen) loadMessages(1);
+      const nextPage = pendingMessagePage ?? state.messagePage;
+      pendingMessagePage = null;
+      if (state.messagePanelOpen) loadMessages(nextPage);
     }
   }
 }
@@ -176,9 +183,9 @@ export function setMessagePanelOpen(open) {
     panel.inert = false;
     panel.removeAttribute("aria-hidden");
     document.body.classList.add("message-center-open");
-    window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
       if (state.messagePanelOpen) panel.classList.add("is-open");
-    });
+    }));
     state.messageUnread = 0;
     updateMessageUnread();
     loadMessages(1);
@@ -197,7 +204,8 @@ export function receiveMessage(message) {
   if (!message?.id) return;
   if (message.severity === "error") showErrorToast(message);
   if (state.messagePanelOpen) {
-    if (state.messagePage === 1) loadMessages(1);
+    if (state.messagesLoading) state.messagesRefreshPending = true;
+    else if (state.messagePage === 1) loadMessages(1);
     else {
       state.messageUnread += 1;
       updateMessageUnread();
@@ -237,8 +245,7 @@ export async function openMessageDetail(messageId) {
     $("#message-detail-stack").hidden = !stack;
     $("#message-copy-stack").disabled = !stack;
     const dialog = $("#message-detail-dialog");
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.hidden = false;
+    openDialog(dialog);
   } catch (_error) {
     showToast("无法读取消息详情");
   }
@@ -246,8 +253,7 @@ export async function openMessageDetail(messageId) {
 
 export function closeMessageDetail() {
   const dialog = $("#message-detail-dialog");
-  if (dialog.open && typeof dialog.close === "function") dialog.close();
-  else dialog.hidden = true;
+  closeDialog(dialog);
 }
 
 export async function copyMessageStack() {

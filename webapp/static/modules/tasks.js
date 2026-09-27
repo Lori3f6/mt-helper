@@ -1,9 +1,11 @@
 import { loadMTeamInfo } from "./account.js";
 import { requestJson } from "./api.js";
 import { renderCycleReport } from "./cycle-report.js";
+import { openDialog } from "./dialogs.js";
 import { $, showNotice, showToast } from "./dom.js";
 import { discountBadge, escapeHtml, formatBytes, formatMagicCount, formatSpeed, scoreText } from "./format.js";
 import { errorText, notifyErrorToast } from "./messages.js";
+import { updatePagination } from "./pagination.js";
 import { TASK_GROUPS, state } from "./state.js";
 
 export function replacementMeta(task) {
@@ -76,12 +78,14 @@ export function taskRow(task, table = "brush") {
     const reannounceButton = table === "brush"
       ? `<button class="button secondary small reannounce-task" data-hash="${hash}">Reannounce</button>`
       : "";
+    const progressCells = table === "brush"
+      ? `<td class="task-progress"><span class="task-progress-label">${progress.toFixed(1)}% <span class="task-progress-state">(${escapeHtml(stateLabel)})</span></span><div class="progress" role="progressbar" aria-label="任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}" aria-valuetext="${progress.toFixed(1)}%，${escapeHtml(plainStateLabel)}"><span style="width:${progress}%"></span></div></td>`
+      : `<td>${escapeHtml(stateLabel)}</td><td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>`;
     return `<tr>
       ${selectionCell}
       <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}</div><div class="task-meta">${hash}</div>${replacementMeta(task)}</td>
       <td class="task-score" title="${escapeHtml(scoreTitle)}">${escapeHtml(scoreText(score))}</td>
-      <td>${escapeHtml(stateLabel)}</td>
-      <td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>
+      ${progressCells}
       <td>${escapeHtml(task.size_display)}</td>
       ${trafficCells}
       <td><div class="actions">
@@ -105,15 +109,14 @@ export function renderTaskGroup(bodySelector, items, sortState, table = "brush")
     if (pager) {
       pager.hidden = ordered.length === 0;
       $("#brush-task-page-info").textContent = ordered.length
-        ? `${state.brushTaskPage}/${pages} · ${ordered.length} 个任务`
+        ? `共 ${ordered.length} 个任务`
         : "暂无任务";
-      $("#brush-task-prev").disabled = state.brushTaskPage <= 1;
-      $("#brush-task-next").disabled = state.brushTaskPage >= pages;
+      updatePagination("brush-task", state.brushTaskPage, ordered.length ? pages : 0);
       $("#brush-task-page-size").value = String(pageSize);
     }
   }
   if (!ordered.length) {
-    body.innerHTML = `<tr><td colspan="${table === "brush" ? 9 : 10}" class="empty">暂无任务。</td></tr>`;
+    body.innerHTML = `<tr><td colspan="${table === "brush" ? 8 : 10}" class="empty">暂无任务。</td></tr>`;
     if (table === "brush") updateBrushTaskSelectionUi([]);
     return;
   }
@@ -300,12 +303,16 @@ export async function reannounceTasks(hashes, button = null) {
 
 export async function deleteTask(button) {
   const hash = button.dataset.hash;
-  let deleteFiles = false;
-  if (window.confirm("是否同时删除任务和文件？\n点击“确定”将删除文件。")) {
-    deleteFiles = true;
-  } else if (!window.confirm("改为仅删除任务并保留文件？")) {
-    return;
-  }
+  const dialog = $("#delete-task-dialog");
+  if (dialog.open || dialog.hasAttribute("open")) return;
+  const task = Object.values(state.taskItems).flat().find(item => item.hash === hash);
+  $("#delete-task-name").textContent = task?.name || hash;
+  const choice = new Promise(resolve => dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true }));
+  openDialog(dialog);
+  const action = await choice;
+  if (!["task", "files"].includes(action)) return;
+  const deleteFiles = action === "files";
+  button.disabled = true;
   try {
     await requestJson(`/api/tasks/${encodeURIComponent(hash)}`, {
       method: "DELETE",
@@ -315,5 +322,7 @@ export async function deleteTask(button) {
     await loadTasks();
   } catch (error) {
     notifyErrorToast(error);
+  } finally {
+    button.disabled = false;
   }
 }

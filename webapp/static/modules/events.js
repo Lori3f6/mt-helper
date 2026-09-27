@@ -7,6 +7,7 @@ import { $, alignHelpTip, showToast } from "./dom.js";
 import { refreshMagic, renderMagicCandidatePage, toggleMagic } from "./magic.js";
 import { addManualMagic, closeManualPreview, submitManualMagic } from "./manual.js";
 import { closeMessageDetail, copyMessageStack, loadMessages, notifyErrorToast, openMessageDetail, setMessagePanelOpen, updateRelativeMessageTimes } from "./messages.js";
+import { bindPagination } from "./pagination.js";
 import { bindSettingsAutoSave, syncIncompleteTimeoutField, testService, toggleSecretField } from "./settings.js";
 import { updateSortIndicators } from "./sorting.js";
 import { state } from "./state.js";
@@ -115,12 +116,8 @@ export function bindEvents() {
     button.setAttribute("aria-label", `${revealed ? "隐藏" : "显示"}完整 ${family} 地址`);
     button.title = revealed ? "点击隐藏地址" : "点击显示完整地址";
   });
-  $("#brush-task-prev").addEventListener("click", () => {
-    state.brushTaskPage = Math.max(1, state.brushTaskPage - 1);
-    refreshTaskGroup("brush");
-  });
-  $("#brush-task-next").addEventListener("click", () => {
-    state.brushTaskPage += 1;
+  bindPagination("brush-task", page => {
+    state.brushTaskPage = page;
     refreshTaskGroup("brush");
   });
   $("#brush-task-page-size").addEventListener("change", (event) => {
@@ -153,9 +150,6 @@ export function bindEvents() {
   $("#brush-candidate-trigger").addEventListener("click", openBrushCandidateDialog);
   $("#brush-candidate-close").addEventListener("click", closeBrushCandidateDialog);
   $("#brush-candidate-done").addEventListener("click", closeBrushCandidateDialog);
-  $("#brush-candidate-dialog").addEventListener("click", (event) => {
-    if (event.target === event.currentTarget) closeBrushCandidateDialog();
-  });
   document.querySelectorAll(".nav-button").forEach((button) => {
     button.addEventListener("click", () => switchView(button.dataset.view));
   });
@@ -167,8 +161,7 @@ export function bindEvents() {
     state.messageLevel = event.target.value;
     loadMessages(1);
   });
-  $("#message-prev").addEventListener("click", () => loadMessages(state.messagePage - 1));
-  $("#message-next").addEventListener("click", () => loadMessages(state.messagePage + 1));
+  bindPagination("message", loadMessages);
   $("#message-list").addEventListener("click", (event) => {
     if (event.target.closest(".message-load-retry")) {
       loadMessages(1);
@@ -195,6 +188,7 @@ export function bindEvents() {
   $("#refresh-magic").addEventListener("click", refreshMagic);
   $("#add-manual-magic").addEventListener("click", addManualMagic);
   $("#magic-manual-cancel").addEventListener("click", closeManualPreview);
+  $("#magic-manual-dialog").addEventListener("close", () => { state.magicManualPreview = null; });
   $("#magic-manual-confirm").addEventListener("click", () => {
     if (state.magicManualPreview) submitManualMagic(state.magicManualPreview, "keep");
   });
@@ -207,12 +201,8 @@ export function bindEvents() {
   $("#magic-manual-id").addEventListener("keydown", (event) => {
     if (event.key === "Enter") addManualMagic();
   });
-  $("#magic-candidate-prev").addEventListener("click", () => {
-    state.magicCandidatePage = Math.max(1, state.magicCandidatePage - 1);
-    renderMagicCandidatePage();
-  });
-  $("#magic-candidate-next").addEventListener("click", () => {
-    state.magicCandidatePage = Math.min(state.magicCandidatePages, state.magicCandidatePage + 1);
+  bindPagination("magic-candidate", page => {
+    state.magicCandidatePage = page;
     renderMagicCandidatePage();
   });
   $("#migrate-brush-category").addEventListener("click", migrateBrushCategory);
@@ -224,8 +214,7 @@ export function bindEvents() {
       notifyErrorToast(error);
     }
   });
-  $("#search-prev").addEventListener("click", () => loadSearch(state.searchPage - 1));
-  $("#search-next").addEventListener("click", () => loadSearch(state.searchPage + 1));
+  bindPagination("search", loadSearch);
   $("#search-form").addEventListener("submit", (event) => {
     event.preventDefault();
     state.searchKeyword = $("#search-keyword").value.trim();

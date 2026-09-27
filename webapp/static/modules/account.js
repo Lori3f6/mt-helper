@@ -189,8 +189,8 @@ export function renderAccountInfo(data) {
     `<span>UID：${uid ? `<button class="privacy-reveal" type="button" aria-expanded="false" aria-label="显示 UID" title="点击显示 UID"><span class="privacy-hidden-value">${escapeHtml(uid)}</span></button>` : `<strong class="account-value">—</strong>`}</span>`,
     `<span>魔力值：<strong class="account-value">${escapeHtml(formatAccountNumber(data.bonus))}</strong></span>`,
     hourlyBonus,
-    `<span>分享率 / 上传 / 下载：<strong class="account-value">${escapeHtml(shareRate)} / ${escapeHtml(formatAccountBytes(data.uploaded))} / ${escapeHtml(formatAccountBytes(data.downloaded))}</strong></span>`,
-    `<span>当前活动：<strong class="account-value">↑${escapeHtml(formatAccountNumber(data.uploading))} / ↓${escapeHtml(formatAccountNumber(data.downloading))}</strong></span>`,
+    `<span>分享率 / 上传 / 下载：<strong class="account-value">${escapeHtml(shareRate)} / <span class="account-transfer"><span class="speed-arrow up" role="img" aria-label="上传">↑</span>${escapeHtml(formatAccountBytes(data.uploaded))}</span> / <span class="account-transfer"><span class="speed-arrow down" role="img" aria-label="下载">↓</span>${escapeHtml(formatAccountBytes(data.downloaded))}</span></strong></span>`,
+    `<span>当前活动：<strong class="account-value"><span class="account-transfer"><span class="speed-arrow up" role="img" aria-label="上传">↑</span>${escapeHtml(formatAccountNumber(data.uploading))}</span> / <span class="account-transfer"><span class="speed-arrow down" role="img" aria-label="下载">↓</span>${escapeHtml(formatAccountNumber(data.downloading))}</span></strong></span>`,
   ].filter(Boolean).join("");
 
   const profileLabels = {

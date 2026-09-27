@@ -192,8 +192,7 @@
                     <th><input id="brush-select-page" class="table-checkbox" type="checkbox" aria-label="选择本页刷流任务"></th>
                     <th data-sort-key="name">任务</th>
                     <th data-sort-key="score">收益分</th>
-                    <th data-sort-key="state">状态</th>
-                    <th data-sort-key="progress">进度</th>
+                    <th data-sort-key="progress">进度 / 状态</th>
                     <th data-sort-key="size">大小</th>
                     <th data-sort-key="upspeed">上传速度（总量）</th>
                     <th data-sort-key="dlspeed">下载速度（总量）</th>
@@ -201,17 +200,18 @@
                   </tr>
                 </thead>
                 <tbody id="brush-tasks-body">
-                  <tr><td colspan="9" class="empty">正在加载任务…</td></tr>
+                  <tr><td colspan="8" class="empty">正在加载任务…</td></tr>
                 </tbody>
               </table>
             </div>
             <div class="brush-task-pager" id="brush-task-pager" hidden>
               <label>每页<select id="brush-task-page-size"><option value="5">5 条</option><option value="10" selected>10 条</option><option value="20">20 条</option></select></label>
-              <span id="brush-task-page-info" class="task-meta"></span>
-              <div class="pager-actions">
+              <div class="pager-controls">
                 <button class="button secondary small" id="brush-task-prev" type="button">上一页</button>
+                <span class="page-number-group"><input id="brush-task-page" class="page-number" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="1" aria-label="刷流任务页码" title="回车或移出输入框跳转"> / <span id="brush-task-pages">1</span></span>
                 <button class="button secondary small" id="brush-task-next" type="button">下一页</button>
               </div>
+              <span id="brush-task-page-info" class="task-meta"></span>
             </div>
           </section>
         </div>
@@ -281,7 +281,7 @@
               </div>
               <div class="pager magic-candidate-pager">
                 <button class="button secondary" id="magic-candidate-prev" type="button">上一页</button>
-                <span id="magic-candidate-page">第 0 / 0 页</span>
+                <span class="page-number-group"><input id="magic-candidate-page" class="page-number" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="0" aria-label="刷魔候选页码" title="回车或移出输入框跳转" disabled> / <span id="magic-candidate-pages">0</span></span>
                 <button class="button secondary" id="magic-candidate-next" type="button">下一页</button>
               </div>
             </div>
@@ -357,8 +357,9 @@
       </div>
       <div class="pager">
         <button class="button secondary" id="search-prev">上一页</button>
-        <span id="search-page">第 0 / 0 页</span>
+        <span class="page-number-group"><input id="search-page" class="page-number" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="0" aria-label="搜索结果页码" title="回车或移出输入框跳转" disabled> / <span id="search-pages">0</span></span>
         <button class="button secondary" id="search-next">下一页</button>
+        <span id="search-total" class="task-meta"></span>
       </div>
     </section>
 
@@ -692,8 +693,8 @@
 
   </main>
 
-  <dialog id="magic-manual-dialog" class="magic-manual-dialog">
-    <h3>确认添加刷魔任务</h3>
+  <dialog id="magic-manual-dialog" class="magic-manual-dialog" aria-labelledby="magic-manual-title">
+    <h3 id="magic-manual-title">确认添加刷魔任务</h3>
     <div id="magic-manual-preview" class="magic-manual-preview"></div>
     <div class="dialog-actions">
       <button class="button secondary" id="magic-manual-cancel" type="button">取消</button>
@@ -741,13 +742,13 @@
       </div>
       <footer class="message-pager">
         <button class="button secondary small" id="message-prev" type="button">上一页</button>
-        <span id="message-page">第 0 / 0 页</span>
+        <span class="page-number-group"><input id="message-page" class="page-number" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="0" aria-label="通知页码" title="回车或移出输入框跳转" disabled> / <span id="message-pages">0</span></span>
         <button class="button secondary small" id="message-next" type="button">下一页</button>
       </footer>
     </section>
   </div>
 
-  <dialog id="message-detail-dialog" class="message-detail-dialog">
+  <dialog id="message-detail-dialog" class="message-detail-dialog" aria-labelledby="message-detail-title">
     <div class="message-detail-header">
       <div><p id="message-detail-meta" class="task-meta"></p><h2 id="message-detail-title">消息详情</h2></div>
       <button class="button secondary small" id="message-detail-close" type="button" aria-label="关闭消息详情">关闭</button>
@@ -761,6 +762,16 @@
     <div class="dialog-actions">
       <button class="button secondary" id="message-copy-stack" type="button" disabled>复制错误堆栈</button>
       <button class="button primary" id="message-detail-done" type="button">完成</button>
+    </div>
+  </dialog>
+
+  <dialog id="delete-task-dialog" class="delete-task-dialog" aria-labelledby="delete-task-title" aria-describedby="delete-task-name">
+    <h2 id="delete-task-title">删除任务</h2>
+    <p id="delete-task-name" class="message-detail-message"></p>
+    <div class="dialog-actions">
+      <button class="button secondary" type="button" data-dialog-close="" autofocus>取消</button>
+      <button class="button secondary" type="button" data-dialog-close="task">仅删除任务</button>
+      <button class="button danger" type="button" data-dialog-close="files">删除任务和文件</button>
     </div>
   </dialog>
 
