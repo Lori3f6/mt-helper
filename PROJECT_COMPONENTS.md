@@ -32,6 +32,7 @@ flowchart TD
 | 模块 | 职责 |
 | --- | --- |
 | `cli.py`、`__main__.py` | 服务启动、HTTP 控制命令、备份、显式旧状态导入。 |
+| `bootstrap.py` | 源码/tar 入口的环境检查、虚拟环境创建与修复、依赖安装和启动交接；仅依赖标准库。 |
 | `server.py` | HTTP 路由、静态资源和服务启动/关闭。 |
 | `http_auth.py`、`auth.py` | HTTP 认证边界，以及会话、密码和通行密钥管理。 |
 | `http_events.py` | SSE 状态与通知增量推送、断线续传。 |
@@ -76,6 +77,8 @@ flowchart TD
 ## 分发与可选工具
 
 `pyproject.toml` 只发布 `webapp` 包及网页资源，Python 要求 3.11+；`requirements-web.txt` 与包元数据固定同一 WebAuthn 版本。`build_web_release.sh` 提供无需安装包的 tar 分发。两种方式都使用 `VERSION` / 安装包元数据读取版本。
+
+源码/tar 的 `start_web.sh` 选择 Python 后直接执行 `bootstrap.py`，在项目初始化锁内准备 `.venv`，随后用 `exec` 交接给服务。运行依赖使用 `package==version` 固定版本；环境和依赖健康时不联网安装。`.bootstrap-cache/`、环境备份和锁文件排除在版本控制与 Docker 构建上下文之外。
 
 未迁移功能的参考实现统一放在 `archive/legacy/`，包括 Telegram Bot、RSS/新闻通知、限速、错误任务恢复和主机磁盘高级回收。归档保留原依赖清单和空间回收用例，不被网页包、发布包或当前测试目录引用。
 

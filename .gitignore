@@ -26,6 +26,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
+.venv.backup-*/
+.bootstrap-cache/
+.bootstrap.lock
 *.egg-info/
 build/
 dist/

@@ -4,7 +4,7 @@
 
 ## 启动
 
-首次部署先创建 Python 虚拟环境并安装 `requirements-web.txt`。新安装、旧版升级、Docker 和 systemd 的完整步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
+首次部署准备标准 Python 3.11+（含 SSL、SQLite）、可写项目目录和网络连接即可。启动脚本自动创建/修复 `.venv`、安装依赖，后续启动会复用已就绪的环境。新安装、旧版升级、Docker 和 systemd 的完整步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
 
 Linux 或 macOS 在发布版目录执行：
 
@@ -12,19 +12,16 @@ Linux 或 macOS 在发布版目录执行：
 ./start_web.sh
 ```
 
-Windows 或没有 Bash 时执行：
+只准备环境使用 `./start_web.sh --prepare-only`。可用 `MT_HELPER_PYTHON` 指定 Python；缺少 venv/ensurepip 时会自动下载 PyPA virtualenv 引导包。
+
+Windows 或没有 Bash 时手动安装依赖并启动：
 
 ```bash
+python -m pip install -r requirements-web.txt
 python -m webapp serve
 ```
 
-服务默认监听 `0.0.0.0:8765`，浏览器打开 `http://127.0.0.1:8765`。核心网页服务使用 Python 标准库；要使用通行密钥时，还需安装固定版本的 WebAuthn 服务器依赖：
-
-```bash
-python3 -m pip install -r requirements-web.txt
-```
-
-Docker 镜像会自动安装该依赖。需要 Python 3.11 或更高版本。
+服务默认监听 `0.0.0.0:8765`，浏览器打开 `http://127.0.0.1:8765`。启动脚本会安装通行密钥所需的固定版本 WebAuthn 依赖。Docker 镜像在构建时完成环境初始化。
 
 ## 首次设置
 

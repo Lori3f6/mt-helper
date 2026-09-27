@@ -9,6 +9,7 @@
 - [x] 删除已被新版替代的旧刷流入口、任务清理和 reannounce 脚本。
 - [x] 将未迁移能力归档到 `archive/legacy/`，隔离其依赖。
 - [x] 补充源码、tar、Docker、systemd 部署步骤。
+- [x] 一键启动自动准备 Python 虚拟环境、校验并安装依赖，兼容缺少 venv/ensurepip 的系统。
 - [x] 设置表单自动保存，显示保存状态并保留失败后的输入。
 - [ ] 完整运行时回归及真实 M-Team / qBittorrent / Bark 联调。
 
