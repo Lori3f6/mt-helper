@@ -548,6 +548,7 @@ class BrushStateStore(Repository):
         discount: str = "",
         reason: str = "",
         message: str = "",
+        task_snapshot: dict[str, Any] | None = None,
         occurred_unix: float | None = None,
     ) -> None:
         return self.history.record_log_event(
@@ -562,6 +563,7 @@ class BrushStateStore(Repository):
             discount=discount,
             reason=reason,
             message=message,
+            task_snapshot=task_snapshot,
             occurred_unix=occurred_unix,
         )
 
