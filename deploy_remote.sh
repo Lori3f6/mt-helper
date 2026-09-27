@@ -3,8 +3,13 @@ set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VERSION="${1:-$(tr -d '[:space:]' < "$PROJECT_ROOT/VERSION")}"
-REMOTE_HOST="${REMOTE_HOST:-langua@192.168.11.20}"
-REMOTE_DIR="${REMOTE_DIR:-/home/langua/mt-helper-web}"
+REMOTE_HOST="${REMOTE_HOST:-}"
+REMOTE_DIR="${REMOTE_DIR:-}"
+if [[ -z "$REMOTE_HOST" || -z "$REMOTE_DIR" ]]; then
+  echo "错误：部署前必须设置 REMOTE_HOST 和 REMOTE_DIR。" >&2
+  echo "示例：REMOTE_HOST=user@example.com REMOTE_DIR=/opt/mt-helper-web ./deploy_remote.sh" >&2
+  exit 2
+fi
 
 PACKAGE_NAME="mt-helper-web-$VERSION"
 ARCHIVE_FILE="$PACKAGE_NAME.tar.gz"

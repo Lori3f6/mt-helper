@@ -4,11 +4,8 @@ services:
     image: mt-helper-web:latest
     container_name: mt-helper-web
     restart: unless-stopped
-    # 若在 Linux 宿主机上遇 [Errno 113] No route to host 网络阻断，
-    # 可解除下行的注释直接使用宿主机网络栈：
+    # 使用主机网络时 8765 端口直接由宿主机监听，不配置 ports。
     network_mode: host
-    ports:
-      - "8765:8765"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
