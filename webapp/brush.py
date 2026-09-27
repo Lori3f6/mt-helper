@@ -17,14 +17,9 @@ from pathlib import Path
 from typing import Any
 
 from .cancellation import BrushStopped, CancellationToken
-from .backend import (
-    DEFAULT_BRUSH_DATABASE_PATH,
-    SettingsStore,
-    format_bytes,
-    format_discount,
-    is_qbit_configured,
-    make_torrent_name,
-)
+from .settings_schema import DEFAULT_BRUSH_DATABASE_PATH, is_qbit_configured
+from .formatting import format_bytes, format_discount, make_torrent_name
+from .settings import SettingsStore
 from .drivers import MTeamClient, QBitClient, find_added_task
 from .errors import ApiError, WebAppError
 from .brush_score import (

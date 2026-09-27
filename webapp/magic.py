@@ -11,13 +11,8 @@ from datetime import UTC, datetime
 from typing import Any, Mapping
 from uuid import uuid4
 
-from .backend import (
-    DEFAULT_BRUSH_DATABASE_PATH,
-    format_bytes,
-    format_discount,
-    is_qbit_configured,
-    make_torrent_name,
-)
+from .settings_schema import DEFAULT_BRUSH_DATABASE_PATH, is_qbit_configured
+from .formatting import format_bytes, format_discount, make_torrent_name
 from .diagnostics import exception_diagnostics
 from .drivers import MagicDriverFactory, QBitClient, find_added_task
 from .errors import ApiError, WebAppError

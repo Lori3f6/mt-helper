@@ -16,7 +16,7 @@ Bark 的 Seedbox 通知已实现；刷流失败和下载完成两类 Bark 开关
 
 ## 启动网页服务
 
-需要 Python 3.10 或更高版本。Linux/macOS 可在仓库根目录运行：
+需要 Python 3.11 或更高版本。Linux/macOS 可在仓库根目录运行：
 
 ~~~sh
 git clone https://github.com/Lori3f6/mt-helper.git

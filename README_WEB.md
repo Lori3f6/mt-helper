@@ -22,7 +22,7 @@ python -m webapp.server
 python3 -m pip install -r requirements-web.txt
 ```
 
-Docker 镜像会自动安装该依赖。建议使用 Python 3.10 或更高版本。
+Docker 镜像会自动安装该依赖。建议使用 Python 3.11 或更高版本。
 
 ## 首次设置
 
