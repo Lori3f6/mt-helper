@@ -170,6 +170,11 @@ class WebBackend:
         result = self.message_store.message(message_id)
         if result is None:
             raise WebAppError("消息不存在", 404)
+        payload = result.get("payload", {})
+        if result.get("event_type") == "cycle" and not payload.get("cycle_report"):
+            report = self.brush.status().get("cycle_report")
+            if report and report.get("run_id") == payload.get("run_id"):
+                payload["cycle_report"] = report
         return result
 
     def messages_after(self, message_id: int) -> list[dict[str, Any]]:

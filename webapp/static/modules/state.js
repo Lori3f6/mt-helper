@@ -1,6 +1,7 @@
 
 
 export const state = {
+  brushCycleReport: null,
   categories: [],
   accountLoading: false,
   messagePage: 1,
@@ -46,7 +47,6 @@ export const state = {
   brushNextRunReceivedAt: 0,
   brushCycleEtaSeconds: null,
   brushCycleEtaReceivedAt: 0,
-  currentBrushCandidate: null,
   brushStatusEnabled: false,
   brushStatusRunning: false,
   brushSchedulerReady: false,

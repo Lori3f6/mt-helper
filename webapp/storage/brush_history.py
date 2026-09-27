@@ -65,6 +65,7 @@ class BrushHistory(Repository):
         trace_id: str = "",
         error_type: str = "",
         traceback_text: str = "",
+        report: dict[str, Any] | None = None,
         now_unix: float | None = None,
     ) -> int | None:
         if now_unix is None:
@@ -98,7 +99,10 @@ class BrushHistory(Repository):
                 "SELECT * FROM brush_logs WHERE id = ?", (int(run_id),)
             ).fetchone()
             if row:
-                return _mirror_brush_log(connection, dict(row))
+                payload = dict(row)
+                if report is not None:
+                    payload["cycle_report"] = report
+                return _mirror_brush_log(connection, payload)
             return None
 
     def record_log_event(

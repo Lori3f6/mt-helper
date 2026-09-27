@@ -19,6 +19,7 @@ from ..formatting import format_bytes, format_discount, make_torrent_name
 from ..settings_schema import is_qbit_configured
 from .constants import DETAIL_RETRY_COUNT, FREE_DISCOUNTS, ID_IN_NAME
 from .policy import BrushPolicy
+from .report import BrushCycleReport
 from .retention import BrushRetention
 from .rss import parse_datetime
 from .runtime import BrushRuntime
@@ -41,13 +42,16 @@ class BrushCycle:
         values = self.settings.load()
         self.state.purge_logs(BrushPolicy._log_retention_days(values))
         run_id = self.state.start_brush_run()
+        report = BrushCycleReport(self.runtime, run_id)
         try:
-            result = self._execute_cycle_body(run_id)
+            result = self._execute_cycle_body(run_id, report)
         except BrushStopped:
             self.state.finish_brush_run(
                 run_id,
                 status="stopped",
                 message="刷流已停止",
+                added_count=report.added_count,
+                report=report.finish("stopped", "刷流已停止"),
             )
             raise
         except Exception as exc:
@@ -59,6 +63,8 @@ class BrushCycle:
                 trace_id=diagnostic["trace_id"],
                 error_type=diagnostic["error_type"],
                 traceback_text=diagnostic["traceback"],
+                added_count=report.added_count,
+                report=report.finish("error", diagnostic["message"]),
             )
             if message_id:
                 setattr(exc, "message_id", message_id)
@@ -69,10 +75,11 @@ class BrushCycle:
             message=str(result.get("message", "")),
             added_count=int(result.get("added", 0) or 0),
             deleted_count=int(result.get("deleted", 0) or 0),
+            report=report.finish("success", str(result.get("message", ""))),
         )
         return result
 
-    def _execute_cycle_body(self, run_id: int) -> dict[str, Any]:
+    def _execute_cycle_body(self, run_id: int, report: BrushCycleReport) -> dict[str, Any]:
         self.runtime._check_stopped()
         self.runtime._set_progress(3, "校验刷流配置")
         values = self.settings.load()
@@ -196,6 +203,7 @@ class BrushCycle:
                 "GET", rss_url, headers={"x-api-key": mt.api_key}, timeout=45
             )
         items = self.rss_parser(rss_body)
+        report.begin(items)
         self.runtime._check_stopped()
         if not items:
             return {"added": 0, "message": "RSS 中没有可处理的种子"}
@@ -254,6 +262,7 @@ class BrushCycle:
                 "retry_count": max(0, int(retry_count)),
                 "retry_total": DETAIL_RETRY_COUNT,
             }
+            report.update(item_index, **candidate)
             updates: dict[str, Any] = {
                 "progress_percent": max(
                     0, min(100, round(33 + 36 * item_index / max(1, len(items))))
@@ -378,13 +387,16 @@ class BrushCycle:
                 continue
 
             self.state.cache_rejection(torrent_id, "", 0)
-
+            qualification_reason = (
+                f"{format_discount(discount)}，大小 {format_bytes(size)}；"
+                f"下载/做种 {leechers}/{seeders}，已通过筛选条件"
+            )
             set_candidate_progress(
                 item_index,
                 name,
                 "符合：已通过筛选条件",
                 result="qualified",
-                reason="已通过筛选条件",
+                reason=qualification_reason,
             )
 
             candidates.append(
@@ -399,6 +411,7 @@ class BrushCycle:
                     "seeders": seeders,
                     "leechers": leechers,
                     "score": rate_torrent(seeders, leechers, discount, size),
+                    "qualification_reason": qualification_reason,
                 }
             )
 
@@ -412,6 +425,7 @@ class BrushCycle:
         )
         self.runtime._set_progress(72, f"候选筛选完成（{len(candidates)} 个），准备添加")
         self.runtime._set_status(progress_activity="cycle", cycle_eta_seconds=None)
+        report.phase("筛选已完成，正在添加符合条件的任务")
         added = 0
         for candidate_index, candidate in enumerate(candidates):
             self.runtime._check_stopped()
@@ -425,17 +439,52 @@ class BrushCycle:
             size = candidate["size"]
             discount = candidate["discount"]
             if BrushPolicy._over_space_budget(brush_size, available, values, size):
+                report.update(
+                    candidate["item_index"],
+                    result="not_qualified",
+                    reason="已通过筛选，但添加前剩余刷流空间不足",
+                )
                 continue
 
             torrent_name = make_torrent_name(torrent_id, details, category)
-            self.runtime._delay(delay_min, delay_max)
-            download_url = mt.download_url(torrent_id)
-            self.runtime._check_stopped()
-            torrent_file = self._download_torrent(mt, download_url, torrent_dir, torrent_name)
-            self.runtime._check_stopped()
-            response = qbit.add_torrent_file(torrent_file, category, tags, torrent_name, save_path)
-            if not self._add_response_ok(response):
+            report.update(candidate["item_index"], result="adding", reason="已通过筛选，正在添加")
+            try:
+                self.runtime._delay(delay_min, delay_max)
+                download_url = mt.download_url(torrent_id)
+                self.runtime._check_stopped()
+                torrent_file = self._download_torrent(mt, download_url, torrent_dir, torrent_name)
+                self.runtime._check_stopped()
+                response = qbit.add_torrent_file(
+                    torrent_file, category, tags, torrent_name, save_path
+                )
+                if not self._add_response_ok(response):
+                    raise ApiError("qBittorrent 未确认添加成功")
+            except BrushStopped:
+                raise
+            except Exception as exc:
+                diagnostic = exception_diagnostics(exc)
+                failed_seeds.append(
+                    {
+                        "id": torrent_id,
+                        "name": name,
+                        "error": diagnostic["message"],
+                        "error_type": diagnostic["error_type"],
+                        "trace_id": diagnostic["trace_id"],
+                        "traceback": diagnostic["traceback"],
+                    }
+                )
+                report.update(
+                    candidate["item_index"],
+                    result="failed",
+                    reason=f"添加失败：{diagnostic['message']}",
+                )
                 continue
+            added += 1
+            report.update(
+                candidate["item_index"],
+                result="added",
+                reason=f"{candidate['qualification_reason']}；qBittorrent 已接受添加",
+            )
             matching = find_added_task(qbit, torrent_name, prefix=f"[{torrent_id}]")
             qbit_hash = str(matching.get("hash", "")) if matching else ""
             self.state.record_added(
@@ -460,11 +509,8 @@ class BrushCycle:
                 message=f"新增 {format_discount(discount)} 任务",
             )
             self.runtime._check_stopped()
-            added += 1
             available -= size
             brush_size += size
-            if BrushPolicy._over_space_budget(brush_size, available, values):
-                break
 
         self.runtime._set_progress(99, "整理本轮结果")
         result_message = f"本轮添加 {added} 个刷流任务"
@@ -482,21 +528,25 @@ class BrushCycle:
                     source="刷流",
                     event_type="candidate_fetch_failures",
                     severity="error",
-                    title=f"刷流完成：{len(failed_seeds)} 个候选获取失败",
+                    title=f"刷流完成：{len(failed_seeds)} 个候选处理失败",
                     message=(
-                        f"{result_message}；{len(failed_seeds)} 个种子详情获取失败并已跳过，其余候选继续执行。\n"
-                        "错误种子项：\n" + "\n".join(failure_lines)
+                        f"{result_message}；{len(failed_seeds)} 个种子获取或添加失败并已跳过，其余候选继续执行。"
                     ),
                     details=(
-                        f"本次刷流结果：{result_message}；{len(failed_seeds)} 个种子详情获取失败并已跳过。\n\n错误种子项：\n"
+                        f"本次刷流结果：{result_message}；{len(failed_seeds)} 个种子处理失败并已跳过。\n\n错误种子项：\n"
                         + "\n".join(failure_lines)
                     ),
-                    error_type="RSS 候选详情获取失败",
+                    error_type="RSS 候选处理失败",
                     traceback_text=traceback_text,
                     payload={
                         "result": result_message,
                         "added": added,
                         "failed_seeds": failed_seeds,
+                        "cycle_report": {
+                            **report.snapshot(),
+                            "status": "success",
+                            "reason": result_message,
+                        },
                     },
                 )
             except Exception:
