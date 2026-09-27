@@ -122,6 +122,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
                 f"{self.host}/{endpoint.lstrip('/')}",
                 form=payload if form else None,
                 json_body=None if form else payload,
+                operation=f"mteam:{endpoint}",
                 headers={
                     "x-api-key": self.api_key,
                     "Origin": self.web_origin,
@@ -139,7 +140,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             raise ApiError("M-Team 返回格式无效")
         msg = str(data.get("message", ""))
         if msg.upper() != "SUCCESS":
-            if "TOO MANY" in msg.upper() or "BAN" in msg.upper() or "LIMIT" in msg.upper():
+            if "TOO MANY" in msg.upper() or "BAN" in msg.upper() or "LIMIT" in msg.upper() or any(text in msg for text in ("請求過於頻繁", "请求过于频繁")):
                 self.set_cooldown(900.0)
             raise ApiError(f"M-Team API {endpoint} 返回错误：{data.get('message', '未知错误')}", 502)
         return data
@@ -198,6 +199,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             return self.session.request(
                 "GET",
                 url.strip(),
+                operation=f"mteam:{endpoint}",
                 headers={
                     "x-api-key": self.api_key,
                     "Origin": self.web_origin,
