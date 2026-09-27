@@ -46,7 +46,7 @@ class HttpDomainRegistry:
 
     def update(self, changes: dict[str, bool]) -> dict[str, bool]:
         with self._lock:
-            domains = self._load()
+            domains = dict(self._load())
             for name, enabled in changes.items():
                 if not isinstance(enabled, bool):
                     raise ValueError("Domain logging switches must be boolean")
@@ -54,6 +54,7 @@ class HttpDomainRegistry:
                 if not domain:
                     raise ValueError("Invalid logging domain")
                 domains[domain.lower()] = enabled
+            self._domains = domains
             self._save()
             return dict(domains)
 

@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -22,13 +23,15 @@ from .http_audit import request_scope as request_scope
 from .http_cancel import _CancellableHTTPHandler, _CancellableHTTPSHandler, _interrupt_response
 
 _HTTP_DOMAIN_REGISTRY = None
+_REGISTRY_LOCK = threading.Lock()
 
 
 def _domain_registry() -> HttpDomainRegistry:
     global _HTTP_DOMAIN_REGISTRY
-    if _HTTP_DOMAIN_REGISTRY is None:
-        settings_path = Path(os.environ.get("WEB_SETTINGS_PATH") or DEFAULT_SETTINGS_PATH)
-        _HTTP_DOMAIN_REGISTRY = HttpDomainRegistry(settings_path.with_name("http_domains.json"))
+    with _REGISTRY_LOCK:
+        if _HTTP_DOMAIN_REGISTRY is None:
+            settings_path = Path(os.environ.get("WEB_SETTINGS_PATH") or DEFAULT_SETTINGS_PATH)
+            _HTTP_DOMAIN_REGISTRY = HttpDomainRegistry(settings_path.with_name("http_domains.json"))
     return _HTTP_DOMAIN_REGISTRY
 
 
