@@ -7,6 +7,7 @@ independent local process.
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -56,6 +57,7 @@ class WebBackend:
         self, settings: SettingsStore | None = None, *, database: Database | None = None
     ) -> None:
         self.settings = settings or SettingsStore()
+        self._settings_update_lock = threading.RLock()
         self.database = database or Database(resolve_database_path(self.settings.path))
         self.message_store = MessageStore(self.database)
         self.brush = BrushService(self.settings, state=BrushStateStore(database=self.database))
@@ -103,20 +105,33 @@ class WebBackend:
         return self.settings.public()
 
     def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
-        result = self.settings.update(payload)
-        self.account.settings_changed(self.settings.load(), payload)
-        if result.get("brush_enabled"):
-            self.brush.set_enabled(True)
-        else:
-            self.brush.set_enabled(False)
-        self.brush.wake()
-        if result.get("magic_enabled"):
-            self.magic.set_enabled(True)
-        else:
-            self.magic.set_enabled(False)
-        self.magic.wake()
-        self.reannounce.wake()
-        return result
+        with self._settings_update_lock:
+            previous = self.settings.load()
+            result = self.settings.update(payload)
+            values = self.settings.load()
+            changed = {key: value for key, value in values.items() if previous.get(key) != value}
+            if not changed:
+                return result
+            self.account.settings_changed(values, changed)
+            if "brush_enabled" in changed:
+                self.brush.apply_enabled(
+                    bool(values["brush_enabled"]), was_enabled=bool(previous["brush_enabled"])
+                )
+            if "magic_enabled" in changed:
+                self.magic.apply_enabled(
+                    bool(values["magic_enabled"]), was_enabled=bool(previous["magic_enabled"])
+                )
+            shared = any(
+                key.startswith(("common_", "qbit_", "mt_")) or key == "use_ipv6_download"
+                for key in changed
+            )
+            if shared or any(key.startswith("brush_") for key in changed):
+                self.brush.wake()
+            if shared or any(key.startswith("magic_") for key in changed):
+                self.magic.wake()
+            if any(key.startswith(("common_auto_reannounce_", "qbit_")) for key in changed):
+                self.reannounce.wake()
+            return result
 
     def setting_secret(self, name: str) -> dict[str, str]:
         if name not in SECRET_KEYS:

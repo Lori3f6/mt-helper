@@ -104,7 +104,8 @@ class SettingsStore:
     def _update_locked(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise WebAppError("设置内容必须是 JSON 对象")
-        values = self.load()
+        previous = self.load()
+        values = dict(previous)
         clear_secrets = payload.get("clear_secrets", [])
         if not isinstance(clear_secrets, list):
             clear_secrets = []
@@ -188,7 +189,8 @@ class SettingsStore:
         ):
             raise WebAppError("刷魔最小种子大小不能大于最大种子大小")
 
-        self._save(values)
+        if values != previous or not self.path.is_file():
+            self._save(values)
         return self.public()
 
     def _save(self, values: dict[str, Any]) -> None:

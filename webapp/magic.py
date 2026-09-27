@@ -148,6 +148,11 @@ class MagicService:
         enabled = bool(enabled)
         was_enabled = bool(self.settings.load().get("magic_enabled", False))
         self.settings.update({"magic_enabled": enabled})
+        return self.apply_enabled(enabled, was_enabled=was_enabled)
+
+    def apply_enabled(self, enabled: bool, *, was_enabled: bool) -> dict[str, Any]:
+        """Apply a persisted switch without writing the settings file again."""
+        enabled = bool(enabled)
         with self.runtime._status_lock:
             self.runtime._status["enabled"] = enabled
             self.runtime._status["last_message"] = "刷魔已启用" if enabled else "刷魔已停止"
