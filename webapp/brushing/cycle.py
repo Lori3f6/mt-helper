@@ -491,12 +491,15 @@ class BrushCycle:
                 )
             swarm_reason = f"{seeders} 做种 / {leechers} 下载"
             if seeders > 0:
-                ratio = leechers / seeders
+                # With no downloaders the download-to-seeder ratio is unbounded,
+                # so it must pass the minimum ratio check instead of being cached.
+                ratio = float("inf") if leechers == 0 else leechers / seeders
                 if ratio < ratio_limit:
                     reasons.append(
                         f"下载比例不足（{swarm_reason}；下载/做种 {ratio:.3f} < {ratio_limit:g}）"
                     )
-                swarm_reason += f"，下载/做种 {ratio:.3f}（要求 ≥ {ratio_limit:g}）"
+                ratio_display = "∞" if leechers == 0 else f"{ratio:.3f}"
+                swarm_reason += f"，下载/做种 {ratio_display}（要求 ≥ {ratio_limit:g}）"
             else:
                 swarm_reason += "，零做种免检下载比例"
 

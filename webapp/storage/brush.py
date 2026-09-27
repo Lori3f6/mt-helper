@@ -16,7 +16,7 @@ from .reannounce import ReannounceStateStore
 
 ID_IN_NAME = re.compile(r"\[(\d+)\]")
 RSS_CACHE_TIMEZONE = timezone(timedelta(hours=8))
-RSS_REJECTION_RULES_VERSION = "2"
+RSS_REJECTION_RULES_VERSION = "3"
 
 
 class BrushStateStore(Repository):
