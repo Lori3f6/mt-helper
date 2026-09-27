@@ -4,7 +4,7 @@
 
 网页继续使用 `./start_web.sh`，统一入口是 `python -m webapp serve`。安装源码或 wheel 后可用 `mt-helper serve`。Python 最低版本为 3.11。
 
-`start_brush.sh`、`loop_brush.sh` 已停用，运行时提示迁移并退出（状态码 2）；重复的 `mteam/brush.py` 已移除。升级前请停止旧脚本，并删除相应 cron/systemd 定时项。0.4.0 的进程锁无法约束旧版本已经启动的进程。
+`start_brush.sh`、`loop_brush.sh` 已移除；重复的 `mteam/brush.py` 已移除。升级前请停止旧脚本，并删除相应 cron/systemd 定时项。0.4.0 的进程锁无法约束旧版本已经启动的进程。
 
 服务启动后使用网页或 CLI 控制刷流：
 
@@ -48,6 +48,8 @@ python -m webapp --data-dir /path/to/data backup --destination /path/to/new-back
 回退前停止服务，恢复配套的旧代码及升级前数据副本，不将新数据库直接交给不支持其版本的旧程序。保留原备份以便重新升级。
 
 远程部署需要显式设置 `REMOTE_HOST`、`REMOTE_DIR`，并事先停止原服务。脚本通过新版本的备份代码生成数据库副本、保留数据目录，再安装文件；原 `webapp/` 保存在带时间戳的目录中。它不会重启服务。使用自定义数据路径的实例应自行备份、部署，脚本只管理目标目录的 `data/`。
+
+升级时，目标目录残留的旧刷流入口、旧刷流实现和 Telegram 备份副本会移入 `retired_code_<时间>/`，不再保留在原入口位置。数据和其他独立工具不受影响。
 
 ## 保留的独立工具
 

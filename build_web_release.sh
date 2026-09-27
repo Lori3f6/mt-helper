@@ -25,7 +25,6 @@ cp "$PROJECT_ROOT/start_web.sh" "$PROJECT_ROOT/README_WEB.md" \
   "$PROJECT_ROOT/requirements-web.txt" "$PROJECT_ROOT/pyproject.toml" \
   "$PROJECT_ROOT/README.md" "$PROJECT_ROOT/CHANGELOG.md" \
   "$PROJECT_ROOT/PROJECT_COMPONENTS.md" "$PROJECT_ROOT/MIGRATION.md" \
-  "$PROJECT_ROOT/start_brush.sh" "$PROJECT_ROOT/loop_brush.sh" \
   "$PROJECT_ROOT/Dockerfile" "$PROJECT_ROOT/docker-compose.yml" "$PACKAGE_PATH/"
 printf '%s\n' "$VERSION" > "$PACKAGE_PATH/VERSION"
 cp "$PROJECT_ROOT/Dockerfile" "$PROJECT_ROOT/docker-compose.yml" "$PROJECT_ROOT/deploy_remote.sh" "$DIST_PATH/"

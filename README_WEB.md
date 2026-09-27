@@ -55,6 +55,6 @@ Docker 镜像会自动安装该依赖。需要 Python 3.11 或更高版本。
 
 ## 升级与维护
 
-0.4.0 将刷流、刷魔、账号、通知、存储和浏览器功能拆分为独立模块。原 `loop_brush.sh`、`start_brush.sh` 已停用；使用网页或 `python -m webapp brush start/stop/status/run` 控制现有服务。一个数据库只允许一个服务进程。
+0.4.0 将刷流、刷魔、账号、通知、存储和浏览器功能拆分为独立模块。原 `loop_brush.sh`、`start_brush.sh` 已移除；使用网页或 `python -m webapp brush start/stop/status/run` 控制现有服务。一个数据库只允许一个服务进程。
 
 使用 `python -m webapp backup --destination /path/to/new-backup` 生成包含 WAL 数据的 SQLite 副本及设置备份。旧 JSON 状态不会自动导入，需要时在停服后运行 `import-legacy`。完整步骤和回退说明见 [MIGRATION.md](MIGRATION.md)，模块职责见 [PROJECT_COMPONENTS.md](PROJECT_COMPONENTS.md)。

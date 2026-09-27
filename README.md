@@ -89,7 +89,7 @@ python -m webapp tasks reannounce TORRENT_HASH
 
 CLI 通过网页 API 控制现有调度器。服务地址可用 `--url` 或 `MT_HELPER_URL` 设置，等待时间可用 `--timeout` 指定；启用认证后，使用 `MT_HELPER_API_KEY` 或 `--api-key-file` 提供服务 API key。
 
-`loop_brush.sh`、`start_brush.sh` 已停用，调用时会提示迁移并以状态码 2 退出；原 `mteam/brush.py` 实现已移除。请移除旧 cron/systemd 调度项，在网页配置刷流、保种、空间规则和自动 reannounce。同一数据目录只允许一个服务进程。
+`loop_brush.sh`、`start_brush.sh` 已移除；原 `mteam/brush.py` 实现已移除。请移除旧 cron/systemd 调度项，在网页配置刷流、保种、空间规则和自动 reannounce。同一数据目录只允许一个服务进程。
 
 升级保留现有设置、SQLite 表和消息编号。旧 CLI 的 JSON 状态不会自动导入；需要迁移时，停服后显式执行 `python -m webapp import-legacy --source /path/to/brush_data.json`，再启动服务。
 

@@ -51,7 +51,7 @@ flowchart TD
 
 服务通过构造参数接收存储、驱动工厂或回调；业务模块不导入 `backend.py` 或 HTTP 路由。调度器组合工作对象，不使用继承或动态属性转发拼接功能。`BrushRuntime`、`MagicRuntime` 只共享所属功能的状态、取消、进度和驱动依赖，不反向引用调度器。
 
-`backend.py`、`brush.py`、`magic.py` 和 `magic_state.py` 保留部分旧名称与显式转发方法，减少现有调用方的迁移成本。新增代码应直接导入实际负责该功能的模块。
+`backend.py`、`brush.py` 和 `magic.py` 保留部分旧名称与显式转发方法，减少现有调用方的迁移成本。新增代码应直接导入实际负责该功能的模块。
 
 ## 状态与并发
 

@@ -2,7 +2,6 @@
 import io
 import json
 import os
-import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -51,10 +50,3 @@ class CliTests(unittest.TestCase):
             with restored.connection() as connection:
                 self.assertEqual(connection.execute("SELECT mteam_id FROM brush_torrents").fetchone()[0], "123")
             self.assertEqual((root / "backup" / "web_settings.json").read_text(), settings.read_text())
-
-    def test_retired_entrypoints_fail_without_running_automation(self):
-        root = Path(__file__).resolve().parents[1]
-        for name in ("start_brush.sh", "loop_brush.sh"):
-            result = subprocess.run(["bash", str(root / name)], capture_output=True, timeout=5)
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("已停用", result.stderr.decode())
