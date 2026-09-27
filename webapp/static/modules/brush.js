@@ -1,8 +1,8 @@
 import { requestJson } from "./api.js";
 import { nextServiceToggleAction, renderServiceToggle } from "./controls.js";
-import { renderCycleReport } from "./cycle-report.js";
+import { renderCandidateJudgment, renderCycleReport } from "./cycle-report.js";
 import { $, setTestResult, showToast } from "./dom.js";
-import { formatDuration } from "./format.js";
+import { escapeHtml, formatDuration } from "./format.js";
 import { errorText, notifyErrorToast } from "./messages.js";
 import { state } from "./state.js";
 import { loadTasks } from "./tasks.js";
@@ -54,7 +54,17 @@ export function renderBrushStatus(data) {
   const progress = Math.max(0, Math.min(100, Number(data.progress_percent) || 0));
   const progressTrack = $("#brush-progress-track");
   const progressBar = $("#brush-progress-bar");
-  $("#brush-progress-label").textContent = data.progress_label || "等待刷流";
+  const progressLabel = $("#brush-progress-label");
+  const current = data.current_candidate;
+  const candidate = current?.result === "checking" && data.previous_candidate
+    ? data.previous_candidate : current;
+  if (data.running && data.progress_activity === "cycle" && candidate && progress < 99) {
+    const retry = Number(current?.retry_count) > 0
+      ? ` · 重试 ${Number(current.retry_count)}/${Number(current.retry_total) || 3}` : "";
+    const displayCandidate = candidate.result === "failed"
+      ? { ...candidate, reason: "处理失败，详情请查看通知中心或候选列表" } : candidate;
+    progressLabel.innerHTML = `<span class="brush-candidate-name">RSS 候选 ${Number(current.position)}/${Number(current.total)}${escapeHtml(retry)} · ${candidate !== current ? "上一项：" : ""}${escapeHtml(candidate.name)}</span>${renderCandidateJudgment(displayCandidate, { includeStatus: true })}`;
+  } else progressLabel.textContent = data.progress_label || "等待刷流";
   $("#brush-progress-percent").textContent = `${Math.round(progress)}%`;
   progressBar.style.width = `${progress}%`;
   progressTrack.setAttribute("aria-valuenow", String(Math.round(progress)));
