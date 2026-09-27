@@ -461,6 +461,7 @@
               <fieldset>
                 <legend>网页登录 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">密码至少 12 个字符；0 表示会话不会自动过期。超过失败上限后会冷却 30 秒。</span></span></legend>
                 <label class="check"><input name="enabled" type="checkbox">启用用户名和密码验证</label>
+                <div id="auth-settings-fields" data-auth-enabled hidden>
                 <div class="grid two">
                   <label>用户名<span class="secret-control"><input name="username" type="password" autocomplete="username" maxlength="64"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
                   <label><span class="label-with-help">新密码 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">留空表示不修改当前密码。</span></span></span><span class="secret-control"><input name="password" type="password" autocomplete="new-password" minlength="12"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
@@ -471,6 +472,7 @@
                   <label>新 API key（仅显示这一次）<span class="secret-control"><input id="auth-api-key-once" type="password" readonly autocomplete="off"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
                   <button class="button secondary small" id="auth-api-key-copy" type="button">复制</button>
                 </div>
+                </div>
                 <div class="test-line">
                   <span id="auth-settings-status" class="settings-status test-result" data-autosave-status role="status" aria-live="polite">更改后自动保存</span>
                   <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
@@ -478,16 +480,19 @@
               </fieldset>
             </form>
 
-            <fieldset class="auth-passkey-panel">
-              <legend>通行密钥 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">需要 HTTPS 或 localhost；私钥由浏览器或认证器保管。</span></span></legend>
+            <fieldset class="auth-passkey-panel" data-auth-enabled hidden>
+              <legend>通行密钥 <span class="help-tip" id="auth-passkey-help" hidden><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">需要 HTTPS 或 localhost；私钥由浏览器或认证器保管。</span></span></legend>
+              <div id="auth-passkey-controls" hidden>
               <div class="grid two">
                 <label>此设备名称<input id="auth-passkey-name" type="text" maxlength="64" value="我的设备"></label>
-                <div class="test-line passkey-action"><button class="button secondary" id="auth-passkey-add" type="button">注册通行密钥</button><span id="auth-passkey-status" class="test-result"></span></div>
+                <div class="test-line passkey-action"><button class="button secondary" id="auth-passkey-add" type="button">注册通行密钥</button></div>
               </div>
               <ul class="auth-passkey-list" id="auth-passkey-list"></ul>
+              </div>
+              <p id="auth-passkey-status" class="test-result">正在读取通行密钥状态…</p>
             </fieldset>
 
-            <fieldset>
+            <fieldset data-auth-enabled hidden>
               <legend>服务 API key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">明文只在生成或轮换后显示一次，请保存到密码管理器。</span></span></legend>
               <p id="auth-api-key-status" class="field-help">加载中…</p>
               <button class="button secondary" id="auth-api-key-rotate" type="button">轮换 API key</button>

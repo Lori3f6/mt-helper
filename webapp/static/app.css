@@ -614,3 +614,4 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
 .settings-form [aria-invalid="true"] { border-color: var(--danger); }
 .settings-form .form-actions { position: sticky; bottom: 0; z-index: 3; padding: 12px 0; background: var(--surface); border-top: 1px solid var(--border); }
 [data-autosave-retry][hidden] { display: none; }
+[data-auth-enabled][hidden], #auth-passkey-help[hidden], #auth-passkey-controls[hidden] { display: none; }

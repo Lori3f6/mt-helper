@@ -108,6 +108,24 @@ export async function logout() {
   showAuthLogin("已退出登录。", false);
 }
 
+export function syncAuthSettingsVisibility() {
+  const enabled = $("#auth-settings-form").elements.namedItem("enabled").checked;
+  document.querySelectorAll("[data-auth-enabled]").forEach((section) => {
+    section.hidden = !enabled;
+    section.inert = !enabled;
+  });
+  $("#auth-settings-fields").querySelectorAll("input").forEach((input) => {
+    input.disabled = !enabled;
+    if (input.type === "number") input.required = enabled;
+  });
+  const installed = state.auth.status.webauthn_available === true;
+  $("#auth-passkey-controls").hidden = !installed;
+  $("#auth-passkey-help").hidden = !installed;
+  $("#auth-passkey-add").disabled = !savedAuthSettings?.enabled || !state.auth.authenticated
+    || !installed || !window.isSecureContext || !navigator.credentials?.create;
+  $("#auth-api-key-rotate").disabled = !savedAuthSettings?.enabled;
+}
+
 function renderAuthSettings(settings, canApply = (name) => !autoSaveFor($("#auth-settings-form"))?.isDirty(name)) {
   const form = $("#auth-settings-form");
   for (const name of ["enabled", "username", "max_retries", "login_timeout_seconds"]) {
@@ -120,11 +138,9 @@ function renderAuthSettings(settings, canApply = (name) => !autoSaveFor($("#auth
     ? "已生成服务 API key；明文不会再次显示。"
     : "尚未生成服务 API key。启用网页登录验证时会生成。";
   renderPasskeys(settings.passkeys || []);
-  const canRegister = state.auth.status.webauthn_available
-    && window.isSecureContext && Boolean(navigator.credentials?.create);
-  $("#auth-passkey-add").disabled = !settings.enabled || !canRegister;
+  syncAuthSettingsVisibility();
   $("#auth-passkey-status").textContent = !state.auth.status.webauthn_available
-    ? "通行密钥依赖未安装。请安装 requirements-web.txt。"
+    ? "通行密钥依赖尚未安装。"
     : !window.isSecureContext
       ? "当前来源不是安全上下文；请使用 HTTPS 或 localhost。"
       : "当前浏览器支持安全上下文。";
@@ -145,17 +161,19 @@ export async function loadAuthSettings() {
 
 export function bindAuthAutoSave() {
   const form = $("#auth-settings-form");
+  form.elements.namedItem("enabled").addEventListener("change", syncAuthSettingsVisibility);
+  syncAuthSettingsVisibility();
   bindAutoSave(form, {
     blurFields: ["username", "password"],
     load: loadAuthSettings,
     ready: () => !savedAuthSettings?.enabled || state.auth.authenticated,
-    read: () => ({
+    read: () => form.elements.namedItem("enabled").checked ? ({
       enabled: form.elements.namedItem("enabled").checked,
       username: form.elements.namedItem("username").value.trim(),
       password: form.elements.namedItem("password").value,
       max_retries: Number(form.elements.namedItem("max_retries").value),
       login_timeout_seconds: Number(form.elements.namedItem("login_timeout_seconds").value),
-    }),
+    }) : ({ enabled: false }),
     validate(values) {
       if (values.enabled && !values.username) return "请填写用户名后自动保存";
       if (values.password && values.password.length < 12) return "密码至少需要 12 个字符";
@@ -200,6 +218,7 @@ export function bindAuthAutoSave() {
         $("#auth-api-key-status").textContent = "登录验证已关闭，服务 API key 已撤销。";
         resumeAutoSaves();
       }
+      syncAuthSettingsVisibility();
     },
   });
 }
