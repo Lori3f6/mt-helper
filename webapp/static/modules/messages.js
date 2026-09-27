@@ -7,6 +7,8 @@ import { escapeHtml } from "./format.js";
 import { setPaginationLoading, updatePagination } from "./pagination.js";
 import { state } from "./state.js";
 
+let pendingMessagePage = null;
+
 export function errorText(error) {
   const lines = [error.message || String(error)];
   if (error.errorAt) lines.push(`错误触发时间：${error.errorAt}`);
@@ -130,6 +132,7 @@ export function renderMessages(data) {
 export async function loadMessages(page = state.messagePage) {
   if (state.messagesLoading) {
     state.messagesRefreshPending = true;
+    pendingMessagePage = page;
     return;
   }
   state.messagesLoading = true;
@@ -155,7 +158,9 @@ export async function loadMessages(page = state.messagePage) {
     setPaginationLoading("message", false);
     if (state.messagesRefreshPending) {
       state.messagesRefreshPending = false;
-      if (state.messagePanelOpen) loadMessages(1);
+      const nextPage = pendingMessagePage ?? state.messagePage;
+      pendingMessagePage = null;
+      if (state.messagePanelOpen) loadMessages(nextPage);
     }
   }
 }
@@ -178,9 +183,9 @@ export function setMessagePanelOpen(open) {
     panel.inert = false;
     panel.removeAttribute("aria-hidden");
     document.body.classList.add("message-center-open");
-    window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
       if (state.messagePanelOpen) panel.classList.add("is-open");
-    });
+    }));
     state.messageUnread = 0;
     updateMessageUnread();
     loadMessages(1);
@@ -199,7 +204,8 @@ export function receiveMessage(message) {
   if (!message?.id) return;
   if (message.severity === "error") showErrorToast(message);
   if (state.messagePanelOpen) {
-    if (state.messagePage === 1) loadMessages(1);
+    if (state.messagesLoading) state.messagesRefreshPending = true;
+    else if (state.messagePage === 1) loadMessages(1);
     else {
       state.messageUnread += 1;
       updateMessageUnread();
