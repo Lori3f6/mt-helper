@@ -262,6 +262,7 @@ class BrushCycle:
         added = 0
         failed_seeds: list[dict[str, str]] = []
         average_wait_seconds = max(0.0, (delay_min + delay_max) / 2)
+        completed_indices: set[int] = set()
 
         def set_candidate_progress(
             item_index: int,
@@ -291,7 +292,11 @@ class BrushCycle:
                 elif result == "not_qualified":
                     qualified = False
             processing = result in {"checking", "qualified", "adding"}
-            completed = item_index + (0 if processing else 1)
+            if processing:
+                completed_indices.discard(item_index)
+            else:
+                completed_indices.add(item_index)
+            completed = len(completed_indices)
             remaining = len(items) - completed
             candidate = {
                 "torrent_id": str(items[item_index].get("id", "")),
@@ -317,7 +322,7 @@ class BrushCycle:
                     0, min(98, round(33 + 65 * completed / max(1, len(items))))
                 ),
                 "progress_label": (
-                    f"筛选 RSS 候选（{item_index + 1}/{len(items)}）：{name} · {judgment}"
+                    f"筛选 RSS 候选（已处理 {completed}/{len(items)}）：{name} · {judgment}"
                 ),
                 "progress_activity": "cycle",
                 "cycle_eta_seconds": round(average_wait_seconds * max(0, remaining), 1),
@@ -327,24 +332,44 @@ class BrushCycle:
                 updates["previous_candidate"] = candidate
             self.runtime._set_status(**updates)
 
+        def mark_existing(item_index: int, torrent_id: str, name: str) -> None:
+            set_candidate_progress(
+                item_index,
+                name,
+                "已存在：已经在 qBittorrent 任务列表",
+                result="existing",
+                existing_task=existing_task_details.get(torrent_id)
+                or task_brief(
+                    {}, tracked_by_id.get(torrent_id, {}), observed_unix=tasks_observed_unix
+                ),
+            )
+
+        # Classify the entire batch before checking any rejection cache or detail.
+        # Keep original positions in the report and RSS order among new candidates.
+        report.phase("正在过滤 qBittorrent 已有任务")
+        tracked_torrent_ids = {str(row["mteam_id"]) for row in self.state.rows()}
+        pending_items: list[tuple[int, dict[str, Any]]] = []
         for item_index, item in enumerate(items):
+            self.runtime._check_stopped()
+            torrent_id = str(item["id"])
+            if torrent_id in queued_torrent_ids or torrent_id in tracked_torrent_ids:
+                rss_name = str(item.get("title") or f"种子 {torrent_id}").strip()
+                mark_existing(item_index, torrent_id, rss_name)
+            else:
+                pending_items.append((item_index, item))
+        report.phase(f"已过滤 {len(completed_indices)} 项已有任务，筛选其余 RSS 候选")
+
+        for item_index, item in pending_items:
             self.runtime._check_stopped()
             now = prepare_candidate_cache()
             torrent_id = str(item["id"])
             rss_name = str(item.get("title") or f"种子 {torrent_id}").strip()
-            set_candidate_progress(item_index, rss_name, "判断中")
+            # Earlier candidates or concurrent work may have added this ID since
+            # the initial pass. Never request details or add the same task again.
             if torrent_id in queued_torrent_ids or self.state.has_id(torrent_id):
-                set_candidate_progress(
-                    item_index,
-                    rss_name,
-                    "已存在：已经在 qBittorrent 任务列表",
-                    result="existing",
-                    existing_task=existing_task_details.get(torrent_id)
-                    or task_brief(
-                        {}, tracked_by_id.get(torrent_id, {}), observed_unix=tasks_observed_unix
-                    ),
-                )
+                mark_existing(item_index, torrent_id, rss_name)
                 continue
+            set_candidate_progress(item_index, rss_name, "判断中")
             if self.state.is_in_cooldown(torrent_id, cooldown_hours=cooldown_hours):
                 set_candidate_progress(
                     item_index, rss_name, f"不符合：仍在冷却期（删除后 {cooldown_hours:g} 小时）"
