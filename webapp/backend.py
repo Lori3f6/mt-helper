@@ -349,6 +349,9 @@ class WebBackend:
     def reannounce_tasks(self, hashes: list[Any]) -> dict[str, Any]:
         return self.tasks.reannounce_tasks(hashes)
 
+    def reannounce_info(self, hashes: list[Any]) -> dict[str, Any]:
+        return self.tasks.reannounce_info(hashes)
+
     def list_tasks(
         self, page: int = 1, page_size: int = 20, group: str | None = None
     ) -> dict[str, Any]:

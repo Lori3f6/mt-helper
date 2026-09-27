@@ -8,6 +8,132 @@ import { errorText, notifyErrorToast } from "./messages.js";
 import { updatePagination } from "./pagination.js";
 import { TASK_GROUPS, state } from "./state.js";
 
+const REANNOUNCE_COOLDOWN_MS = 30_000;
+const REANNOUNCE_INFO_REFRESH_MS = 15_000;
+const REANNOUNCE_COOLDOWN_WARNING = "高频率 reannounce 可能导致账号被限制，请等待冷却结束。";
+
+function reannounceTimer(hash) {
+  const key = String(hash || "").toLowerCase();
+  if (!state.reannounceTimers.has(key)) {
+    state.reannounceTimers.set(key, {
+      suggestedSeconds: null,
+      trackerDueAt: 0,
+      trackerDurationSeconds: 0,
+      lastFetchedAt: 0,
+      stale: true,
+      loading: false,
+      pending: false,
+      cooldownUntil: 0,
+      cooldownStartedAt: 0,
+    });
+  }
+  return state.reannounceTimers.get(key);
+}
+
+function reannounceProgress(timer, now = Date.now()) {
+  if (timer.stale && timer.cooldownUntil > now) {
+    return Math.max(0, Math.min(100, ((now - timer.cooldownStartedAt) / REANNOUNCE_COOLDOWN_MS) * 100));
+  }
+  if (!timer.trackerDurationSeconds) return timer.trackerDueAt && now >= timer.trackerDueAt ? 100 : 0;
+  const remaining = Math.max(0, (timer.trackerDueAt - now) / 1000);
+  return Math.max(0, Math.min(100, (1 - remaining / timer.trackerDurationSeconds) * 100));
+}
+
+function reannounceButtonMarkup(task) {
+  const hash = String(task.hash || "").toLowerCase();
+  const timer = reannounceTimer(hash);
+  const cooling = timer.pending || timer.cooldownUntil > Date.now();
+  const minutes = timer.suggestedSeconds === null || timer.stale
+    ? "—"
+    : String(Math.ceil(timer.suggestedSeconds / 60));
+  const progress = reannounceProgress(timer);
+  const tooltip = cooling ? ` title="${REANNOUNCE_COOLDOWN_WARNING}"` : "";
+  return `<span class="reannounce-control"${tooltip}><button class="button secondary small reannounce-task${cooling ? " cooling" : ""}" data-hash="${escapeHtml(task.hash)}" style="--reannounce-progress:${progress}%" ${cooling ? "disabled" : ""}><span class="reannounce-task-progress" aria-hidden="true"></span><span class="reannounce-task-label">Reannounce (${minutes}分)</span></button></span>`;
+}
+
+async function refreshReannounceSuggestions(tasks) {
+  const now = Date.now();
+  const hashes = [...new Set(tasks.map(task => String(task.hash || "").toLowerCase()).filter(Boolean))];
+  const requested = hashes.filter(hash => {
+    const timer = reannounceTimer(hash);
+    return !timer.loading && (timer.stale || now - timer.lastFetchedAt >= REANNOUNCE_INFO_REFRESH_MS);
+  });
+  if (!requested.length) return;
+  requested.forEach(hash => { reannounceTimer(hash).loading = true; });
+  updateReannounceButtons();
+  try {
+    const data = await requestJson("/api/tasks/reannounce-info", {
+      method: "POST",
+      body: JSON.stringify({ hashes: requested }),
+      notifyErrors: false,
+    });
+    const refreshedAt = Date.now();
+    for (const hash of requested) {
+      const timer = reannounceTimer(hash);
+      const raw = data.reannounce_seconds?.[hash];
+      const seconds = raw === null || raw === undefined ? null : Number(raw);
+      const valid = Number.isFinite(seconds) && seconds >= 0;
+      const previousRemaining = timer.trackerDueAt
+        ? Math.max(0, (timer.trackerDueAt - refreshedAt) / 1000)
+        : null;
+      if (valid) {
+        const trackerAnnounced = timer.lastFetchedAt > 0
+          && timer.suggestedSeconds !== null
+          && previousRemaining !== null
+          && seconds > previousRemaining + 3;
+        if (trackerAnnounced) {
+          timer.cooldownStartedAt = refreshedAt;
+          timer.cooldownUntil = Math.max(timer.cooldownUntil, refreshedAt + REANNOUNCE_COOLDOWN_MS);
+        }
+        if (timer.stale || previousRemaining === null || trackerAnnounced) {
+          timer.trackerDurationSeconds = seconds;
+        }
+        timer.suggestedSeconds = seconds;
+        timer.trackerDueAt = refreshedAt + seconds * 1000;
+      } else {
+        timer.suggestedSeconds = null;
+        timer.trackerDueAt = 0;
+        timer.trackerDurationSeconds = 0;
+      }
+      timer.lastFetchedAt = refreshedAt;
+      timer.stale = false;
+      timer.loading = false;
+    }
+  } catch (_error) {
+    const failedAt = Date.now();
+    for (const hash of requested) {
+      const timer = reannounceTimer(hash);
+      timer.suggestedSeconds = null;
+      timer.trackerDueAt = 0;
+      timer.trackerDurationSeconds = 0;
+      timer.lastFetchedAt = failedAt;
+      timer.stale = false;
+      timer.loading = false;
+    }
+  }
+  updateReannounceButtons();
+}
+
+export function updateReannounceButtons() {
+  const now = Date.now();
+  document.querySelectorAll(".reannounce-task").forEach(button => {
+    const timer = reannounceTimer(button.dataset.hash);
+    const cooling = timer.pending || timer.cooldownUntil > now;
+    button.disabled = cooling;
+    button.classList.toggle("cooling", cooling);
+    const wrapper = button.closest(".reannounce-control");
+    if (wrapper) wrapper.title = cooling ? REANNOUNCE_COOLDOWN_WARNING : "";
+    const label = button.querySelector(".reannounce-task-label");
+    if (label) {
+      const minutes = timer.suggestedSeconds === null || timer.stale
+        ? "—"
+        : String(Math.ceil(Math.max(0, (timer.trackerDueAt - now) / 1000) / 60));
+      label.textContent = `Reannounce (${minutes}分)`;
+    }
+    button.style.setProperty("--reannounce-progress", `${reannounceProgress(timer, now)}%`);
+  });
+}
+
 export function replacementMeta(task) {
   if (!task.replacement_status) return "";
   const statuses = {
@@ -76,7 +202,7 @@ export function taskRow(task, table = "brush") {
       ? `<td><input class="table-checkbox brush-task-select" type="checkbox" data-hash="${hash}" aria-label="选择任务 ${escapeHtml(task.name)}" ${state.selectedBrushHashes.has(String(task.hash).toLowerCase()) ? "checked" : ""}></td>`
       : "";
     const reannounceButton = table === "brush"
-      ? `<button class="button secondary small reannounce-task" data-hash="${hash}">Reannounce</button>`
+      ? reannounceButtonMarkup(task)
       : "";
     const progressCells = table === "brush"
       ? `<td class="task-progress"><span class="task-progress-label">${progress.toFixed(1)}% <span class="task-progress-state">(${escapeHtml(stateLabel)})</span></span><div class="progress" role="progressbar" aria-label="任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}" aria-valuetext="${progress.toFixed(1)}%，${escapeHtml(plainStateLabel)}"><span style="width:${progress}%"></span></div></td>`
@@ -121,7 +247,10 @@ export function renderTaskGroup(bodySelector, items, sortState, table = "brush")
     return;
   }
   body.innerHTML = visible.map((task) => taskRow(task, table)).join("");
-  if (table === "brush") updateBrushTaskSelectionUi(visible);
+  if (table === "brush") {
+    updateBrushTaskSelectionUi(visible);
+    refreshReannounceSuggestions(visible);
+  }
 }
 
 export function updateBrushTaskSelectionUi(visible = null) {
@@ -276,15 +405,35 @@ export async function loadTasks({ refreshMTeam = false } = {}) {
 
 export async function reannounceTasks(hashes, button = null) {
   if (!hashes.length) return;
-  const originalText = button?.textContent;
-  if (button) {
+  const selectedHashes = [...new Set(hashes.map(hash => String(hash || "").toLowerCase()).filter(Boolean))];
+  if (!selectedHashes.length) return;
+  const now = Date.now();
+  const stillCooling = selectedHashes.some(hash => {
+    const timer = reannounceTimer(hash);
+    return timer.pending || timer.cooldownUntil > now;
+  });
+  if (stillCooling) {
+    showToast("所选任务的 reannounce 仍在冷却中，请等待至少 30 秒。");
+    return;
+  }
+  const originalText = button?.id === "brush-reannounce-selected" ? button.textContent : "";
+  selectedHashes.forEach(hash => {
+    const timer = reannounceTimer(hash);
+    timer.pending = true;
+    timer.cooldownStartedAt = now;
+    timer.cooldownUntil = now + REANNOUNCE_COOLDOWN_MS;
+    timer.stale = true;
+    timer.loading = false;
+  });
+  updateReannounceButtons();
+  if (button?.id === "brush-reannounce-selected") {
     button.disabled = true;
     button.textContent = "请求中…";
   }
   try {
     const result = await requestJson("/api/tasks/reannounce", {
       method: "POST",
-      body: JSON.stringify({ hashes }),
+      body: JSON.stringify({ hashes: selectedHashes }),
     });
     state.selectedBrushHashes.clear();
     showToast(result.message || "已发送 reannounce 请求");
@@ -292,11 +441,13 @@ export async function reannounceTasks(hashes, button = null) {
   } catch (error) {
     notifyErrorToast(error);
   } finally {
-    if (button) {
+    selectedHashes.forEach(hash => {
+      reannounceTimer(hash).pending = false;
+    });
+    updateReannounceButtons();
+    if (button?.id === "brush-reannounce-selected") {
       button.textContent = originalText || "重新汇报 tracker";
-      button.disabled = button.id === "brush-reannounce-selected"
-        ? state.selectedBrushHashes.size === 0
-        : false;
+      button.disabled = state.selectedBrushHashes.size === 0;
     }
   }
 }

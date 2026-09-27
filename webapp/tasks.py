@@ -82,6 +82,34 @@ class TaskService:
         )
         return {"message": f"已为 {len(selected)} 个任务发送 reannounce 请求", "hashes": selected}
 
+    def reannounce_info(self, hashes: list[Any]) -> dict[str, Any]:
+        if not isinstance(hashes, list):
+            raise WebAppError("任务 hash 列表格式无效")
+        selected = list(
+            dict.fromkeys(str(value).strip().lower() for value in hashes if str(value).strip())
+        )
+        if len(selected) > 100:
+            raise WebAppError("一次最多读取 100 个任务的 reannounce 间隔")
+        values = self.settings.load()
+        if not is_qbit_configured(values):
+            raise WebAppError("请先配置 qBittorrent")
+        client = self._bt_client(values)
+        client.test_connection()
+        properties = getattr(client, "torrent_properties", None)
+        result: dict[str, int | None] = {}
+        for torrent_hash in selected:
+            seconds = None
+            if callable(properties):
+                try:
+                    raw = properties(torrent_hash).get("reannounce")
+                    parsed = int(raw)
+                    if parsed >= 0:
+                        seconds = parsed
+                except Exception:
+                    pass
+            result[torrent_hash] = seconds
+        return {"reannounce_seconds": result}
+
     def list_tasks(
         self, page: int = 1, page_size: int = 20, group: str | None = None
     ) -> dict[str, Any]:

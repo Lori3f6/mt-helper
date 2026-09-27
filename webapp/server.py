@@ -199,6 +199,10 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 hashes = payload.get("hashes")
                 self._send_json(self.backend.reannounce_tasks(hashes))
                 return
+            if parsed.path == "/api/tasks/reannounce-info":
+                hashes = payload.get("hashes")
+                self._send_json(self.backend.reannounce_info(hashes))
+                return
             if parsed.path.startswith("/api/tasks/") and parsed.path.endswith("/category"):
                 hash_value = unquote(parsed.path[len("/api/tasks/") : -len("/category")]).strip("/")
                 self._send_json(

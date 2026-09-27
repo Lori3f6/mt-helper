@@ -68,6 +68,9 @@ class BTClient:
     def torrent_trackers(self, torrent_hash: str) -> list[dict[str, Any]]:
         raise NotImplementedError
 
+    def torrent_properties(self, torrent_hash: str) -> dict[str, Any]:
+        raise NotImplementedError
+
     def list_categories(self) -> dict[str, Any]:
         raise NotImplementedError
 

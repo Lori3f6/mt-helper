@@ -29,6 +29,7 @@ export const state = {
   tasksLoading: false,
   taskItems: { brush: [], magic: [], other: [] },
   selectedBrushHashes: new Set(),
+  reannounceTimers: new Map(),
   brushTaskPage: 1,
   brushTaskPageSize: 10,
   taskSort: {

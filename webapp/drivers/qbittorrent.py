@@ -127,6 +127,14 @@ class QBittorrentDriver(BTClient):
             raise ApiError("qBittorrent 返回的 tracker 列表格式无效")
         return [item for item in data if isinstance(item, dict)]
 
+    def torrent_properties(self, torrent_hash: str) -> dict[str, Any]:
+        data = self._json(
+            self._request("GET", "torrents/properties", query={"hash": torrent_hash})
+        )
+        if not isinstance(data, dict):
+            raise ApiError("qBittorrent 返回的种子属性格式无效")
+        return data
+
     def find_task(
         self,
         name: str,
