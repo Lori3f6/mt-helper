@@ -53,8 +53,10 @@ class BrushStateStore(Repository):
                 return None
             return str(row["reason"] or "")
 
-    def prepare_rss_cache(self, *, reset_daily: bool, now_unix: float | None = None) -> None:
-        """Invalidate old rules once and, optionally, clear once per GMT+8 calendar day."""
+    def prepare_rss_cache(
+        self, *, reset_daily: bool, force_reset: bool = False, now_unix: float | None = None
+    ) -> None:
+        """Invalidate old rules, optionally per GMT+8 day or explicitly at server startup."""
         now = time.time() if now_unix is None else now_unix
         day = datetime.fromtimestamp(now, RSS_CACHE_TIMEZONE).date().isoformat()
         with self._lock, self._connection() as connection:
@@ -69,7 +71,7 @@ class BrushStateStore(Repository):
                 metadata.get("rss_rejection_rules_version") != RSS_REJECTION_RULES_VERSION
             )
             new_day = reset_daily and metadata.get("rss_cache_reset_day") != day
-            if rules_changed or new_day:
+            if force_reset or rules_changed or new_day:
                 connection.execute("DELETE FROM brush_rss_rejections")
             if rules_changed:
                 connection.execute(

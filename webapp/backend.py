@@ -58,6 +58,7 @@ class WebBackend:
     ) -> None:
         self.settings = settings or SettingsStore()
         self._settings_update_lock = threading.RLock()
+        self._startup_cache_prepared = False
         self.database = database or Database(resolve_database_path(self.settings.path))
         self.message_store = MessageStore(self.database)
         self.brush = BrushService(self.settings, state=BrushStateStore(database=self.database))
@@ -90,6 +91,17 @@ class WebBackend:
         )
 
     def start(self) -> None:
+        # Reset once for this server instance, before any worker can reuse RSS
+        # judgments. Settings saves and brush enable/disable do not reset it.
+        with self._settings_update_lock:
+            if not self._startup_cache_prepared:
+                values = self.settings.load()
+                if values.get("brush_rss_cache_reset_on_start", True):
+                    self.brush.state.prepare_rss_cache(
+                        reset_daily=bool(values.get("brush_rss_cache_reset_daily", True)),
+                        force_reset=True,
+                    )
+                self._startup_cache_prepared = True
         self.brush.start()
         self.magic.start()
         self.reannounce.start()

@@ -586,7 +586,8 @@
             <label>刷流未完成任务数上限<input name="brush_max_unfinished_downloads" type="number" min="0" step="1" value="500"></label>
             <label>不符合候选缓存时间（分钟）<input name="brush_candidate_reject_cache_minutes" type="number" min="0" max="525600" step="1" value="480"></label>
           </div>
-          <label class="check"><input name="brush_rss_cache_reset_daily" type="checkbox" checked> 每日重置 RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">GMT+8 每天 0 点后首次请求时清空全部 RSS 判定缓存；关闭后仅按缓存时间过期。</span></span></label>
+          <label class="check"><input name="brush_rss_cache_reset_daily" type="checkbox" checked> 每日重置 RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">GMT+8 每天 0 点后首次请求时清空全部 RSS 判定缓存；关闭后不按日期重置。</span></span></label>
+          <label class="check"><input name="brush_rss_cache_reset_on_start" type="checkbox" checked> 启动网页服务时清空 RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">每次启动或重启网页服务时清空 RSS 判定缓存，下一轮重新筛选。修改后在下次启动时生效。</span></span></label>
         </fieldset>
 
         <fieldset>
