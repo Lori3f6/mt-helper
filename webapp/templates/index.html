@@ -443,7 +443,7 @@
             <label>未完成任务超时（小时）<input name="common_incomplete_timeout_hours" type="number" min="0" step="1" value="8"></label>
             <label>stallDL 连续时间（分钟）<input name="common_stall_dl_timeout_minutes" type="number" min="0" step="1" value="0"></label>
             <label>stallDL 删除后冷却（小时）<input name="common_stall_dl_cooldown_hours" type="number" min="0" step="1" value="8"></label>
-            <label>日志和消息保留时间（天）<input name="common_log_retention_days" type="number" min="0" step="1" value="30"></label>
+            <label><span class="label-with-help">日志、消息和历史记录保留时间（天） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">过期记录每天自动清理；设为 0 则不限制。刷魔判定所需的监控采样可能保留更久。</span></span></span><input name="common_log_retention_days" type="number" min="0" step="1" value="30"></label>
           </div>
           <label class="check"><input name="common_incomplete_timeout_same_as_free_time" type="checkbox" checked> 未完成任务超时与免费剩余时间相同</label>
           <label class="check"><input name="common_delete_unfinished_not_free" type="checkbox" checked> 未完成且失去免费优惠时删除</label>

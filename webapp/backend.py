@@ -24,6 +24,7 @@ from .errors import WebAppError
 from .formatting import format_bytes, format_discount
 from .formatting import make_torrent_name as make_torrent_name
 from .formatting import to_int as to_int
+from .history_retention import HistoryRetentionService
 from .magic import MagicService
 from .notifications import BarkNotifier
 from .reannounce import ReannounceService
@@ -67,6 +68,9 @@ class WebBackend:
             message_store=self.message_store,
             state=MagicStateStore(database=self.database),
         )
+        self.history_retention = HistoryRetentionService(
+            self.settings, self.brush.state, self.magic.state
+        )
         self.reannounce = ReannounceService(
             self.settings, ReannounceStateStore(self.database), self.message_store, self._bt_client
         )
@@ -106,8 +110,10 @@ class WebBackend:
         self.magic.start()
         self.reannounce.start()
         self.account.start()
+        self.history_retention.start()
 
     def stop(self) -> None:
+        self.history_retention.stop()
         self.account.stop()
         self.brush.stop()
         self.magic.stop()
@@ -143,6 +149,8 @@ class WebBackend:
                 self.magic.wake()
             if any(key.startswith(("common_auto_reannounce_", "qbit_")) for key in changed):
                 self.reannounce.wake()
+            if "common_log_retention_days" in changed:
+                self.history_retention.wake()
             return result
 
     def setting_secret(self, name: str) -> dict[str, str]:
