@@ -2,6 +2,7 @@ import { loadAccountInfo } from "./account.js";
 import { bindAuthAutoSave, copyServiceApiKey, loadAuthSettings, logout, registerPasskey, removePasskey, rotateServiceApiKey, submitPasskeyLogin, submitPasswordLogin } from "./auth.js";
 import { closeBrushCandidateDialog, migrateBrushCategory, openBrushCandidateDialog, toggleBrush } from "./brush.js";
 import { addSearchResult, loadCategories, loadSearch } from "./catalog.js";
+import { bindTaskTabs } from "./dashboard.js";
 import { $, alignHelpTip, showToast } from "./dom.js";
 import { refreshMagic, renderMagicCandidatePage, toggleMagic } from "./magic.js";
 import { addManualMagic, closeManualPreview, submitManualMagic } from "./manual.js";
@@ -41,6 +42,7 @@ export function bindSortHandlers() {
 }
 
 export function bindEvents() {
+  bindTaskTabs();
   const qbitDashboard = $("#qbit-dashboard");
   try {
     if (window.localStorage.getItem("qbit-dashboard-collapsed") === "true") {

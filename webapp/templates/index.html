@@ -167,13 +167,91 @@
         </section>
       </div>
 
-      <details class="panel-details task-section" id="magic-candidates-details">
-        <summary>
+      <div class="task-tabs" id="task-tabs">
+        <div class="task-tab-list" role="tablist" aria-label="任务分类">
+          <button id="task-tab-brush" class="task-tab" type="button" role="tab" aria-selected="true" aria-controls="task-panel-brush" data-task-tab="brush">刷流</button>
+          <button id="task-tab-magic" class="task-tab" type="button" role="tab" aria-selected="false" aria-controls="task-panel-magic" data-task-tab="magic" tabindex="-1">刷魔</button>
+          <button id="task-tab-other" class="task-tab" type="button" role="tab" aria-selected="false" aria-controls="task-panel-other" data-task-tab="other" tabindex="-1">其他</button>
+        </div>
+        <div id="task-panel-brush" class="task-tab-panel" role="tabpanel" aria-labelledby="task-tab-brush" tabindex="0">
+      <section class="panel-details task-group">
+        <header class="task-group-heading">
+          <div class="summary-left">
+            <h2>刷流任务</h2>
+            <span id="brush-task-count" class="task-meta"></span>
+          </div>
+        </header>
+        <div class="brush-task-selection">
+          <span id="brush-task-selection-count" class="task-meta">已选 0 项</span>
+          <button class="button secondary small" id="brush-reannounce-selected" type="button" disabled>重新汇报 tracker</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead data-sort-table="brush">
+              <tr>
+                <th><input id="brush-select-page" class="table-checkbox" type="checkbox" aria-label="选择本页刷流任务"></th>
+                <th data-sort-key="name">任务</th>
+                <th data-sort-key="score">收益分</th>
+                <th data-sort-key="state">状态</th>
+                <th data-sort-key="progress">进度</th>
+                <th data-sort-key="size">大小</th>
+                <th data-sort-key="upspeed">上传速度（总量）</th>
+                <th data-sort-key="dlspeed">下载速度（总量）</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="brush-tasks-body">
+              <tr><td colspan="9" class="empty">正在加载任务…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="brush-task-pager" id="brush-task-pager" hidden>
+          <label>每页<select id="brush-task-page-size"><option value="5">5 条</option><option value="10" selected>10 条</option><option value="20">20 条</option></select></label>
+          <span id="brush-task-page-info" class="task-meta"></span>
+          <div class="pager-actions">
+            <button class="button secondary small" id="brush-task-prev" type="button">上一页</button>
+            <button class="button secondary small" id="brush-task-next" type="button">下一页</button>
+          </div>
+        </div>
+      </section>
+        </div>
+        <div id="task-panel-magic" class="task-tab-panel" role="tabpanel" aria-labelledby="task-tab-magic" tabindex="0" hidden>
+      <section class="panel-details task-group">
+        <header class="task-group-heading">
+          <div class="summary-left">
+            <h2>刷魔任务</h2>
+            <span id="magic-task-count-table" class="task-meta"></span>
+          </div>
+        </header>
+        <div class="table-wrap">
+          <table>
+            <thead data-sort-table="magic">
+              <tr>
+                <th data-sort-key="name">任务</th>
+                <th data-sort-key="score">本地贡献 A</th>
+                <th data-sort-key="state">状态</th>
+                <th data-sort-key="progress">进度</th>
+                <th data-sort-key="size">大小</th>
+                <th data-sort-key="upspeed">上传速度</th>
+                <th data-sort-key="dlspeed">下载速度</th>
+                <th data-sort-key="uploaded">累积上传</th>
+                <th data-sort-key="downloaded">累积下载</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="magic-tasks-body">
+              <tr><td colspan="10" class="empty">正在加载任务…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="panel-details task-group">
+        <header class="task-group-heading">
           <div class="summary-left">
             <h2>刷魔候选任务</h2>
             <span id="magic-candidate-count" class="task-meta"></span>
           </div>
-        </summary>
+        </header>
         <div class="magic-candidate-content">
           <div class="magic-candidate-toolbar">
             <label>手动添加 M-Team 种子 ID
@@ -207,86 +285,16 @@
             <button class="button secondary" id="magic-candidate-next" type="button">下一页</button>
           </div>
         </div>
-      </details>
-
-      <details open class="panel-details task-section">
-        <summary>
-          <div class="summary-left">
-            <h2>刷流任务</h2>
-            <span id="brush-task-count" class="task-meta"></span>
-          </div>
-        </summary>
-        <div class="brush-task-selection">
-          <span id="brush-task-selection-count" class="task-meta">已选 0 项</span>
-          <button class="button secondary small" id="brush-reannounce-selected" type="button" disabled>重新汇报 tracker</button>
+      </section>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead data-sort-table="brush">
-              <tr>
-                <th><input id="brush-select-page" class="table-checkbox" type="checkbox" aria-label="选择本页刷流任务"></th>
-                <th data-sort-key="name">任务</th>
-                <th data-sort-key="score">收益分</th>
-                <th data-sort-key="state">状态</th>
-                <th data-sort-key="progress">进度</th>
-                <th data-sort-key="size">大小</th>
-                <th data-sort-key="upspeed">上传速度（总量）</th>
-                <th data-sort-key="dlspeed">下载速度（总量）</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="brush-tasks-body">
-              <tr><td colspan="9" class="empty">正在加载任务…</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="brush-task-pager" id="brush-task-pager" hidden>
-          <label>每页<select id="brush-task-page-size"><option value="5">5 条</option><option value="10" selected>10 条</option><option value="20">20 条</option></select></label>
-          <span id="brush-task-page-info" class="task-meta"></span>
-          <div class="pager-actions">
-            <button class="button secondary small" id="brush-task-prev" type="button">上一页</button>
-            <button class="button secondary small" id="brush-task-next" type="button">下一页</button>
-          </div>
-        </div>
-      </details>
-
-      <details open class="panel-details task-section">
-        <summary>
-          <div class="summary-left">
-            <h2>刷魔任务</h2>
-            <span id="magic-task-count-table" class="task-meta"></span>
-          </div>
-        </summary>
-        <div class="table-wrap">
-          <table>
-            <thead data-sort-table="magic">
-              <tr>
-                <th data-sort-key="name">任务</th>
-                <th data-sort-key="score">本地贡献 A</th>
-                <th data-sort-key="state">状态</th>
-                <th data-sort-key="progress">进度</th>
-                <th data-sort-key="size">大小</th>
-                <th data-sort-key="upspeed">上传速度</th>
-                <th data-sort-key="dlspeed">下载速度</th>
-                <th data-sort-key="uploaded">累积上传</th>
-                <th data-sort-key="downloaded">累积下载</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="magic-tasks-body">
-              <tr><td colspan="10" class="empty">正在加载任务…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </details>
-
-      <details class="panel-details task-section" id="other-tasks-details">
-        <summary>
+        <div id="task-panel-other" class="task-tab-panel" role="tabpanel" aria-labelledby="task-tab-other" tabindex="0" hidden>
+      <section class="panel-details task-group">
+        <header class="task-group-heading">
           <div class="summary-left">
             <h2>其他 qBittorrent 任务</h2>
             <span id="other-task-count" class="task-meta"></span>
           </div>
-        </summary>
+        </header>
         <div class="table-wrap">
           <table>
             <thead data-sort-table="other">
@@ -308,8 +316,7 @@
             </tbody>
           </table>
         </div>
-      </details>
-
+      </section>
       <details class="panel-details task-section">
         <summary>
           <div class="summary-left">
@@ -326,6 +333,8 @@
           </table>
         </div>
       </details>
+        </div>
+      </div>
     </section>
 
     <section class="view" id="view-search" hidden>

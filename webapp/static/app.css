@@ -175,6 +175,9 @@ tr:last-child td { border-bottom: 0; }
 .qbit-dashboard-summary::-webkit-details-marker { display: none; }
 .qbit-dashboard-summary > strong { flex: 0 0 auto; color: var(--text); font-size: 14px; }
 .qbit-dashboard-summary::after { content: "⌄"; flex: 0 0 auto; color: var(--muted); transition: transform 180ms ease; }
+.qbit-dashboard[open] .qbit-summary-line { display: none; }
+.qbit-dashboard[open] .qbit-dashboard-summary::after { margin-left: auto; }
+.qbit-dashboard[open] .qbit-dashboard-details, .qbit-dashboard:not([open]) .qbit-summary-line { animation: view-enter 180ms ease-out both; }
 .qbit-dashboard[open] .qbit-dashboard-summary::after { transform: rotate(180deg); }
 .qbit-summary-line { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .qbit-dashboard-details { margin-top: 12px; }
@@ -267,6 +270,15 @@ tr:last-child td { border-bottom: 0; }
 .panel-details[open] > summary::before { transform: rotate(90deg); }
 .panel-details[open] > summary { border-bottom: 1px solid var(--border); }
 .panel-details .table-wrap { border: 0; border-radius: 0 0 6px 6px; }
+.task-tabs { margin-top: 20px; }
+.task-tab-list { display: flex; gap: 6px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.task-tab { padding: 12px 24px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; transition: color 180ms ease, border-color 180ms ease; }
+.task-tab[aria-selected="true"] { color: var(--primary); border-bottom-color: var(--primary); }
+.task-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: -3px; }
+.task-tab-panel:not([hidden]) { animation: view-enter 180ms ease-out both; }
+.task-tab-panel[hidden] { display: none; }
+.task-group-heading { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.task-group-heading h2 { margin: 0; }
 
 .summary-left { display: flex; align-items: center; gap: 10px; }
 .summary-left h2 { font-size: 16px; margin: 0; font-weight: 600; color: var(--text); }
@@ -523,7 +535,8 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
 
 @media (prefers-reduced-motion: reduce) {
   body::before, .message-panel, .nav-button, .qbit-dashboard-summary::after, :root.theme-transition, :root.theme-transition * { transition-duration: 0.01ms; }
-  .view.active { animation-duration: 0.01ms; }
+  .view.active, .task-tab-panel:not([hidden]), .qbit-dashboard[open] .qbit-dashboard-details, .qbit-dashboard:not([open]) .qbit-summary-line { animation-duration: 0.01ms; }
+  .task-tab { transition-duration: 0.01ms; }
 }
 
 @media (max-width: 1100px) {
