@@ -148,7 +148,10 @@ class WebBackend:
             if not changed:
                 return result
             if changed.keys() & RSS_CACHE_POLICY_SETTINGS:
-                self.brush.state.clear_filter_rejections()
+                if values.get("brush_rss_cache_enabled", True):
+                    self.brush.state.clear_filter_rejections()
+                else:
+                    self.brush.state.clear_all_rss_rejections()
             self.account.settings_changed(values, changed)
             if "brush_enabled" in changed:
                 self.brush.apply_enabled(

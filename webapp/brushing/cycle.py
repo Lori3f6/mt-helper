@@ -16,7 +16,6 @@ from ..drivers.http_audit import request_scope
 from ..errors import ApiError, WebAppError
 from ..formatting import format_bytes, format_discount, make_torrent_name
 from ..settings_schema import is_qbit_configured
-from ..storage.brush import TRACKER_UNREGISTERED_REASON
 from .constants import DETAIL_RETRY_COUNT, FREE_DISCOUNTS, ID_IN_NAME, SHANGHAI_TIMEZONE
 from .policy import BrushPolicy
 from .report import BrushCycleReport
@@ -403,10 +402,10 @@ class BrushCycle:
                     item_index, rss_name, f"不符合：仍在冷却期（删除后 {cooldown_hours:g} 小时）"
                 )
                 continue
-            cached_reason = self.state.cached_rejection(torrent_id)
-            if cached_reason and (
-                rejection_cache_enabled or cached_reason == TRACKER_UNREGISTERED_REASON
-            ):
+            cached_reason = (
+                self.state.cached_rejection(torrent_id) if rejection_cache_enabled else None
+            )
+            if cached_reason:
                 set_candidate_progress(
                     item_index, rss_name, f"不符合：{cached_reason}", cached=True
                 )

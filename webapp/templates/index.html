@@ -609,11 +609,11 @@
         </fieldset>
 
         <fieldset>
-          <legend>RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">只缓存已启用的拒绝条件；关闭总开关后不读取或写入筛选缓存。空间不足等动态条件不缓存。</span></span></legend>
-          <label class="check"><input name="brush_rss_cache_enabled" type="checkbox" checked> 启用 RSS 拒绝缓存</label>
+          <legend>RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">只缓存已启用的种子状态判定；关闭总开关后不读取或写入任何 RSS 状态缓存。空间不足等动态条件不缓存。</span></span></legend>
+          <label class="check"><input name="brush_rss_cache_enabled" type="checkbox" checked> 启用 RSS 种子状态缓存</label>
           <div class="settings-suboptions">
             <label>缓存时间（分钟，0 表示不保留）<input name="brush_candidate_reject_cache_minutes" type="number" min="0" max="525600" step="1" value="480"></label>
-            <label class="check"><input name="brush_rss_cache_free_status_enabled" type="checkbox" checked> 缓存免费/非免费状态判定 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">候选当前非免费或非 2x 时，缓存该优惠状态判定。</span></span></label>
+            <label class="check"><input name="brush_rss_cache_free_status_enabled" type="checkbox" checked> 缓存非免费状态判定 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">仅在种子当前不是免费或 2x 时缓存拒绝结果；免费或 2x 的种子不会因此被缓存。</span></span></label>
             <label class="check"><input name="brush_rss_cache_download_ratio_enabled" type="checkbox"> 缓存下载比例不足 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">下载人数 ÷ 做种人数低于设定值时缓存；下载人数为 0 时比例视为无穷大，不按此条件拒绝或缓存。</span></span></label>
             <label class="check"><input name="brush_rss_cache_free_time_enabled" type="checkbox" checked> 缓存免费时间不足</label>
             <label class="check"><input name="brush_rss_cache_size_enabled" type="checkbox" checked> 缓存种子大小超出限制 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">仅包括低于最小种子大小（种子大小 &lt; 最小值）或超过最大种子大小（种子大小 &gt; 最大值）；种子大小发布后通常不变。</span></span></label>

@@ -126,6 +126,12 @@ class BrushStateStore(Repository):
             )
             return max(0, int(cursor.rowcount))
 
+    def clear_all_rss_rejections(self) -> int:
+        """Clear every cached RSS rejection, including tracker status blocks."""
+        with self._lock, self._connection() as connection:
+            cursor = connection.execute("DELETE FROM brush_rss_rejections")
+            return max(0, int(cursor.rowcount))
+
     def purge_expired_rejections(self, now_unix: float | None = None) -> int:
         if now_unix is None:
             now_unix = time.time()

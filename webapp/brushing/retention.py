@@ -192,7 +192,9 @@ class BrushRetention:
                     "score",
                     now,
                 )
-            elif reason == TRACKER_UNREGISTERED_REASON:
+            elif reason == TRACKER_UNREGISTERED_REASON and values.get(
+                "brush_rss_cache_enabled", True
+            ):
                 self.state.cache_rejection(
                     str(record.get("mteam_id", "")),
                     TRACKER_UNREGISTERED_REASON,
