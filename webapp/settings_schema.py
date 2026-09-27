@@ -20,6 +20,15 @@ DEFAULT_BRUSH_DATABASE_PATH = DEFAULT_DATA_PATH / "brush_state.sqlite3"
 ACCOUNT_CACHE_INTERVAL_SECONDS = 60
 ACCOUNT_INFO_RETRY_COUNT = 3
 ACCOUNT_INFO_RETRY_DELAY_SECONDS = 1
+BARK_NOTIFICATION_LEVELS = frozenset({"critical", "timeSensitive", "active", "passive"})
+BARK_NOTIFICATION_LEVEL_SETTINGS = frozenset(
+    {
+        "bark_seedbox_level",
+        "bark_account_info_failure_level",
+        "bark_brush_failure_level",
+        "bark_download_complete_level",
+    }
+)
 
 
 def resolve_database_path(settings_path: Path | str | None = None) -> Path:
@@ -201,9 +210,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "bark_enabled": False,
     "bark_api_key": os.environ.get("BARK_API_KEY", ""),
     "bark_seedbox_enabled": False,
+    "bark_seedbox_level": "timeSensitive",
     "bark_account_info_failure_enabled": False,
+    "bark_account_info_failure_level": "active",
     "bark_brush_failure_enabled": False,
+    "bark_brush_failure_level": "active",
     "bark_download_complete_enabled": False,
+    "bark_download_complete_level": "passive",
     "web_host": os.environ.get("WEB_HOST", "0.0.0.0"),
     "web_allowed_subnets": os.environ.get("WEB_ALLOWED_SUBNETS", ""),
     "qbit_url": os.environ.get("QBIT_URL", default_qbit_url()),

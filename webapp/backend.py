@@ -26,7 +26,7 @@ from .formatting import make_torrent_name as make_torrent_name
 from .formatting import to_int as to_int
 from .history_retention import HistoryRetentionService
 from .magic import MagicService
-from .notifications import BarkNotifier
+from .notifications import BARK_NOTIFICATION_RULES, BarkNotifier, send_bark_rule_notification
 from .reannounce import ReannounceService
 from .seedbox import SeedboxGuard
 from .settings import SettingsStore
@@ -319,6 +319,19 @@ class WebBackend:
 
     def test_service(self, service: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         values = self.settings.resolve_request(payload)
+        if service.startswith("bark-"):
+            rule_name = service.removeprefix("bark-")
+            rule = BARK_NOTIFICATION_RULES.get(rule_name)
+            if rule is None:
+                raise WebAppError("未知的 Bark 推送规则", 404)
+            send_bark_rule_notification(
+                send_bark_notification,
+                values,
+                rule_name,
+                f"{rule['label']}测试",
+                rule["test_body"],
+            )
+            return {"message": f"{rule['label']}测试推送已发送"}
         if service == "bark":
             send_bark_notification(
                 values,

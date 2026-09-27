@@ -14,6 +14,8 @@ from .errors import WebAppError
 from .files import atomic_write_json
 from .settings_schema import (
     BOOLEAN_SETTINGS,
+    BARK_NOTIFICATION_LEVELS,
+    BARK_NOTIFICATION_LEVEL_SETTINGS,
     COMMON_LEGACY_KEYS,
     DEFAULT_SETTINGS,
     DEFAULT_SETTINGS_PATH,
@@ -119,6 +121,11 @@ class SettingsStore:
                 values[key] = str(value or "").strip()
             elif key in BOOLEAN_SETTINGS:
                 values[key] = bool(value)
+            elif key in BARK_NOTIFICATION_LEVEL_SETTINGS:
+                level = str(value).strip()
+                if level not in BARK_NOTIFICATION_LEVELS:
+                    raise WebAppError(f"{key} 不是有效的 Bark 通知级别")
+                values[key] = level
             elif key in INTEGER_SETTINGS:
                 try:
                     number = int(value)

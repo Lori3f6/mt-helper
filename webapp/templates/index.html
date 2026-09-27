@@ -409,21 +409,41 @@
         </fieldset>
 
         <fieldset>
-          <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">目前支持 Seedbox 检测和账号信息读取失败推送；其他推送项尚未完成。</span></span></legend>
+          <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">每类通知独立设置级别并可单独测试；分组和图标由系统固定。刷流失败与种子下载完成的自动检测尚未实现。</span></span></legend>
           <label class="check"><input name="bark_enabled" type="checkbox"> 启用 Bark 推送</label>
           <label><span class="label-with-help">Bark API Key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改或清空后，离开输入框即自动保存。</span></span></span>
             <span class="secret-control"><input name="bark_api_key" data-secret-name="bark_api_key" type="password" autocomplete="new-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
             <small class="field-help field-help-inline" id="bark-api-key-status">API Key 尚未设置</small>
           </label>
-          <div class="test-line">
-            <button class="button secondary" type="button" data-test="bark">测试 Bark 推送</button>
-            <span id="test-bark" class="test-result"></span>
-          </div>
-          <div class="settings-suboptions">
-            <label class="check"><input name="bark_seedbox_enabled" type="checkbox"> Seedbox 检测</label>
-            <label class="check"><input name="bark_account_info_failure_enabled" type="checkbox"> 账号信息读取失败</label>
-            <label class="check"><input name="bark_brush_failure_enabled" type="checkbox" disabled> 刷流失败检测 <span class="field-help-inline">（未完成）</span></label>
-            <label class="check"><input name="bark_download_complete_enabled" type="checkbox" disabled> 种子下载完成检测 <span class="field-help-inline">（未完成）</span></label>
+          <div class="settings-suboptions bark-rules">
+            <div class="bark-rule">
+              <label class="check"><input name="bark_seedbox_enabled" type="checkbox"> Seedbox 检测</label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_seedbox_level"><option value="critical">‼️重要警告</option><option value="timeSensitive" selected>⚠️时效性通知</option><option value="active">亮屏通知</option><option value="passive">安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-seedbox">测试此规则</button><span id="test-bark-seedbox" class="test-result"></span></div>
+            </div>
+            <div class="bark-rule">
+              <label class="check"><input name="bark_account_info_failure_enabled" type="checkbox"> 账号信息读取失败</label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_account_info_failure_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-account_info_failure">测试此规则</button><span id="test-bark-account_info_failure" class="test-result"></span></div>
+            </div>
+            <div class="bark-rule">
+              <label class="check"><input name="bark_brush_failure_enabled" type="checkbox" disabled> 刷流失败检测 <small class="field-help-inline">（检测未完成）</small></label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_brush_failure_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-brush_failure">测试此规则</button><span id="test-bark-brush_failure" class="test-result"></span></div>
+            </div>
+            <div class="bark-rule">
+              <label class="check"><input name="bark_download_complete_enabled" type="checkbox" disabled> 种子下载完成检测 <small class="field-help-inline">（检测未完成）</small></label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_download_complete_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active">亮屏通知</option><option value="passive" selected>安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-download_complete">测试此规则</button><span id="test-bark-download_complete" class="test-result"></span></div>
+            </div>
           </div>
         </fieldset>
 
