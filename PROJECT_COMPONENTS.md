@@ -73,17 +73,9 @@ flowchart TD
 
 `pyproject.toml` 只发布 `webapp` 包及网页资源，Python 要求 3.11+；`requirements-web.txt` 与包元数据固定同一 WebAuthn 版本。`build_web_release.sh` 提供无需安装包的 tar 分发。两种方式都使用 `VERSION` / 安装包元数据读取版本。
 
-以下工具保留原路径，避免破坏现有 cron，但不进入网页包、发布包或网页运行依赖：
+未迁移功能的参考实现统一放在 `archive/legacy/`，包括 Telegram Bot、RSS/新闻通知、限速、错误任务恢复和主机磁盘高级回收。归档保留原依赖清单和空间回收用例，不被网页包、发布包或当前测试目录引用。
 
-| 路径 | 独立用途 |
-| --- | --- |
-| `telegram/mt_helper.py` | Telegram Bot。 |
-| `telegram/daily_news_dayu.py` | 新闻推送。 |
-| `mteam/rss_monitor.py` | RSS 通知。 |
-| `qbittorrent/` | 清理、空间回收、限速及错误任务恢复。 |
-| 根目录 `reannounce.py` | 独立 reannounce 脚本。 |
-
-这些工具使用根目录 `requirements.txt`。网页服务不依赖或导入它们；新功能应在网页应用的服务与驱动中实现，避免继续复制一套刷流引擎。旧入口及数据迁移见 [MIGRATION.md](MIGRATION.md)。
+旧的任务清理循环和根目录 reannounce 脚本已删除，对应能力由刷流/刷魔保种模块与自动 reannounce 服务负责。旧规则并不与新版逐项相同，后续以新版任务归属和设置为准。归档索引见 [archive/README.md](archive/README.md)，迁移计划见 [MILESTONES.md](MILESTONES.md)。
 
 
 ## 开发约定
