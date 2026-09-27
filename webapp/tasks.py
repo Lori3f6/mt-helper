@@ -110,6 +110,41 @@ class TaskService:
             result[torrent_hash] = seconds
         return {"reannounce_seconds": result}
 
+    def task_peer_stats(self, hashes: list[Any]) -> dict[str, dict[str, int]]:
+        if not isinstance(hashes, list):
+            raise WebAppError("任务 hash 列表格式无效")
+        if any(str(value).strip().lower() == "all" or "|" in str(value) for value in hashes):
+            raise WebAppError("任务 hash 列表包含无效值")
+        selected = list(
+            dict.fromkeys(
+                str(value).strip().lower()
+                for value in hashes
+                if str(value).strip()
+            )
+        )
+        if len(selected) > 100:
+            raise WebAppError("一次最多读取 100 个任务的 peer 状态")
+        if not selected:
+            return {}
+        values = self.settings.load()
+        if not is_qbit_configured(values):
+            raise WebAppError("请先配置 qBittorrent")
+        client = self._bt_client(values)
+        client.test_connection()
+        read_stats = getattr(client, "task_peer_stats", None)
+        if callable(read_stats):
+            return read_stats(selected)
+        # Compatibility fallback for clients that expose only the task list.
+        requested = set(selected)
+        return {
+            torrent_hash: {
+                "seeders": max(0, to_int(task.get("num_seeds"))),
+                "peers": max(0, to_int(task.get("num_leechs"))),
+            }
+            for task in client.list_tasks()
+            if (torrent_hash := str(task.get("hash", "")).strip().lower()) in requested
+        }
+
     def list_tasks(
         self, page: int = 1, page_size: int = 20, group: str | None = None
     ) -> dict[str, Any]:

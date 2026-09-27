@@ -28,6 +28,8 @@ export const state = {
   tasksReadAt: null,
   tasksLoading: false,
   taskItems: { brush: [], magic: [], other: [] },
+  taskPeerStats: new Map(),
+  taskPeerStatsLoading: new Set(),
   selectedBrushHashes: new Set(),
   reannounceTimers: new Map(),
   brushTaskPage: 1,

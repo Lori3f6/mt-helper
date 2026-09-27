@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from ..cancellation import CancellationToken
 from ..errors import ApiError, WebAppError
+from ..formatting import to_int
 from .base import BTClient, ClientStatus, TorrentTask
 from .http import UrlSession
 
@@ -111,6 +112,32 @@ class QBittorrentDriver(BTClient):
         if not isinstance(data, list):
             raise ApiError("qBittorrent 返回的任务列表格式无效")
         return [item for item in data if isinstance(item, dict)]
+
+    def task_peer_stats(self, hashes: list[str]) -> dict[str, dict[str, int]]:
+        selected = list(
+            dict.fromkeys(
+                str(value).strip().lower()
+                for value in hashes
+                if str(value).strip() not in {"", "all"} and "|" not in str(value)
+            )
+        )
+        if not selected:
+            return {}
+        data = self._json(
+            self._request(
+                "GET", "torrents/info", query={"hashes": "|".join(selected)}
+            )
+        )
+        if not isinstance(data, list):
+            raise ApiError("qBittorrent 返回的任务人数格式无效")
+        return {
+            str(item.get("hash", "")).strip().lower(): {
+                "seeders": max(0, to_int(item.get("num_seeds"))),
+                "peers": max(0, to_int(item.get("num_leechs"))),
+            }
+            for item in data
+            if isinstance(item, dict) and str(item.get("hash", "")).strip()
+        }
 
     def transfer_info(self) -> dict[str, Any]:
         data = self._json(self._request("GET", "transfer/info"))

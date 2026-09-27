@@ -39,16 +39,22 @@ function reannounceProgress(timer, now = Date.now()) {
   return Math.max(0, Math.min(100, (1 - remaining / timer.trackerDurationSeconds) * 100));
 }
 
+function formatReannounceCountdown(seconds) {
+  if (!Number.isFinite(seconds)) return "—";
+  const remaining = Math.max(0, seconds);
+  return remaining < 60 ? `${Math.ceil(remaining)}秒` : `${Math.ceil(remaining / 60)}分`;
+}
+
 function reannounceButtonMarkup(task) {
   const hash = String(task.hash || "").toLowerCase();
   const timer = reannounceTimer(hash);
   const cooling = timer.pending || timer.cooldownUntil > Date.now();
-  const minutes = timer.suggestedSeconds === null || timer.stale
+  const countdown = timer.suggestedSeconds === null || timer.stale
     ? "—"
-    : String(Math.ceil(timer.suggestedSeconds / 60));
+    : formatReannounceCountdown(Math.max(0, (timer.trackerDueAt - Date.now()) / 1000));
   const progress = reannounceProgress(timer);
   const tooltip = cooling ? ` title="${REANNOUNCE_COOLDOWN_WARNING}"` : "";
-  return `<span class="reannounce-control"${tooltip}><button class="button secondary small reannounce-task${cooling ? " cooling" : ""}" data-hash="${escapeHtml(task.hash)}" style="--reannounce-progress:${progress}%" ${cooling ? "disabled" : ""}><span class="reannounce-task-progress" aria-hidden="true"></span><span class="reannounce-task-label">Reannounce (${minutes}分)</span></button></span>`;
+  return `<span class="reannounce-control"${tooltip}><button class="button secondary small reannounce-task${cooling ? " cooling" : ""}" data-hash="${escapeHtml(task.hash)}" style="--reannounce-progress:${progress}%" ${cooling ? "disabled" : ""}><span class="reannounce-task-progress" aria-hidden="true"></span><span class="reannounce-task-label">Reannounce (${countdown})</span></button></span>`;
 }
 
 async function refreshReannounceSuggestions(tasks) {
@@ -125,10 +131,10 @@ export function updateReannounceButtons() {
     if (wrapper) wrapper.title = cooling ? REANNOUNCE_COOLDOWN_WARNING : "";
     const label = button.querySelector(".reannounce-task-label");
     if (label) {
-      const minutes = timer.suggestedSeconds === null || timer.stale
+      const countdown = timer.suggestedSeconds === null || timer.stale
         ? "—"
-        : String(Math.ceil(Math.max(0, (timer.trackerDueAt - now) / 1000) / 60));
-      label.textContent = `Reannounce (${minutes}分)`;
+        : formatReannounceCountdown((timer.trackerDueAt - now) / 1000);
+      label.textContent = `Reannounce (${countdown})`;
     }
     button.style.setProperty("--reannounce-progress", `${reannounceProgress(timer, now)}%`);
   });
@@ -189,6 +195,11 @@ export function taskRow(task, table = "brush") {
     const stateLabel = table === "brush"
       ? `${stateEmojis[task.state] || "🔹"} ${plainStateLabel}`
       : plainStateLabel;
+    const peerStats = state.taskPeerStats.get(String(task.hash || "").toLowerCase());
+    const peerCounts = peerStats
+      ? `${Math.max(0, Number(peerStats.seeders) || 0)}/${Math.max(0, Number(peerStats.peers) || 0)}`
+      : "—/—";
+    const peerMeta = `<span class="task-peer-count" title="做种人数 / 下载人数"> (${peerCounts})</span>`;
     const score = isMagic ? task.local_a ?? task.magic_a_estimate : task.score;
     const scoreTitle = isMagic ? "按本地公式估算的单任务 A 贡献" : "与保种清理判定同一套算法，可据此设置最低收益分";
     const trafficCells = table === "brush"
@@ -205,8 +216,8 @@ export function taskRow(task, table = "brush") {
       ? reannounceButtonMarkup(task)
       : "";
     const progressCells = table === "brush"
-      ? `<td class="task-progress"><span class="task-progress-label">${progress.toFixed(1)}% <span class="task-progress-state">(${escapeHtml(stateLabel)})</span></span><div class="progress" role="progressbar" aria-label="任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}" aria-valuetext="${progress.toFixed(1)}%，${escapeHtml(plainStateLabel)}"><span style="width:${progress}%"></span></div></td>`
-      : `<td>${escapeHtml(stateLabel)}</td><td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>`;
+      ? `<td class="task-progress"><span class="task-progress-label">${progress.toFixed(1)}% <span class="task-progress-state">(${escapeHtml(stateLabel)})</span>${peerMeta}</span><div class="progress" role="progressbar" aria-label="任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}" aria-valuetext="${progress.toFixed(1)}%，${escapeHtml(plainStateLabel)}，做种/下载 ${escapeHtml(peerCounts)}"><span style="width:${progress}%"></span></div></td>`
+      : `<td>${escapeHtml(stateLabel)}${peerMeta}</td><td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>`;
     return `<tr>
       ${selectionCell}
       <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}</div><div class="task-meta">${hash}</div>${replacementMeta(task)}</td>
@@ -274,6 +285,12 @@ export function renderTasks(data) {
   state.taskItems.brush = data.brush_items || [];
   state.taskItems.magic = data.magic_items || [];
   state.taskItems.other = data.other_items || [];
+  const currentHashes = new Set(
+    Object.values(state.taskItems).flat().map((task) => String(task.hash || "").toLowerCase()),
+  );
+  for (const hash of state.taskPeerStats.keys()) {
+    if (!currentHashes.has(hash)) state.taskPeerStats.delete(hash);
+  }
   const activeBrushHashes = new Set(state.taskItems.brush.map((task) => String(task.hash || "").toLowerCase()));
   state.selectedBrushHashes = new Set([...state.selectedBrushHashes].filter((hash) => activeBrushHashes.has(hash)));
   $("#brush-task-count").textContent = `共 ${data.brush_total ?? state.taskItems.brush.length} 个`;
@@ -302,6 +319,8 @@ export function renderTasks(data) {
   renderTaskGroup("#magic-tasks-body", state.taskItems.magic, state.taskSort.magic, "magic");
   renderTaskGroup("#other-tasks-body", state.taskItems.other, state.taskSort.other, "other");
   renderQbitStatus(data.qbit_status);
+  const activeTable = document.querySelector("[data-task-tab][aria-selected=\"true\"]")?.dataset.taskTab || "brush";
+  void refreshTaskPeerStats(activeTable, { force: true });
   if ($("#brush-candidate-dialog").open || $("#brush-candidate-dialog").hasAttribute("open")) {
     renderCycleReport($("#brush-cycle-report"), state.brushCycleReport, {
       liveTasks: Object.values(state.taskItems).flat(), liveTasksAt: state.tasksReadAt,
@@ -371,10 +390,60 @@ export async function loadQbitFreeSpace() {
   }
 }
 
-export function refreshTaskGroup(table) {
+function getVisibleTasks(table) {
+  const ordered = TaskSort.sortTasks(state.taskItems[table] || [], state.taskSort[table]);
+  if (table !== "brush") return ordered;
+  const start = (state.brushTaskPage - 1) * state.brushTaskPageSize;
+  return ordered.slice(start, start + state.brushTaskPageSize);
+}
+
+async function refreshTaskPeerStats(table, { force = false } = {}) {
+  const activeTable = document.querySelector("[data-task-tab][aria-selected=\"true\"]")?.dataset.taskTab || "brush";
+  if (table !== activeTable) return;
+  const hashes = [...new Set(getVisibleTasks(table)
+    .map((task) => String(task.hash || "").toLowerCase())
+    .filter(Boolean))];
+  const requested = hashes.filter((hash) => (
+    !state.taskPeerStatsLoading.has(hash)
+    && (force || !state.taskPeerStats.has(hash))
+  ));
+  if (!requested.length) return;
+  requested.forEach((hash) => state.taskPeerStatsLoading.add(hash));
+  for (let offset = 0; offset < requested.length; offset += 100) {
+    const batch = requested.slice(offset, offset + 100);
+    try {
+      const data = await requestJson("/api/tasks/peer-stats", {
+        method: "POST",
+        body: JSON.stringify({ hashes: batch }),
+        notifyErrors: false,
+      });
+      const updatedAt = Date.now();
+      for (const [hash, stats] of Object.entries(data.peer_stats || {})) {
+        state.taskPeerStats.set(String(hash).toLowerCase(), {
+          seeders: stats.seeders,
+          peers: stats.peers,
+          updatedAt,
+        });
+      }
+    } catch (_error) {
+      // Counts stay as the last known values; revisit or refresh the page to retry.
+    } finally {
+      batch.forEach((hash) => state.taskPeerStatsLoading.delete(hash));
+    }
+  }
+  const stillActiveTable = document.querySelector("[data-task-tab][aria-selected=\"true\"]")?.dataset.taskTab || "brush";
+  if (table === stillActiveTable) {
+    const group = TASK_GROUPS.find((item) => item.table === table);
+    if (group) renderTaskGroup(group.bodySelector, state.taskItems[table], state.taskSort[table], table);
+  }
+}
+
+export function refreshTaskGroup(table, { forcePeerStats = false } = {}) {
   const group = TASK_GROUPS.find((item) => item.table === table);
   if (!group) return;
   renderTaskGroup(group.bodySelector, state.taskItems[table], state.taskSort[table], table);
+  const activeTable = document.querySelector("[data-task-tab][aria-selected=\"true\"]")?.dataset.taskTab || "brush";
+  if (table === activeTable) void refreshTaskPeerStats(table, { force: forcePeerStats });
 }
 
 export async function loadTasks({ refreshMTeam = false } = {}) {

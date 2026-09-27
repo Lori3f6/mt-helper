@@ -147,6 +147,7 @@ h2 { font-size: 18px; }
 .reannounce-task-label { position: relative; z-index: 1; }
 .reannounce-task.cooling { cursor: not-allowed; }
 .reannounce-control:hover .reannounce-task:disabled { border-color: var(--warning-border); background: var(--warning-bg); }
+.task-peer-count { color: var(--muted); font-size: .92em; white-space: nowrap; }
 .section-heading .actions > .button:disabled,
 .section-heading .actions > .button:disabled:hover {
   color: var(--muted);

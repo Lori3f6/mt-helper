@@ -203,6 +203,10 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 hashes = payload.get("hashes")
                 self._send_json(self.backend.reannounce_info(hashes))
                 return
+            if parsed.path == "/api/tasks/peer-stats":
+                hashes = payload.get("hashes")
+                self._send_json({"peer_stats": self.backend.task_peer_stats(hashes)})
+                return
             if parsed.path.startswith("/api/tasks/") and parsed.path.endswith("/category"):
                 hash_value = unquote(parsed.path[len("/api/tasks/") : -len("/category")]).strip("/")
                 self._send_json(

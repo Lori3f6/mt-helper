@@ -43,7 +43,7 @@ export function bindSortHandlers() {
 }
 
 export function bindEvents() {
-  bindTaskTabs();
+  bindTaskTabs((table) => refreshTaskGroup(table, { forcePeerStats: true }));
   const qbitDashboard = $("#qbit-dashboard");
   try {
     if (window.localStorage.getItem("qbit-dashboard-collapsed") === "true") {
@@ -118,12 +118,12 @@ export function bindEvents() {
   });
   bindPagination("brush-task", page => {
     state.brushTaskPage = page;
-    refreshTaskGroup("brush");
+    refreshTaskGroup("brush", { forcePeerStats: true });
   });
   $("#brush-task-page-size").addEventListener("change", (event) => {
     state.brushTaskPageSize = Number(event.target.value) || 10;
     state.brushTaskPage = 1;
-    refreshTaskGroup("brush");
+    refreshTaskGroup("brush", { forcePeerStats: true });
   });
   $("#brush-select-page").addEventListener("change", (event) => {
     const ordered = TaskSort.sortTasks(state.taskItems.brush || [], state.taskSort.brush);
