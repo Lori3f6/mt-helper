@@ -2,22 +2,23 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DATA_PATH="$PROJECT_ROOT/data"
-: "${WEB_SETTINGS_PATH:=$DATA_PATH/web_settings.json}"
-: "${WEB_BRUSH_DATABASE_PATH:=$(dirname "$WEB_SETTINGS_PATH")/brush_state.sqlite3}"
-export WEB_SETTINGS_PATH WEB_BRUSH_DATABASE_PATH
-mkdir -p "$DATA_PATH"
-
-if [[ -x "$PROJECT_ROOT/.venv/bin/python" ]]; then
-  PYTHON="$PROJECT_ROOT/.venv/bin/python"
+BOOTSTRAP_PYTHON=""
+if [[ -n "${MT_HELPER_PYTHON:-}" ]]; then
+  PYTHON_CANDIDATES=("$MT_HELPER_PYTHON")
 else
-  PYTHON="$(command -v python3 || true)"
+  PYTHON_CANDIDATES=(python3 python3.14 python3.13 python3.12 python3.11 python "$PROJECT_ROOT/.venv/bin/python")
 fi
+for candidate in "${PYTHON_CANDIDATES[@]}"; do
+  candidate_path="$(command -v "$candidate" 2>/dev/null || true)"
+  if [[ -n "$candidate_path" ]] && "$candidate_path" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    BOOTSTRAP_PYTHON="$candidate_path"
+    break
+  fi
+done
 
-if [[ -z "$PYTHON" ]]; then
-  echo "错误：找不到 Python，请先创建项目虚拟环境。" >&2
+if [[ -z "$BOOTSTRAP_PYTHON" ]]; then
+  echo "错误：需要 Python 3.11 或更高版本。可用 MT_HELPER_PYTHON=/路径/python 指定解释器。" >&2
   exit 1
 fi
 
-cd "$PROJECT_ROOT"
-exec "$PYTHON" -m webapp serve "$@"
+exec "$BOOTSTRAP_PYTHON" -I "$PROJECT_ROOT/webapp/bootstrap.py" "$@"
