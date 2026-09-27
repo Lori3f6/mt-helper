@@ -74,6 +74,8 @@ flowchart TD
 
 `dashboard.js` 管理任务标签页和键盘导航；`cycle-report.js` 为 RSS 实时弹窗和通知详情提供已添加、未添加、已存在三组列表，并与首页进度共用判定标签。后台 `brushing/cycle.py` 按 RSS 顺序逐项筛选，合格即添加并更新空间与任务数量；`brushing/report.py` 记录完整候选状态、是否合格及是否命中缓存，通过状态流提供运行中快照，并在周期结束时写入通知 payload；通知列表和通知增量流省略完整报告，详情按需读取。
 
+`brushing/deletion_report.py` 从保种检查已读取的 qBittorrent 任务中提取删除前快照，不额外请求客户端；删除成功后，`storage/brush_history.py` 将快照随通知原子写入。`deletion-report.js` 展示基本信息、流量和 Peer/Seeder 明细，区分连接数与 Tracker 总数。完整快照仅随通知详情返回；缺失字段保留为空，旧记录不回填推测数据。
+
 ## 分发与可选工具
 
 `pyproject.toml` 只发布 `webapp` 包及网页资源，Python 要求 3.11+；`requirements-web.txt` 与包元数据固定同一 WebAuthn 版本。`build_web_release.sh` 提供无需安装包的 tar 分发。两种方式都使用 `VERSION` / 安装包元数据读取版本。
