@@ -78,12 +78,14 @@ export function taskRow(task, table = "brush") {
     const reannounceButton = table === "brush"
       ? `<button class="button secondary small reannounce-task" data-hash="${hash}">Reannounce</button>`
       : "";
+    const progressCells = table === "brush"
+      ? `<td class="task-progress"><span class="task-progress-label">${progress.toFixed(1)}% <span class="task-progress-state">(${escapeHtml(stateLabel)})</span></span><div class="progress" role="progressbar" aria-label="任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}" aria-valuetext="${progress.toFixed(1)}%，${escapeHtml(plainStateLabel)}"><span style="width:${progress}%"></span></div></td>`
+      : `<td>${escapeHtml(stateLabel)}</td><td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>`;
     return `<tr>
       ${selectionCell}
       <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}</div><div class="task-meta">${hash}</div>${replacementMeta(task)}</td>
       <td class="task-score" title="${escapeHtml(scoreTitle)}">${escapeHtml(scoreText(score))}</td>
-      <td>${escapeHtml(stateLabel)}</td>
-      <td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>
+      ${progressCells}
       <td>${escapeHtml(task.size_display)}</td>
       ${trafficCells}
       <td><div class="actions">
@@ -114,7 +116,7 @@ export function renderTaskGroup(bodySelector, items, sortState, table = "brush")
     }
   }
   if (!ordered.length) {
-    body.innerHTML = `<tr><td colspan="${table === "brush" ? 9 : 10}" class="empty">暂无任务。</td></tr>`;
+    body.innerHTML = `<tr><td colspan="${table === "brush" ? 8 : 10}" class="empty">暂无任务。</td></tr>`;
     if (table === "brush") updateBrushTaskSelectionUi([]);
     return;
   }

@@ -171,6 +171,10 @@ tr:last-child td { border-bottom: 0; }
 .task-meta { margin-top: 2px; color: var(--muted); font-size: 12px; }
 .progress { width: 110px; height: 6px; margin-top: 4px; background: var(--progress-track); border-radius: 99px; overflow: hidden; }
 .progress > span { display: block; height: 100%; background: var(--primary); }
+.task-progress { min-width: 180px; }
+.task-progress-label { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0 5px; font-variant-numeric: tabular-nums; }
+.task-progress-state { color: var(--muted); white-space: nowrap; }
+.task-progress .progress { width: 100%; max-width: 210px; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .task-traffic { min-width: 112px; white-space: nowrap; }
 .task-traffic strong, .task-traffic small { display: block; }
