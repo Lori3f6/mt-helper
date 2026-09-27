@@ -83,5 +83,5 @@ with ProcessLease(os.environ["WEB_BRUSH_DATABASE_PATH"]):
 PY
 REMOTE
 
-echo "已安装 $VERSION。请安装 requirements-web.txt 中的依赖，再启动 start_web.sh。"
+echo "已安装 $VERSION。运行 start_web.sh 即可自动准备虚拟环境、安装依赖并启动服务。"
 echo "部署要求先停止原服务；脚本不会自动停止或重新启动服务。"
