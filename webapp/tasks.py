@@ -1,0 +1,358 @@
+"""User task operations and read models; scheduling belongs to feature workers."""
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime
+from typing import Any
+
+from .task_snapshot import TaskSnapshot
+from .errors import ApiError, WebAppError
+from .settings_schema import is_qbit_configured
+from .formatting import to_int, format_bytes, format_discount, make_torrent_name
+
+class TaskService:
+    def __init__(self, settings, bt_client, site_driver, brush_state, magic_state, on_magic_removed, record_info):
+        self.settings = settings
+        self._bt_client = bt_client
+        self._site_driver = site_driver
+        self.brush_state = brush_state
+        self.magic_state = magic_state
+        self._on_magic_removed = on_magic_removed
+        self._record_info_message = record_info
+        self.snapshot = TaskSnapshot(bt_client)
+
+    def qbit_free_space(self) -> dict[str, Any]:
+        values = self.settings.load()
+        if not is_qbit_configured(values):
+            return {"available": False}
+        try:
+            client = self._bt_client(values)
+            client.test_connection()
+            free_space = int(client.free_space())
+        except Exception:
+            return {"available": False}
+        return {"available": True, "free_space_bytes": max(0, free_space)}
+
+
+    def reannounce_tasks(self, hashes: list[Any]) -> dict[str, Any]:
+        if not isinstance(hashes, list) or not hashes:
+            raise WebAppError("请至少选择一个任务")
+        selected = list(dict.fromkeys(
+            str(value).strip().lower() for value in hashes if str(value).strip()
+        ))
+        if not selected or len(selected) > 1000:
+            raise WebAppError("一次最多可选择 1000 个任务")
+        values = self.settings.load()
+        if not is_qbit_configured(values):
+            raise WebAppError("请先配置 qBittorrent")
+        client = self._bt_client(values)
+        client.test_connection()
+        task_names = {
+            str(task.get("hash", "")).strip().lower(): str(task.get("name", ""))
+            for task in client.list_tasks()
+            if str(task.get("hash", "")).strip()
+        }
+        missing = [torrent_hash for torrent_hash in selected if torrent_hash not in task_names]
+        if missing:
+            raise WebAppError("部分任务已不在 qBittorrent 列表中，请刷新后重试", 404)
+        client.reannounce_torrents(selected)
+        self.snapshot.invalidate()
+        task_names_text = "、".join(
+            task_names[torrent_hash] or torrent_hash[:12] for torrent_hash in selected
+        )
+        self._record_info_message(
+            source="任务管理",
+            event_type="manual_reannounce",
+            title="已发送 tracker reannounce 请求",
+            message=f"已为 {len(selected)} 个任务重新汇报 tracker：{task_names_text}",
+            payload={
+                "hashes": selected,
+                "task_names": [task_names[torrent_hash] for torrent_hash in selected],
+            },
+        )
+        return {"message": f"已为 {len(selected)} 个任务发送 reannounce 请求", "hashes": selected}
+
+
+    def list_tasks(self, page: int = 1, page_size: int = 20, group: str | None = None) -> dict[str, Any]:
+        page = max(1, int(page))
+        page_size = min(100, max(1, int(page_size)))
+        values = self.settings.load()
+        if not is_qbit_configured(values):
+            group_name = str(group or "").strip().lower()
+            return {
+                "items": [],
+                "brush_items": [],
+                "magic_items": [],
+                "other_items": [],
+                "brush_total": 0,
+                "magic_total": 0,
+                "other_total": 0,
+                "page": page,
+                "page_size": page_size,
+                "total": 0,
+                "total_pages": 0,
+                "group": group_name or "all",
+                "qbit_status": {"configured": False, "connected": False, "stats_available": False},
+            }
+        tasks, qbit_status = self.snapshot.get(values)
+        # Read endpoints never reconcile or delete ownership records. Workers
+        # serialize those writes against additions and replacement operations.
+        brush_records = {str(row.get("qbit_hash", "")).lower(): row for row in self.brush_state.rows() if row.get("qbit_hash")}
+        magic_records = self.magic_state.record_map()
+        brush_hashes = set(brush_records)
+        magic_hashes = set(magic_records)
+        replacement_records = self.magic_state.replacement_rows(limit=500)
+        replacements_by_hash: dict[str, dict[str, Any]] = {}
+        for replacement in replacement_records:
+            for key in ("old_hash", "new_hash"):
+                torrent_hash = str(replacement.get(key, "") or "").strip().lower()
+                if torrent_hash:
+                    replacements_by_hash.setdefault(torrent_hash, replacement)
+
+        def view(item: dict[str, Any], origin: str) -> dict[str, Any]:
+            torrent_hash = str(item.get("hash", "")).lower()
+            record = magic_records.get(torrent_hash) if origin == "magic" else brush_records.get(torrent_hash)
+            replacement = replacements_by_hash.get(torrent_hash) if origin == "magic" else None
+            return self._task_view(
+                item,
+                origin == "brush",
+                record,
+                origin == "magic",
+                replacement,
+            )
+
+        brush_tasks = [item for item in tasks if str(item.get("hash", "")).lower() in brush_hashes]
+        magic_tasks = [item for item in tasks if str(item.get("hash", "")).lower() in magic_hashes]
+        managed_hashes = brush_hashes | magic_hashes
+        other_tasks = [item for item in tasks if str(item.get("hash", "")).lower() not in managed_hashes]
+        group_name = str(group or "").strip().lower()
+        grouped_tasks = {
+            "brush": brush_tasks,
+            "magic": magic_tasks,
+            "other": other_tasks,
+        }
+        selected_tasks = grouped_tasks.get(group_name, tasks)
+        total = len(selected_tasks)
+        start = (page - 1) * page_size
+        items = [view(
+            item,
+            "magic" if str(item.get("hash", "")).lower() in magic_hashes
+            else "brush" if str(item.get("hash", "")).lower() in brush_hashes
+            else "other",
+        )
+                 for item in selected_tasks[start:start + page_size]]
+        return {
+            "items": items,
+            "brush_items": [view(item, "brush") for item in brush_tasks],
+            "magic_items": [view(item, "magic") for item in magic_tasks],
+            "other_items": [view(item, "other") for item in other_tasks],
+            "brush_total": len(brush_tasks),
+            "magic_total": len(magic_tasks),
+            "other_total": len(other_tasks),
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+            "total_pages": (total + page_size - 1) // page_size if total else 0,
+            "group": group_name or "all",
+            "qbit_status": qbit_status,
+        }
+
+
+    def list_categories(self) -> list[dict[str, Any]]:
+        values = self.settings.load()
+        if not is_qbit_configured(values):
+            return []
+        client = self._bt_client(values)
+        client.test_connection()
+        categories = client.list_categories()
+        return [
+            {"name": name, "save_path": value.get("savePath", "") if isinstance(value, dict) else ""}
+            for name, value in sorted(categories.items())
+        ]
+
+
+    def search(self, keyword: str, page: int = 1) -> dict[str, Any]:
+        keyword = keyword.strip()
+        if not keyword:
+            raise WebAppError("搜索关键词不能为空")
+        result = self._site_driver().search(keyword, max(1, int(page)))
+        for item in result["items"]:
+            item["size_display"] = format_bytes(item.get("size"))
+            item["discount_display"] = format_discount(item.get("discount"))
+        return result
+
+
+    def add_torrent(self, torrent_id: str, category: str | None = None) -> dict[str, Any]:
+        torrent_id = torrent_id.strip()
+        if not torrent_id.isdigit():
+            raise WebAppError("M-Team 种子 ID 必须是数字")
+        values = self.settings.load()
+        selected_category = (category if category is not None else values["qbit_default_category"]).strip()
+        tags = str(values.get("qbit_default_tags", "")).strip()
+        mt = self._site_driver(values)
+        details = mt.get_torrent(torrent_id)
+        name = make_torrent_name(torrent_id, details, selected_category)
+        qbit = self._bt_client(values)
+        qbit.test_connection()
+        for existing in qbit.list_tasks():
+            if str(existing.get("name", "")).startswith(f"[{torrent_id}]"):
+                existing_name = existing.get("name", name)
+                self._record_info_message(
+                    source="任务管理",
+                    event_type="add_existing",
+                    title="任务已存在",
+                    message=f"qBittorrent 中已存在种子 {torrent_id}",
+                    payload={"mteam_id": torrent_id, "name": existing_name},
+                )
+                return {"already_exists": True, "name": existing_name, "hash": existing.get("hash", "")}
+        url = mt.get_download_url(torrent_id)
+        response = qbit.add_torrent_url(url, selected_category, tags, name)
+        self.snapshot.invalidate()
+        if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
+            raise ApiError(f"qBittorrent 添加任务返回异常：{response}")
+        self._record_info_message(
+            source="任务管理",
+            event_type="added",
+            title="添加任务",
+            message=f"已将种子 {name} 添加到 qBittorrent",
+            payload={"mteam_id": torrent_id, "name": name, "category": selected_category},
+        )
+        return {
+            "already_exists": False,
+            "id": torrent_id,
+            "name": name,
+            "category": selected_category,
+            "size_display": format_bytes(details.get("size")),
+            "discount_display": format_discount((details.get("status") or {}).get("discount") if isinstance(details.get("status"), dict) else details.get("discount")),
+        }
+
+
+    def set_category(self, torrent_hash: str, category: str) -> dict[str, Any]:
+        if not torrent_hash.strip():
+            raise WebAppError("任务 hash 不能为空")
+        client = self._bt_client()
+        client.test_connection()
+        client.set_category(torrent_hash.strip(), category.strip())
+        self.snapshot.invalidate()
+        self.brush_state.update_category(torrent_hash.strip(), category.strip())
+        self.magic_state.update_category(torrent_hash.strip(), category.strip())
+        self._record_info_message(
+            source="任务管理",
+            event_type="category_changed",
+            title="任务分类已更新",
+            message=f"已将任务 {torrent_hash} 的分类更新为 {category.strip() or '无分类'}",
+            payload={"qbit_hash": torrent_hash.strip(), "category": category.strip()},
+        )
+        return {"message": "分类更新成功", "hash": torrent_hash, "category": category.strip()}
+
+
+    def delete_task(self, torrent_hash: str, delete_files: bool) -> dict[str, Any]:
+        if not torrent_hash.strip():
+            raise WebAppError("任务 hash 不能为空")
+        client = self._bt_client()
+        client.test_connection()
+        client.delete_torrent(torrent_hash.strip(), bool(delete_files))
+        self.snapshot.invalidate()
+        self.brush_state.remove_hash(torrent_hash.strip())
+        self.magic_state.remove_hash(torrent_hash.strip())
+        self._on_magic_removed(torrent_hash.strip())
+        self._record_info_message(
+            source="任务管理",
+            event_type="deleted",
+            title="任务已删除",
+            message=f"已发送删除任务请求：{torrent_hash}",
+            payload={"qbit_hash": torrent_hash.strip(), "delete_files": bool(delete_files)},
+        )
+        return {"message": "任务删除请求已发送", "hash": torrent_hash, "delete_files": bool(delete_files)}
+
+
+    @staticmethod
+    def _task_view(
+        task: dict[str, Any],
+        is_brush: bool = False,
+        record: dict[str, Any] | None = None,
+        is_magic: bool = False,
+        replacement: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        stored = record or {}
+        discount = str(stored.get("discount", "") or "").upper()
+        end_unix = TaskService._discount_end_unix(stored)
+        discount_expired = bool(
+            discount and end_unix is not None and end_unix > 0 and time.time() > end_unix
+        )
+        result = {
+            "hash": task.get("hash", ""),
+            "is_brush": is_brush,
+            "is_magic": is_magic,
+            "origin": "magic" if is_magic else "brush" if is_brush else "other",
+            "discount": discount,
+            "discount_display": format_discount(discount) if discount else "",
+            "discount_expired": discount_expired,
+            # 存量分由实测上传效率算出，只有刷流服务追踪的任务才有；其它任务显示为空。
+            # 候选用的 swarm 预测分和它不是同一个刻度，混进同一列会误导。
+            "score": stored.get("score"),
+            "local_a": stored.get("local_a") if is_magic else None,
+            "magic_a_estimate": stored.get("candidate_a") if is_magic else None,
+            "name": task.get("name", ""),
+            "category": task.get("category", ""),
+            "tags": task.get("tags", ""),
+            "state": task.get("state", ""),
+            "progress": round(float(task.get("progress", 0) or 0) * 100, 1),
+            "size": task.get("size", 0),
+            "size_display": format_bytes(task.get("size", 0)),
+            "dlspeed": to_int(task.get("dlspeed")),
+            "upspeed": to_int(task.get("upspeed")),
+            "uploaded": to_int(task.get("uploaded")),
+            "downloaded": to_int(task.get("downloaded")),
+            "added_on": task.get("added_on", 0),
+            "content_path": task.get("content_path", ""),
+        }
+        if is_magic and replacement:
+            current_hash = str(task.get("hash", "") or "").strip().lower()
+            old_hash = str(replacement.get("old_hash", "") or "").strip().lower()
+            result.update({
+                "replacement_id": replacement.get("replacement_id"),
+                "replacement_status": replacement.get("status", ""),
+                "replacement_role": "old" if current_hash == old_hash else "new",
+                "replacement_peer_mteam_id": (
+                    replacement.get("new_mteam_id")
+                    if current_hash == old_hash
+                    else replacement.get("old_mteam_id")
+                ),
+                "replacement_failure_reason": replacement.get("failure_reason", ""),
+                "replacement_old_local_a": replacement.get("old_local_a"),
+                "replacement_new_local_a": replacement.get("new_local_a"),
+                "replacement_verified_old_local_a": replacement.get("verified_old_local_a"),
+                "replacement_verified_new_local_a": replacement.get("verified_new_local_a"),
+                "replacement_delta_b_formula": replacement.get("delta_b_formula"),
+                "replacement_density_gain_ratio": replacement.get("density_gain_ratio"),
+                "replacement_size_delta_bytes": (
+                    int(replacement.get("new_size_bytes", 0) or 0)
+                    - int(replacement.get("old_size_bytes", 0) or 0)
+                ),
+                "replacement_validation_success_count": replacement.get("validation_success_count", 0),
+            })
+        return result
+
+
+    @staticmethod
+    def _discount_end_unix(stored: dict[str, Any]) -> float | None:
+        value = stored.get("discount_end_unix")
+        try:
+            if value is not None and str(value).strip():
+                return float(value)
+        except (TypeError, ValueError):
+            pass
+
+        text = str(stored.get("free_end_at", "") or "").strip()
+        if not text:
+            return None
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.timestamp()
+
+
