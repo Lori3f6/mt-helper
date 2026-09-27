@@ -22,6 +22,8 @@ class BrushCycleReport:
                 "name": str(item.get("title") or f"种子 {item.get('id', '')}"),
                 "result": "pending",
                 "reason": "等待筛选",
+                "cached": False,
+                "qualified": None,
                 "retry_count": 0,
             }
             for index, item in enumerate(items)
