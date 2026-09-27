@@ -1,5 +1,6 @@
 import { loadMTeamInfo } from "./account.js";
 import { requestJson } from "./api.js";
+import { renderCycleReport } from "./cycle-report.js";
 import { $, showNotice, showToast } from "./dom.js";
 import { discountBadge, escapeHtml, formatBytes, formatMagicCount, formatSpeed, scoreText } from "./format.js";
 import { errorText, notifyErrorToast } from "./messages.js";
@@ -137,6 +138,7 @@ export function updateBrushTaskSelectionUi(visible = null) {
 }
 
 export function renderTasks(data) {
+  state.tasksReadAt = Date.now();
   state.taskItems.brush = data.brush_items || [];
   state.taskItems.magic = data.magic_items || [];
   state.taskItems.other = data.other_items || [];
@@ -168,6 +170,11 @@ export function renderTasks(data) {
   renderTaskGroup("#magic-tasks-body", state.taskItems.magic, state.taskSort.magic, "magic");
   renderTaskGroup("#other-tasks-body", state.taskItems.other, state.taskSort.other, "other");
   renderQbitStatus(data.qbit_status);
+  if ($("#brush-candidate-dialog").open || $("#brush-candidate-dialog").hasAttribute("open")) {
+    renderCycleReport($("#brush-cycle-report"), state.brushCycleReport, {
+      liveTasks: Object.values(state.taskItems).flat(), liveTasksAt: state.tasksReadAt,
+    });
+  }
 }
 
 export function renderQbitStatus(data) {

@@ -1,4 +1,5 @@
 import { escapeHtml } from "./format.js";
+import { renderExistingTask, withLiveTaskDetails } from "./rss-task-details.js";
 
 const rendered = new WeakMap();
 const labels = {
@@ -30,7 +31,7 @@ export function renderCandidateJudgment(item, { includeStatus = false } = {}) {
   return `<span class="cycle-judgment">${badges.join("")}<span>${escapeHtml(reason)}</span></span>`;
 }
 
-function row(item) {
+function row(item, options) {
   const { result } = candidateInfo(item);
   const retry = Number(item.retry_count) > 0
     ? ` · 重试 ${Number(item.retry_count)}/${Number(item.retry_total) || 3}` : "";
@@ -38,12 +39,15 @@ function row(item) {
     <div class="cycle-result-heading"><strong>${escapeHtml(item.name || "未知名称")}</strong><span class="cycle-result-badge ${result}">${labels[result]}</span></div>
     <div class="task-meta">${item.position ? `#${Number(item.position)} · ` : ""}ID ${escapeHtml(item.torrent_id || "—")}${escapeHtml(retry)}</div>
     <p>${renderCandidateJudgment(item)}</p>
+    ${result === "existing" ? renderExistingTask(item, options) : ""}
   </li>`;
 }
 
-export function renderCycleReport(container, report, { historical = false } = {}) {
+export function renderCycleReport(container, report, { historical = false, liveTasks = [], liveTasksAt = null } = {}) {
   if (!container) return;
-  const signature = JSON.stringify([report, historical]);
+  const originalItems = Array.isArray(report?.items) ? report.items : [];
+  const items = historical ? originalItems : withLiveTaskDetails(originalItems, liveTasks, liveTasksAt);
+  const signature = JSON.stringify([{ ...report, items }, historical, historical ? null : Math.floor(Date.now() / 60000)]);
   const previous = rendered.get(container);
   if (previous?.signature === signature) return;
   const existingDetails = container.querySelector("[data-cycle-existing]");
@@ -51,7 +55,6 @@ export function renderCycleReport(container, report, { historical = false } = {}
   const existingOpen = sameRun && Boolean(existingDetails?.open);
   const restoreFocus = sameRun && existingDetails?.querySelector("summary") === document.activeElement;
   rendered.set(container, { signature, runId: report?.run_id });
-  const items = Array.isArray(report?.items) ? report.items : [];
   const added = items.filter((item) => item.result === "added");
   const existing = items.filter((item) => candidateInfo(item).result === "existing");
   const remaining = items.filter((item) => item.result !== "added" && candidateInfo(item).result !== "existing");
@@ -63,11 +66,11 @@ export function renderCycleReport(container, report, { historical = false } = {}
   container.innerHTML = `<div class="cycle-report-summary"><span>${status}</span><span>共 ${items.length} 项</span>${waiting ? `<span>待处理 ${waiting} 项</span>` : ""}</div>
     <p class="task-meta">${escapeHtml(empty)}</p>
     <section class="cycle-result-group"><h3>本次已添加 <span>${added.length}</span></h3>
-      ${added.length ? `<ol class="cycle-result-list">${added.map(row).join("")}</ol>` : '<p class="cycle-result-empty">暂无已添加任务</p>'}</section>
+      ${added.length ? `<ol class="cycle-result-list">${added.map((item) => row(item, { historical })).join("")}</ol>` : '<p class="cycle-result-empty">暂无已添加任务</p>'}</section>
     <section class="cycle-result-group"><h3>本次未添加 <span>${remaining.length}</span></h3>
-      ${remaining.length ? `<ol class="cycle-result-list">${remaining.map(row).join("")}</ol>` : '<p class="cycle-result-empty">暂无未添加任务</p>'}</section>
+      ${remaining.length ? `<ol class="cycle-result-list">${remaining.map((item) => row(item, { historical })).join("")}</ol>` : '<p class="cycle-result-empty">暂无未添加任务</p>'}</section>
     <details class="cycle-result-group cycle-existing-group" data-cycle-existing${existingOpen ? " open" : ""}>
       <summary>已存在 <span>${existing.length}</span></summary>
-      ${existing.length ? `<ol class="cycle-result-list">${existing.map(row).join("")}</ol>` : '<p class="cycle-result-empty">暂无已存在任务</p>'}</details>`;
+      ${existing.length ? `<ol class="cycle-result-list">${existing.map((item) => row(item, { historical })).join("")}</ol>` : '<p class="cycle-result-empty">暂无已存在任务</p>'}</details>`;
   if (restoreFocus) container.querySelector("[data-cycle-existing] summary")?.focus({ preventScroll: true });
 }

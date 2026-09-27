@@ -653,4 +653,11 @@ dialog.magic-manual-dialog::backdrop { background: rgba(23, 32, 42, .28); }
 .cycle-judgment > .cycle-result-badge { white-space: nowrap; }
 .cycle-judgment > span:last-child { min-width: 0; }
 .cycle-result-empty { margin: 0; padding: 16px; color: var(--muted); font-size: 13px; }
+.rss-existing-task { margin-top: 10px; padding: 10px 12px; border-radius: 6px; background: var(--surface-soft); border: 1px solid var(--border); }
+.rss-existing-status { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
+.rss-existing-progress { display: block; width: 100%; height: 7px; margin: 7px 0 12px; accent-color: var(--primary); }
+.rss-existing-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 8px 0; }
+.rss-existing-metrics dt { color: var(--muted); font-size: 12px; }
+.rss-existing-metrics dd { margin: 3px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.rss-existing-added { grid-column: 1 / -1; }
 dialog.brush-candidate-dialog { width: min(860px, calc(100vw - 32px)); }
