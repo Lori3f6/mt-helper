@@ -1,0 +1,312 @@
+import { loadMTeamInfo } from "./account.js";
+import { requestJson } from "./api.js";
+import { $, showNotice, showToast } from "./dom.js";
+import { discountBadge, escapeHtml, formatBytes, formatMagicCount, formatSpeed, scoreText } from "./format.js";
+import { errorText, notifyErrorToast } from "./messages.js";
+import { TASK_GROUPS, state } from "./state.js";
+
+export function replacementMeta(task) {
+  if (!task.replacement_status) return "";
+  const statuses = {
+    pending_validation: "等待验证",
+    completed: "已完成",
+    validation_failed: "验证失败",
+    old_task_missing: "旧任务已删除",
+    new_task_missing: "新任务已删除",
+    old_task_changed: "旧任务状态已改变",
+  };
+  const role = task.replacement_role === "old" ? "旧任务" : "新任务";
+  const status = statuses[task.replacement_status] || task.replacement_status;
+  const peer = task.replacement_peer_mteam_id
+    ? `，关联 ID：${escapeHtml(task.replacement_peer_mteam_id)}`
+    : "";
+  const reason = task.replacement_failure_reason
+    ? `：${escapeHtml(task.replacement_failure_reason)}`
+    : "";
+  const facts = [];
+  const oldA = Number(task.replacement_verified_old_local_a ?? task.replacement_old_local_a);
+  const newA = Number(task.replacement_verified_new_local_a ?? task.replacement_new_local_a);
+  if (Number.isFinite(oldA) && Number.isFinite(newA)) {
+    facts.push(`旧 A ${scoreText(oldA)}，新 A ${scoreText(newA)}`);
+  }
+  const deltaB = Number(task.replacement_delta_b_formula);
+  if (Number.isFinite(deltaB)) facts.push(`公式收益增加 ${scoreText(deltaB)}`);
+  const densityGain = Number(task.replacement_density_gain_ratio);
+  if (Number.isFinite(densityGain)) facts.push(`空间效率提升 ${(densityGain * 100).toFixed(1)}%`);
+  const sizeDelta = Number(task.replacement_size_delta_bytes);
+  if (Number.isFinite(sizeDelta)) {
+    const sizeText = sizeDelta >= 0 ? `增加 ${formatBytes(sizeDelta)}` : `减少 ${formatBytes(-sizeDelta)}`;
+    facts.push(`占用${sizeText}`);
+  }
+  const validationCount = Number(task.replacement_validation_success_count);
+  if (Number.isFinite(validationCount) && validationCount > 0) facts.push(`成功验证 ${validationCount} 次`);
+  const details = facts.length
+    ? `<div class="task-meta replacement-meta">${facts.map(escapeHtml).join("；")}</div>`
+    : "";
+  return `<div class="task-meta replacement-meta">替换${role}，${escapeHtml(status)}${peer}${reason}</div>${details}`;
+}
+
+export function taskRow(task, table = "brush") {
+    const hash = escapeHtml(task.hash);
+    const progress = Math.max(0, Math.min(100, Number(task.progress || 0)));
+    const isMagic = table === "magic" || task.is_magic === true;
+    const stateEmojis = {
+      error: "❌", missingFiles: "📂", uploading: "📤", pausedUP: "⏸️", queuedUP: "⏳",
+      stalledUP: "🌱", checkingUP: "🔍", forcedUP: "⚡", allocating: "💽", downloading: "⬇️",
+      metaDL: "ℹ️", pausedDL: "⏸️", queuedDL: "⏳", stalledDL: "🐢", checkingDL: "🔍",
+      forcedDL: "⚡", checkingResumeData: "🔍", moving: "📦", unknown: "❔",
+    };
+    const plainStateLabel = TaskSort.stateLabel(task.state);
+    const stateLabel = table === "brush"
+      ? `${stateEmojis[task.state] || "🔹"} ${plainStateLabel}`
+      : plainStateLabel;
+    const score = isMagic ? task.local_a ?? task.magic_a_estimate : task.score;
+    const scoreTitle = isMagic ? "按本地公式估算的单任务 A 贡献" : "与保种清理判定同一套算法，可据此设置最低收益分";
+    const trafficCells = table === "brush"
+      ? `<td class="task-traffic"><strong>${escapeHtml(formatSpeed(task.upspeed))}</strong><small>${escapeHtml(formatBytes(task.uploaded))}</small></td>
+      <td class="task-traffic"><strong>${escapeHtml(formatSpeed(task.dlspeed))}</strong><small>${escapeHtml(formatBytes(task.downloaded))}</small></td>`
+      : `<td>${escapeHtml(formatSpeed(task.upspeed))}</td>
+      <td>${escapeHtml(formatSpeed(task.dlspeed))}</td>
+      <td>${escapeHtml(formatBytes(task.uploaded))}</td>
+      <td>${escapeHtml(formatBytes(task.downloaded))}</td>`;
+    const selectionCell = table === "brush"
+      ? `<td><input class="table-checkbox brush-task-select" type="checkbox" data-hash="${hash}" aria-label="选择任务 ${escapeHtml(task.name)}" ${state.selectedBrushHashes.has(String(task.hash).toLowerCase()) ? "checked" : ""}></td>`
+      : "";
+    const reannounceButton = table === "brush"
+      ? `<button class="button secondary small reannounce-task" data-hash="${hash}">Reannounce</button>`
+      : "";
+    return `<tr>
+      ${selectionCell}
+      <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}</div><div class="task-meta">${hash}</div>${replacementMeta(task)}</td>
+      <td class="task-score" title="${escapeHtml(scoreTitle)}">${escapeHtml(scoreText(score))}</td>
+      <td>${escapeHtml(stateLabel)}</td>
+      <td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>
+      <td>${escapeHtml(task.size_display)}</td>
+      ${trafficCells}
+      <td><div class="actions">
+        ${reannounceButton}
+        <button class="button danger small delete-task" data-hash="${hash}">删除</button>
+      </div></td>
+    </tr>`;
+}
+
+export function renderTaskGroup(bodySelector, items, sortState, table = "brush") {
+  const body = $(bodySelector);
+  if (!body) return;
+  const ordered = TaskSort.sortTasks(items || [], sortState);
+  let visible = ordered;
+  if (table === "brush") {
+    const pageSize = state.brushTaskPageSize;
+    const pages = Math.max(1, Math.ceil(ordered.length / pageSize));
+    state.brushTaskPage = Math.min(Math.max(1, state.brushTaskPage), pages);
+    visible = ordered.slice((state.brushTaskPage - 1) * pageSize, state.brushTaskPage * pageSize);
+    const pager = $("#brush-task-pager");
+    if (pager) {
+      pager.hidden = ordered.length === 0;
+      $("#brush-task-page-info").textContent = ordered.length
+        ? `${state.brushTaskPage}/${pages} · ${ordered.length} 个任务`
+        : "暂无任务";
+      $("#brush-task-prev").disabled = state.brushTaskPage <= 1;
+      $("#brush-task-next").disabled = state.brushTaskPage >= pages;
+      $("#brush-task-page-size").value = String(pageSize);
+    }
+  }
+  if (!ordered.length) {
+    body.innerHTML = `<tr><td colspan="${table === "brush" ? 9 : 10}" class="empty">暂无任务。</td></tr>`;
+    if (table === "brush") updateBrushTaskSelectionUi([]);
+    return;
+  }
+  body.innerHTML = visible.map((task) => taskRow(task, table)).join("");
+  if (table === "brush") updateBrushTaskSelectionUi(visible);
+}
+
+export function updateBrushTaskSelectionUi(visible = null) {
+  const count = $("#brush-task-selection-count");
+  const action = $("#brush-reannounce-selected");
+  if (count) count.textContent = `已选 ${state.selectedBrushHashes.size} 项`;
+  if (action) action.disabled = state.selectedBrushHashes.size === 0;
+  const selectPage = $("#brush-select-page");
+  if (!selectPage) return;
+  const ordered = TaskSort.sortTasks(state.taskItems.brush || [], state.taskSort.brush);
+  const start = (state.brushTaskPage - 1) * state.brushTaskPageSize;
+  const pageTasks = visible ?? ordered.slice(start, start + state.brushTaskPageSize);
+  const selectedOnPage = pageTasks.filter((task) => state.selectedBrushHashes.has(String(task.hash).toLowerCase())).length;
+  selectPage.checked = pageTasks.length > 0 && selectedOnPage === pageTasks.length;
+  selectPage.indeterminate = selectedOnPage > 0 && selectedOnPage < pageTasks.length;
+  selectPage.disabled = pageTasks.length === 0;
+}
+
+export function renderTasks(data) {
+  state.taskItems.brush = data.brush_items || [];
+  state.taskItems.magic = data.magic_items || [];
+  state.taskItems.other = data.other_items || [];
+  const activeBrushHashes = new Set(state.taskItems.brush.map((task) => String(task.hash || "").toLowerCase()));
+  state.selectedBrushHashes = new Set([...state.selectedBrushHashes].filter((hash) => activeBrushHashes.has(hash)));
+  $("#brush-task-count").textContent = `共 ${data.brush_total ?? state.taskItems.brush.length} 个`;
+  const magicCount = $("#magic-task-count-table");
+  if (magicCount) magicCount.textContent = `共 ${data.magic_total ?? state.taskItems.magic.length} 个`;
+  $("#other-task-count").textContent = `（${data.other_total ?? state.taskItems.other.length} 个）`;
+
+  let totalTheoretical = 0;
+  let totalActual = 0;
+  let totalUpSpeed = 0;
+  let totalDlSpeed = 0;
+  for (const task of state.taskItems.brush) {
+    const size = Number(task.size ?? 0);
+    const progress = Math.max(0, Math.min(1, Number(task.progress ?? 0) / 100));
+    totalTheoretical += size;
+    totalActual += size * progress;
+    totalUpSpeed += Number(task.upspeed ?? 0);
+    totalDlSpeed += Number(task.dlspeed ?? 0);
+  }
+  const diskEl = $("#brush-disk-stats");
+  if (diskEl) diskEl.textContent = `${formatBytes(totalActual)} / ${formatBytes(totalTheoretical)}`;
+  const speedEl = $("#brush-speed-stats");
+  if (speedEl) speedEl.innerHTML = `<span class="speed-arrow up">↑</span>${formatSpeed(totalUpSpeed)} <span class="speed-arrow down">↓</span>${formatSpeed(totalDlSpeed)}`;
+
+  renderTaskGroup("#brush-tasks-body", state.taskItems.brush, state.taskSort.brush, "brush");
+  renderTaskGroup("#magic-tasks-body", state.taskItems.magic, state.taskSort.magic, "magic");
+  renderTaskGroup("#other-tasks-body", state.taskItems.other, state.taskSort.other, "other");
+  renderQbitStatus(data.qbit_status);
+}
+
+export function renderQbitStatus(data) {
+  const status = data || {};
+  const label = $("#qbit-status-text");
+  if (!label) return;
+  label.classList.remove("connected", "disconnected");
+  let compactConnection = "未配置";
+  if (!status.configured) {
+    label.textContent = "未配置";
+    label.classList.add("disconnected");
+  } else if (!status.connected) {
+    label.textContent = "连接失败";
+    label.classList.add("disconnected");
+    compactConnection = "连接失败";
+  } else {
+    const peerState = {
+      connected: "P2P 已连接",
+      firewalled: "P2P 受限",
+      disconnected: "P2P 未连接",
+    }[status.connection_status] || "P2P 状态未知";
+    compactConnection = `WebUI 已连接 · ${peerState}`;
+    label.textContent = `${compactConnection}${status.version ? ` · ${status.version}` : ""}`;
+    label.classList.add("connected");
+  }
+  const values = {
+    "#qbit-upload-speed": status.stats_available ? formatSpeed(status.upload_speed) : "—",
+    "#qbit-download-speed": status.stats_available ? formatSpeed(status.download_speed) : "—",
+    "#qbit-uploaded": status.stats_available ? formatBytes(status.uploaded) : "—",
+    "#qbit-downloaded": status.stats_available ? formatBytes(status.downloaded) : "—",
+    "#qbit-seeds": status.connected && status.task_counts_available ? formatMagicCount(status.seeds) : "—",
+    "#qbit-peers": status.connected && status.task_counts_available ? formatMagicCount(status.peers) : "—",
+  };
+  for (const [selector, value] of Object.entries(values)) {
+    const element = $(selector);
+    if (element) element.textContent = value;
+  }
+  const summary = $("#qbit-summary-line");
+  if (summary) {
+    const uploadSpeed = values["#qbit-upload-speed"];
+    const downloadSpeed = values["#qbit-download-speed"];
+    const uploaded = values["#qbit-uploaded"];
+    const downloaded = values["#qbit-downloaded"];
+    const seeds = values["#qbit-seeds"];
+    const peers = values["#qbit-peers"];
+    summary.textContent = `${compactConnection} · ↑ ${uploadSpeed} (${uploaded}) · ↓ ${downloadSpeed} (${downloaded}) · Seeds ${seeds} / Peers ${peers}`;
+  }
+}
+
+export async function loadQbitFreeSpace() {
+  const display = $("#qbit-free-space-display");
+  const value = $("#qbit-free-space-value");
+  if (!display || !value) return;
+  display.hidden = true;
+  try {
+    const status = await requestJson("/api/qbit/free-space");
+    if (!status.available) return;
+    value.textContent = formatBytes(status.free_space_bytes);
+    display.hidden = false;
+  } catch (_error) {
+    display.hidden = true;
+  }
+}
+
+export function refreshTaskGroup(table) {
+  const group = TASK_GROUPS.find((item) => item.table === table);
+  if (!group) return;
+  renderTaskGroup(group.bodySelector, state.taskItems[table], state.taskSort[table], table);
+}
+
+export async function loadTasks({ refreshMTeam = false } = {}) {
+  if (state.tasksLoading) return;
+  state.tasksLoading = true;
+  if (!state.tasksLoaded) showNotice("tasks-notice", "正在加载任务…");
+  const mteamLoad = refreshMTeam ? loadMTeamInfo() : Promise.resolve();
+  try {
+    const data = await requestJson("/api/tasks?page=1&page_size=100");
+    renderTasks(data);
+    state.tasksLoaded = true;
+    showNotice("tasks-notice", "");
+  } catch (error) {
+    showNotice("tasks-notice", errorText(error), true);
+    renderQbitStatus({
+      configured: Boolean(String(state.settings?.qbit_url || "").trim()),
+      connected: false,
+      stats_available: false,
+    });
+    $("#brush-tasks-body").innerHTML = '<tr><td colspan="9" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
+    $("#magic-tasks-body").innerHTML = '<tr><td colspan="11" class="empty">无法加载刷魔任务。</td></tr>';
+    $("#other-tasks-body").innerHTML = '<tr><td colspan="11" class="empty">无法加载任务，请检查设置和 qBittorrent 状态。</td></tr>';
+  } finally {
+    state.tasksLoading = false;
+  }
+  await mteamLoad;
+}
+
+export async function reannounceTasks(hashes, button = null) {
+  if (!hashes.length) return;
+  const originalText = button?.textContent;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "请求中…";
+  }
+  try {
+    const result = await requestJson("/api/tasks/reannounce", {
+      method: "POST",
+      body: JSON.stringify({ hashes }),
+    });
+    state.selectedBrushHashes.clear();
+    showToast(result.message || "已发送 reannounce 请求");
+    await loadTasks();
+  } catch (error) {
+    notifyErrorToast(error);
+  } finally {
+    if (button) {
+      button.textContent = originalText || "重新汇报 tracker";
+      button.disabled = button.id === "brush-reannounce-selected"
+        ? state.selectedBrushHashes.size === 0
+        : false;
+    }
+  }
+}
+
+export async function deleteTask(button) {
+  const hash = button.dataset.hash;
+  let deleteFiles = false;
+  if (window.confirm("是否同时删除任务和文件？\n点击“确定”将删除文件。")) {
+    deleteFiles = true;
+  } else if (!window.confirm("改为仅删除任务并保留文件？")) {
+    return;
+  }
+  try {
+    await requestJson(`/api/tasks/${encodeURIComponent(hash)}`, {
+      method: "DELETE",
+      body: JSON.stringify({ delete_files: deleteFiles }),
+    });
+    showToast(deleteFiles ? "任务和文件删除请求已发送" : "任务删除请求已发送");
+    await loadTasks();
+  } catch (error) {
+    notifyErrorToast(error);
+  }
+}
