@@ -131,6 +131,7 @@ def _decode_message(
         payload = {}
     if not include_traceback and isinstance(payload, dict):
         payload.pop("traceback", None)
+        payload.pop("cycle_report", None)
     result["payload"] = payload
     if not include_traceback:
         result.pop("traceback", None)

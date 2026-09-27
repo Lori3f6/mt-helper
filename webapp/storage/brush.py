@@ -518,6 +518,7 @@ class BrushStateStore(Repository):
         trace_id: str = "",
         error_type: str = "",
         traceback_text: str = "",
+        report: dict[str, Any] | None = None,
         now_unix: float | None = None,
     ) -> int | None:
         return self.history.finish_brush_run(
@@ -529,6 +530,7 @@ class BrushStateStore(Repository):
             trace_id=trace_id,
             error_type=error_type,
             traceback_text=traceback_text,
+            report=report,
             now_unix=now_unix,
         )
 

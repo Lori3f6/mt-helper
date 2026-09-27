@@ -64,7 +64,7 @@
             <span id="brush-count" class="task-meta"></span>
           </div>
           <div class="brush-cycle-progress">
-            <button class="brush-cycle-progress-header brush-candidate-trigger" id="brush-candidate-trigger" type="button" aria-haspopup="dialog" aria-controls="brush-candidate-dialog" title="查看当前 RSS 候选的筛选详情">
+            <button class="brush-cycle-progress-header brush-candidate-trigger" id="brush-candidate-trigger" type="button" aria-haspopup="dialog" aria-controls="brush-candidate-dialog" title="查看本轮全部 RSS 候选与添加结果">
               <span id="brush-progress-label">等待读取进度…</span>
               <span id="brush-progress-percent">0%</span>
             </button>
@@ -167,165 +167,174 @@
         </section>
       </div>
 
-      <details class="panel-details task-section" id="magic-candidates-details">
-        <summary>
-          <div class="summary-left">
-            <h2>刷魔候选任务</h2>
-            <span id="magic-candidate-count" class="task-meta"></span>
-          </div>
-        </summary>
-        <div class="magic-candidate-content">
-          <div class="magic-candidate-toolbar">
-            <label>手动添加 M-Team 种子 ID
-              <input id="magic-manual-id" type="text" inputmode="numeric" pattern="[0-9]+" placeholder="输入数字 ID">
-            </label>
-            <button class="button secondary" id="add-manual-magic" type="button">添加到刷魔</button>
-          </div>
-          <div class="table-wrap">
-            <table class="magic-candidates-table">
-              <thead data-sort-table="magic-candidates">
-                <tr>
-                  <th data-sort-key="name">任务</th>
-                  <th data-sort-key="age_weeks">做种时间（周）</th>
-                  <th data-sort-key="seeders">做种人数</th>
-                  <th data-sort-key="leechers">下载人数</th>
-                  <th data-sort-key="candidate_a_estimate">预计 A</th>
-                  <th data-sort-key="density">空间效率</th>
-                  <th data-sort-key="size_bytes">大小</th>
-                  <th data-sort-key="discount_end_at">免费结束</th>
-                  <th data-sort-key="status">状态</th>
-                </tr>
-              </thead>
-              <tbody id="magic-candidates-body">
-                <tr><td colspan="9" class="empty">暂无候选。</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="pager magic-candidate-pager">
-            <button class="button secondary" id="magic-candidate-prev" type="button">上一页</button>
-            <span id="magic-candidate-page">第 0 / 0 页</span>
-            <button class="button secondary" id="magic-candidate-next" type="button">下一页</button>
-          </div>
+      <div class="task-tabs" id="task-tabs">
+        <div class="task-tab-list" role="tablist" aria-label="任务分类">
+          <button id="task-tab-brush" class="task-tab" type="button" role="tab" aria-selected="true" aria-controls="task-panel-brush" data-task-tab="brush">刷流</button>
+          <button id="task-tab-magic" class="task-tab" type="button" role="tab" aria-selected="false" aria-controls="task-panel-magic" data-task-tab="magic" tabindex="-1">刷魔</button>
+          <button id="task-tab-other" class="task-tab" type="button" role="tab" aria-selected="false" aria-controls="task-panel-other" data-task-tab="other" tabindex="-1">其他</button>
         </div>
-      </details>
-
-      <details open class="panel-details task-section">
-        <summary>
-          <div class="summary-left">
-            <h2>刷流任务</h2>
-            <span id="brush-task-count" class="task-meta"></span>
-          </div>
-        </summary>
-        <div class="brush-task-selection">
-          <span id="brush-task-selection-count" class="task-meta">已选 0 项</span>
-          <button class="button secondary small" id="brush-reannounce-selected" type="button" disabled>重新汇报 tracker</button>
+        <div id="task-panel-brush" class="task-tab-panel" role="tabpanel" aria-labelledby="task-tab-brush" tabindex="0">
+          <section class="panel-details task-group">
+            <header class="task-group-heading">
+              <div class="summary-left">
+                <h2>刷流任务</h2>
+                <span id="brush-task-count" class="task-meta"></span>
+              </div>
+            </header>
+            <div class="brush-task-selection">
+              <span id="brush-task-selection-count" class="task-meta">已选 0 项</span>
+              <button class="button secondary small" id="brush-reannounce-selected" type="button" disabled>重新汇报 tracker</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead data-sort-table="brush">
+                  <tr>
+                    <th><input id="brush-select-page" class="table-checkbox" type="checkbox" aria-label="选择本页刷流任务"></th>
+                    <th data-sort-key="name">任务</th>
+                    <th data-sort-key="score">收益分</th>
+                    <th data-sort-key="state">状态</th>
+                    <th data-sort-key="progress">进度</th>
+                    <th data-sort-key="size">大小</th>
+                    <th data-sort-key="upspeed">上传速度（总量）</th>
+                    <th data-sort-key="dlspeed">下载速度（总量）</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="brush-tasks-body">
+                  <tr><td colspan="9" class="empty">正在加载任务…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="brush-task-pager" id="brush-task-pager" hidden>
+              <label>每页<select id="brush-task-page-size"><option value="5">5 条</option><option value="10" selected>10 条</option><option value="20">20 条</option></select></label>
+              <span id="brush-task-page-info" class="task-meta"></span>
+              <div class="pager-actions">
+                <button class="button secondary small" id="brush-task-prev" type="button">上一页</button>
+                <button class="button secondary small" id="brush-task-next" type="button">下一页</button>
+              </div>
+            </div>
+          </section>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead data-sort-table="brush">
-              <tr>
-                <th><input id="brush-select-page" class="table-checkbox" type="checkbox" aria-label="选择本页刷流任务"></th>
-                <th data-sort-key="name">任务</th>
-                <th data-sort-key="score">收益分</th>
-                <th data-sort-key="state">状态</th>
-                <th data-sort-key="progress">进度</th>
-                <th data-sort-key="size">大小</th>
-                <th data-sort-key="upspeed">上传速度（总量）</th>
-                <th data-sort-key="dlspeed">下载速度（总量）</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="brush-tasks-body">
-              <tr><td colspan="9" class="empty">正在加载任务…</td></tr>
-            </tbody>
-          </table>
+        <div id="task-panel-magic" class="task-tab-panel" role="tabpanel" aria-labelledby="task-tab-magic" tabindex="0" hidden>
+          <section class="panel-details task-group">
+            <header class="task-group-heading">
+              <div class="summary-left">
+                <h2>刷魔任务</h2>
+                <span id="magic-task-count-table" class="task-meta"></span>
+              </div>
+            </header>
+            <div class="table-wrap">
+              <table>
+                <thead data-sort-table="magic">
+                  <tr>
+                    <th data-sort-key="name">任务</th>
+                    <th data-sort-key="score">本地贡献 A</th>
+                    <th data-sort-key="state">状态</th>
+                    <th data-sort-key="progress">进度</th>
+                    <th data-sort-key="size">大小</th>
+                    <th data-sort-key="upspeed">上传速度</th>
+                    <th data-sort-key="dlspeed">下载速度</th>
+                    <th data-sort-key="uploaded">累积上传</th>
+                    <th data-sort-key="downloaded">累积下载</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="magic-tasks-body">
+                  <tr><td colspan="10" class="empty">正在加载任务…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section class="panel-details task-group">
+            <header class="task-group-heading">
+              <div class="summary-left">
+                <h2>刷魔候选任务</h2>
+                <span id="magic-candidate-count" class="task-meta"></span>
+              </div>
+            </header>
+            <div class="magic-candidate-content">
+              <div class="magic-candidate-toolbar">
+                <label>手动添加 M-Team 种子 ID
+                  <input id="magic-manual-id" type="text" inputmode="numeric" pattern="[0-9]+" placeholder="输入数字 ID">
+                </label>
+                <button class="button secondary" id="add-manual-magic" type="button">添加到刷魔</button>
+              </div>
+              <div class="table-wrap">
+                <table class="magic-candidates-table">
+                  <thead data-sort-table="magic-candidates">
+                    <tr>
+                      <th data-sort-key="name">任务</th>
+                      <th data-sort-key="age_weeks">做种时间（周）</th>
+                      <th data-sort-key="seeders">做种人数</th>
+                      <th data-sort-key="leechers">下载人数</th>
+                      <th data-sort-key="candidate_a_estimate">预计 A</th>
+                      <th data-sort-key="density">空间效率</th>
+                      <th data-sort-key="size_bytes">大小</th>
+                      <th data-sort-key="discount_end_at">免费结束</th>
+                      <th data-sort-key="status">状态</th>
+                    </tr>
+                  </thead>
+                  <tbody id="magic-candidates-body">
+                    <tr><td colspan="9" class="empty">暂无候选。</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="pager magic-candidate-pager">
+                <button class="button secondary" id="magic-candidate-prev" type="button">上一页</button>
+                <span id="magic-candidate-page">第 0 / 0 页</span>
+                <button class="button secondary" id="magic-candidate-next" type="button">下一页</button>
+              </div>
+            </div>
+          </section>
         </div>
-        <div class="brush-task-pager" id="brush-task-pager" hidden>
-          <label>每页<select id="brush-task-page-size"><option value="5">5 条</option><option value="10" selected>10 条</option><option value="20">20 条</option></select></label>
-          <span id="brush-task-page-info" class="task-meta"></span>
-          <div class="pager-actions">
-            <button class="button secondary small" id="brush-task-prev" type="button">上一页</button>
-            <button class="button secondary small" id="brush-task-next" type="button">下一页</button>
-          </div>
+        <div id="task-panel-other" class="task-tab-panel" role="tabpanel" aria-labelledby="task-tab-other" tabindex="0" hidden>
+          <section class="panel-details task-group">
+            <header class="task-group-heading">
+              <div class="summary-left">
+                <h2>其他 qBittorrent 任务</h2>
+                <span id="other-task-count" class="task-meta"></span>
+              </div>
+            </header>
+            <div class="table-wrap">
+              <table>
+                <thead data-sort-table="other">
+                  <tr>
+                    <th data-sort-key="name">任务</th>
+                    <th data-sort-key="score">收益分</th>
+                    <th data-sort-key="state">状态</th>
+                    <th data-sort-key="progress">进度</th>
+                    <th data-sort-key="size">大小</th>
+                    <th data-sort-key="upspeed">上传速度</th>
+                    <th data-sort-key="dlspeed">下载速度</th>
+                    <th data-sort-key="uploaded">累积上传</th>
+                    <th data-sort-key="downloaded">累积下载</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="other-tasks-body">
+                  <tr><td colspan="10" class="empty">正在加载任务…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <details class="panel-details task-section">
+            <summary>
+              <div class="summary-left">
+                <h2>qBittorrent 分类</h2>
+              </div>
+              <div class="summary-right" onclick="event.stopPropagation()">
+                <button class="button secondary" id="refresh-categories" type="button">刷新分类</button>
+              </div>
+            </summary>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>分类名称</th><th>保存路径</th></tr></thead>
+                <tbody id="categories-body"><tr><td colspan="2" class="empty">正在加载分类…</td></tr></tbody>
+              </table>
+            </div>
+          </details>
         </div>
-      </details>
-
-      <details open class="panel-details task-section">
-        <summary>
-          <div class="summary-left">
-            <h2>刷魔任务</h2>
-            <span id="magic-task-count-table" class="task-meta"></span>
-          </div>
-        </summary>
-        <div class="table-wrap">
-          <table>
-            <thead data-sort-table="magic">
-              <tr>
-                <th data-sort-key="name">任务</th>
-                <th data-sort-key="score">本地贡献 A</th>
-                <th data-sort-key="state">状态</th>
-                <th data-sort-key="progress">进度</th>
-                <th data-sort-key="size">大小</th>
-                <th data-sort-key="upspeed">上传速度</th>
-                <th data-sort-key="dlspeed">下载速度</th>
-                <th data-sort-key="uploaded">累积上传</th>
-                <th data-sort-key="downloaded">累积下载</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="magic-tasks-body">
-              <tr><td colspan="10" class="empty">正在加载任务…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </details>
-
-      <details class="panel-details task-section" id="other-tasks-details">
-        <summary>
-          <div class="summary-left">
-            <h2>其他 qBittorrent 任务</h2>
-            <span id="other-task-count" class="task-meta"></span>
-          </div>
-        </summary>
-        <div class="table-wrap">
-          <table>
-            <thead data-sort-table="other">
-              <tr>
-                <th data-sort-key="name">任务</th>
-                <th data-sort-key="score">收益分</th>
-                <th data-sort-key="state">状态</th>
-                <th data-sort-key="progress">进度</th>
-                <th data-sort-key="size">大小</th>
-                <th data-sort-key="upspeed">上传速度</th>
-                <th data-sort-key="dlspeed">下载速度</th>
-                <th data-sort-key="uploaded">累积上传</th>
-                <th data-sort-key="downloaded">累积下载</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="other-tasks-body">
-              <tr><td colspan="10" class="empty">正在加载任务…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </details>
-
-      <details class="panel-details task-section">
-        <summary>
-          <div class="summary-left">
-            <h2>qBittorrent 分类</h2>
-          </div>
-          <div class="summary-right" onclick="event.stopPropagation()">
-            <button class="button secondary" id="refresh-categories" type="button">刷新分类</button>
-          </div>
-        </summary>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>分类名称</th><th>保存路径</th></tr></thead>
-            <tbody id="categories-body"><tr><td colspan="2" class="empty">正在加载分类…</td></tr></tbody>
-          </table>
-        </div>
-      </details>
+      </div>
     </section>
 
     <section class="view" id="view-search" hidden>
@@ -461,15 +470,17 @@
               <fieldset>
                 <legend>网页登录 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">密码至少 12 个字符；0 表示会话不会自动过期。超过失败上限后会冷却 30 秒。</span></span></legend>
                 <label class="check"><input name="enabled" type="checkbox">启用用户名和密码验证</label>
-                <div class="grid two">
-                  <label>用户名<span class="secret-control"><input name="username" type="password" autocomplete="username" maxlength="64"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
-                  <label><span class="label-with-help">新密码 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">留空表示不修改当前密码。</span></span></span><span class="secret-control"><input name="password" type="password" autocomplete="new-password" minlength="12"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
-                  <label>最大重试次数<input name="max_retries" type="number" min="1" max="100" step="1" value="5"></label>
-                  <label>登录超时（秒）<input name="login_timeout_seconds" type="number" min="0" max="2592000" step="1" value="0"></label>
-                </div>
-                <div class="one-time-secret" id="auth-api-key-result" hidden>
-                  <label>新 API key（仅显示这一次）<span class="secret-control"><input id="auth-api-key-once" type="password" readonly autocomplete="off"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
-                  <button class="button secondary small" id="auth-api-key-copy" type="button">复制</button>
+                <div id="auth-settings-fields" data-auth-enabled hidden>
+                  <div class="grid two">
+                    <label>用户名<span class="secret-control"><input name="username" type="password" autocomplete="username" maxlength="64"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+                    <label><span class="label-with-help">新密码 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">留空表示不修改当前密码。</span></span></span><span class="secret-control"><input name="password" type="password" autocomplete="new-password" minlength="12"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+                    <label>最大重试次数<input name="max_retries" type="number" min="1" max="100" step="1" value="5"></label>
+                    <label>登录超时（秒）<input name="login_timeout_seconds" type="number" min="0" max="2592000" step="1" value="0"></label>
+                  </div>
+                  <div class="one-time-secret" id="auth-api-key-result" hidden>
+                    <label>新 API key（仅显示这一次）<span class="secret-control"><input id="auth-api-key-once" type="password" readonly autocomplete="off"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+                    <button class="button secondary small" id="auth-api-key-copy" type="button">复制</button>
+                  </div>
                 </div>
                 <div class="test-line">
                   <span id="auth-settings-status" class="settings-status test-result" data-autosave-status role="status" aria-live="polite">更改后自动保存</span>
@@ -478,16 +489,19 @@
               </fieldset>
             </form>
 
-            <fieldset class="auth-passkey-panel">
-              <legend>通行密钥 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">需要 HTTPS 或 localhost；私钥由浏览器或认证器保管。</span></span></legend>
-              <div class="grid two">
-                <label>此设备名称<input id="auth-passkey-name" type="text" maxlength="64" value="我的设备"></label>
-                <div class="test-line passkey-action"><button class="button secondary" id="auth-passkey-add" type="button">注册通行密钥</button><span id="auth-passkey-status" class="test-result"></span></div>
+            <fieldset class="auth-passkey-panel" data-auth-enabled hidden>
+              <legend>通行密钥 <span class="help-tip" id="auth-passkey-help" hidden><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">需要 HTTPS 或 localhost；私钥由浏览器或认证器保管。</span></span></legend>
+              <div id="auth-passkey-controls" hidden>
+                <div class="grid two">
+                  <label>此设备名称<input id="auth-passkey-name" type="text" maxlength="64" value="我的设备"></label>
+                  <div class="test-line passkey-action"><button class="button secondary" id="auth-passkey-add" type="button">注册通行密钥</button></div>
+                </div>
+                <ul class="auth-passkey-list" id="auth-passkey-list"></ul>
               </div>
-              <ul class="auth-passkey-list" id="auth-passkey-list"></ul>
+              <p id="auth-passkey-status" class="test-result">正在读取通行密钥状态…</p>
             </fieldset>
 
-            <fieldset>
+            <fieldset data-auth-enabled hidden>
               <legend>服务 API key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">明文只在生成或轮换后显示一次，请保存到密码管理器。</span></span></legend>
               <p id="auth-api-key-status" class="field-help">加载中…</p>
               <button class="button secondary" id="auth-api-key-rotate" type="button">轮换 API key</button>
@@ -685,15 +699,10 @@
 
   <dialog id="brush-candidate-dialog" class="brush-candidate-dialog" aria-labelledby="brush-candidate-dialog-title">
     <div class="message-detail-header">
-      <div><p id="brush-candidate-position" class="task-meta">候选筛选</p><h2 id="brush-candidate-dialog-title">RSS 候选详情</h2></div>
+      <div><p id="brush-candidate-position" class="task-meta">候选筛选</p><h2 id="brush-candidate-dialog-title">本轮 RSS 候选</h2></div>
       <button class="button secondary small" id="brush-candidate-close" type="button" aria-label="关闭候选详情">关闭</button>
     </div>
-    <dl class="brush-candidate-facts">
-      <div><dt>种子</dt><dd id="brush-candidate-name">尚未开始候选筛选</dd></div>
-      <div><dt>判定</dt><dd id="brush-candidate-result">等待筛选</dd></div>
-      <div><dt>原因</dt><dd id="brush-candidate-reason">刷流运行后，这里会显示当前或最近一个候选的判定原因。</dd></div>
-      <div id="brush-candidate-retry-row" hidden><dt>请求重试</dt><dd id="brush-candidate-retry">—</dd></div>
-    </dl>
+    <div id="brush-cycle-report" class="cycle-report"></div>
     <div class="dialog-actions">
       <button class="button primary" id="brush-candidate-done" type="button">完成</button>
     </div>
@@ -738,6 +747,7 @@
       <button class="button secondary small" id="message-detail-close" type="button" aria-label="关闭消息详情">关闭</button>
     </div>
     <p id="message-detail-message" class="message-detail-message"></p>
+    <div id="message-cycle-report" class="cycle-report" hidden></div>
     <pre id="message-detail-extra" class="message-detail-extra" hidden></pre>
     <h3 id="message-stack-heading" hidden>错误堆栈</h3>
     <pre id="message-detail-stack" class="message-detail-stack" hidden></pre>

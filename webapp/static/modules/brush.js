@@ -1,5 +1,6 @@
 import { requestJson } from "./api.js";
 import { nextServiceToggleAction, renderServiceToggle } from "./controls.js";
+import { renderCycleReport } from "./cycle-report.js";
 import { $, setTestResult, showToast } from "./dom.js";
 import { formatDuration } from "./format.js";
 import { errorText, notifyErrorToast } from "./messages.js";
@@ -67,15 +68,7 @@ export function renderBrushStatus(data) {
     ? Math.max(0, cycleEta)
     : null;
   state.brushCycleEtaReceivedAt = Date.now();
-  const currentCandidate = data.current_candidate && typeof data.current_candidate === "object"
-    ? data.current_candidate
-    : null;
-  const previousCandidate = data.previous_candidate && typeof data.previous_candidate === "object"
-    ? data.previous_candidate
-    : null;
-  state.currentBrushCandidate = currentCandidate?.result === "checking"
-    ? previousCandidate || currentCandidate
-    : currentCandidate || previousCandidate;
+  state.brushCycleReport = data.cycle_report || null;
   renderBrushCandidateDialog();
 
   state.brushNextRunSeconds = data.next_run_in_seconds !== null
@@ -145,41 +138,14 @@ export function renderBrushEta() {
 }
 
 export function renderBrushCandidateDialog() {
-  const candidate = state.currentBrushCandidate;
-  if (!candidate) {
-    $("#brush-candidate-position").textContent = "候选筛选";
-    $("#brush-candidate-name").textContent = "尚未开始候选筛选";
-    $("#brush-candidate-result").textContent = "等待筛选";
-    $("#brush-candidate-reason").textContent = "刷流运行后，这里会显示当前或最近一个候选的判定原因。";
-    $("#brush-candidate-retry-row").hidden = true;
-    return;
-  }
-  const position = Number(candidate.position);
-  const total = Number(candidate.total);
-  $("#brush-candidate-position").textContent = Number.isFinite(position) && Number.isFinite(total)
-    ? `候选筛选 ${position}/${total}`
-    : "候选筛选";
-  const torrentId = String(candidate.torrent_id || "").trim();
-  $("#brush-candidate-name").textContent = torrentId
-    ? `${candidate.name || "未知名称"}（ID ${torrentId}）`
-    : candidate.name || "未知名称";
-  const resultLabels = {
-    checking: "正在检查",
-    qualified: "符合条件",
-    not_qualified: "不符合条件",
-    failed: "获取失败，已跳过",
-  };
-  const result = String(candidate.result || "checking");
-  $("#brush-candidate-result").textContent = resultLabels[result] || "正在检查";
-  $("#brush-candidate-result").className = `candidate-result ${result}`;
-  $("#brush-candidate-reason").textContent = candidate.reason || "正在判定候选条件。";
-  const retryCount = Math.max(0, Number(candidate.retry_count) || 0);
-  const retryTotal = Math.max(0, Number(candidate.retry_total) || 0);
-  $("#brush-candidate-retry-row").hidden = retryCount <= 0;
-  $("#brush-candidate-retry").textContent = retryCount > 0 ? `${retryCount}/${retryTotal}` : "—";
+  const report = state.brushCycleReport;
+  $("#brush-candidate-position").textContent = report?.run_id ? `刷流周期 #${report.run_id}` : "RSS 候选筛选";
+  const dialog = $("#brush-candidate-dialog");
+  if (dialog.open || dialog.hasAttribute("open")) renderCycleReport($("#brush-cycle-report"), report);
 }
 
 export function openBrushCandidateDialog() {
+  renderCycleReport($("#brush-cycle-report"), state.brushCycleReport);
   renderBrushCandidateDialog();
   const dialog = $("#brush-candidate-dialog");
   if (typeof dialog.showModal === "function") dialog.showModal();

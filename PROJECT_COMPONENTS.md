@@ -40,7 +40,7 @@ flowchart TD
 | `tasks.py`、`task_snapshot.py` | 任务命令、展示数据、短期 qBittorrent 查询缓存。 |
 | `account.py` | 账号缓存、后台刷新、失败重试及通知去重。 |
 | `seedbox.py`、`notifications.py` | Seedbox 检测策略、暂停策略和 Bark 通知策略。 |
-| `brush.py`、`brushing/` | 刷流调度与控制；RSS、策略、周期、保种、优惠复查分别实现。 |
+| `brush.py`、`brushing/` | 刷流调度与控制；RSS、策略、周期、候选报告、保种、优惠复查分别实现。 |
 | `magic.py`、`magic_farming/` | 刷魔调度与控制；数据转换、规则、预算、网站、候选、替换、清理、手动操作分别实现。 |
 | `reannounce.py` | 独立的自动 reannounce 生命周期、次数与增长判定。 |
 | `brush_score.py`、`magic_score.py` | 纯计算规则，不执行网络或文件操作。 |
@@ -70,6 +70,8 @@ flowchart TD
 `state.js` 保存共享页面状态；`api.js` 只处理请求，通过回调通知认证过期及错误，不反向导入 UI 功能。事件绑定集中在 `events.js`，纯格式化在 `format.js`，排序函数继续由 `task-sort.js` 提供。模块依赖应保持无环。样式位于 `static/app.css`。
 
 `autosave.js` 统一管理设置草稿、输入防抖、串行保存和失败重试；`settings.js` 提交变更字段，`auth.js` 负责登录设置的整组校验及会话衔接。仅清除服务器已确认的输入版本，防止较早响应覆盖连续编辑；凭据、监听地址及网段离开输入框后提交，草稿仅保存在当前页面内存中。
+
+`dashboard.js` 管理任务标签页和键盘导航；`cycle-report.js` 为 RSS 实时弹窗和通知详情提供同一组列表展示。后台 `brushing/report.py` 记录完整候选状态，通过状态流提供运行中快照，并在周期结束时写入通知 payload；通知列表和通知增量流省略完整报告，详情按需读取。
 
 ## 分发与可选工具
 

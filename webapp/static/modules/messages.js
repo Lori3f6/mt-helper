@@ -1,4 +1,5 @@
 import { requestJson } from "./api.js";
+import { renderCycleReport } from "./cycle-report.js";
 import { $, showToast } from "./dom.js";
 import { escapeHtml } from "./format.js";
 import { state } from "./state.js";
@@ -213,7 +214,11 @@ export async function openMessageDetail(messageId) {
     delete payload.traceback;
     delete payload.trace_id;
     delete payload.error_type;
-    const extra = message.details || (Object.keys(payload).length ? JSON.stringify(payload, null, 2) : "");
+    const isCycle = message.event_type === "cycle" || Boolean(payload.cycle_report);
+    const report = $("#message-cycle-report");
+    report.hidden = !isCycle;
+    if (isCycle) renderCycleReport(report, payload.cycle_report, { historical: true });
+    const extra = isCycle ? "" : message.details || (Object.keys(payload).length ? JSON.stringify(payload, null, 2) : "");
     const extraElement = $("#message-detail-extra");
     extraElement.textContent = extra;
     extraElement.hidden = !extra;

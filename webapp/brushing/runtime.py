@@ -46,6 +46,7 @@ class BrushRuntime:
             "cycle_eta_seconds": None,
             "current_candidate": None,
             "previous_candidate": None,
+            "cycle_report": None,
             "last_error": "",
             "last_error_at": "",
             "last_trace_id": "",
