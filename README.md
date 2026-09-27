@@ -33,7 +33,7 @@ Windows 或没有 Bash 的环境可从仓库根目录启动：
 
 ~~~powershell
 python -m pip install -r requirements-web.txt
-python -m webapp.server
+python -m webapp serve
 ~~~
 
 可选地用 Docker 在 Linux 上运行：
@@ -76,7 +76,7 @@ Docker 容器使用主机网络，服务默认端口为 8765。容器连接 qBit
 
 ## 命令行控制与旧入口迁移
 
-网页服务运行后，可使用以下命令；安装 `python -m pip install .` 后也可使用 `mt-helper` 命令。
+网页服务运行后，可使用以下命令；安装 `python -m pip install .` 后也可使用 `mt-helper` 命令。源码和发布包继续使用自身的 `data/`；wheel 安装默认使用 `~/.local/share/mt-helper`（或 `$XDG_DATA_HOME/mt-helper`），可通过 `--data-dir` 指向已有数据。
 
 ```sh
 python -m webapp brush status
@@ -87,7 +87,7 @@ python -m webapp magic status
 python -m webapp tasks reannounce TORRENT_HASH
 ```
 
-CLI 通过网页 API 控制现有调度器。服务地址可用 `--url` 或 `MT_HELPER_URL` 设置；启用认证后，使用 `MT_HELPER_API_KEY` 或 `--api-key-file` 提供服务 API key。
+CLI 通过网页 API 控制现有调度器。服务地址可用 `--url` 或 `MT_HELPER_URL` 设置，等待时间可用 `--timeout` 指定；启用认证后，使用 `MT_HELPER_API_KEY` 或 `--api-key-file` 提供服务 API key。
 
 `loop_brush.sh`、`start_brush.sh` 已停用，调用时会提示迁移并以状态码 2 退出；原 `mteam/brush.py` 实现已移除。请移除旧 cron/systemd 调度项，在网页配置刷流、保种、空间规则和自动 reannounce。同一数据目录只允许一个服务进程。
 
@@ -106,4 +106,4 @@ CLI 通过网页 API 控制现有调度器。服务地址可用 `--url` 或 `MT_
 | <code>requirements-web.txt</code> | 网页发布版依赖，包含通行密钥所需的 WebAuthn 库。 |
 | <code>requirements.txt</code> | 独立脚本所需的 Python 依赖。 |
 
-更多网页发布和数据目录说明见 [README_WEB.md](README_WEB.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)，详细模块说明见 [PROJECT_COMPONENTS.md](PROJECT_COMPONENTS.md)。
+更多网页发布和数据目录说明见 [README_WEB.md](README_WEB.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)，详细模块说明见 [PROJECT_COMPONENTS.md](PROJECT_COMPONENTS.md)，旧入口与数据升级见 [MIGRATION.md](MIGRATION.md)。

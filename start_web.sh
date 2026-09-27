@@ -4,7 +4,7 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA_PATH="$PROJECT_ROOT/data"
 : "${WEB_SETTINGS_PATH:=$DATA_PATH/web_settings.json}"
-: "${WEB_BRUSH_DATABASE_PATH:=$DATA_PATH/brush_state.sqlite3}"
+: "${WEB_BRUSH_DATABASE_PATH:=$(dirname "$WEB_SETTINGS_PATH")/brush_state.sqlite3}"
 export WEB_SETTINGS_PATH WEB_BRUSH_DATABASE_PATH
 mkdir -p "$DATA_PATH"
 
@@ -20,4 +20,4 @@ if [[ -z "$PYTHON" ]]; then
 fi
 
 cd "$PROJECT_ROOT"
-exec "$PYTHON" -m webapp.server "$@"
+exec "$PYTHON" -m webapp serve "$@"

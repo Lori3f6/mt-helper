@@ -7,7 +7,12 @@ from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DATA_PATH = PROJECT_ROOT / "data"
+# Source checkouts keep their established data path. Wheels must not write to
+# site-packages; installed commands use a directory owned by the invoking user.
+DEFAULT_DATA_PATH = (
+    PROJECT_ROOT / "data" if (PROJECT_ROOT / "VERSION").is_file()
+    else Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "mt-helper"
+)
 DEFAULT_SETTINGS_PATH = DEFAULT_DATA_PATH / "web_settings.json"
 DEFAULT_BRUSH_DATABASE_PATH = DEFAULT_DATA_PATH / "brush_state.sqlite3"
 ACCOUNT_CACHE_INTERVAL_SECONDS = 60
@@ -306,4 +311,3 @@ COMMON_LEGACY_KEYS: dict[str, tuple[str, ...]] = {
     "common_stall_dl_cooldown_hours": ("brush_retention_stall_dl_cooldown_hours",),
     "common_log_retention_days": ("brush_log_retention_days",),
 }
-

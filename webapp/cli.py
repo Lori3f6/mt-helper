@@ -20,6 +20,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--data-dir", type=Path, help="本地服务与维护命令使用的数据目录")
     result.add_argument("--url", default=os.environ.get("MT_HELPER_URL", "http://127.0.0.1:8765"), help="正在运行的网页服务地址")
     result.add_argument("--api-key-file", type=Path, help="服务 API key 文件；也可设置 MT_HELPER_API_KEY")
+    result.add_argument("--timeout", type=float, default=60, help="网页 API 请求超时秒数（默认 60）")
     commands = result.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="启动唯一的网页与后台调度服务")
     serve.add_argument("--host")
@@ -50,20 +51,26 @@ def control_request(args):
     request = urllib.request.Request(args.url.rstrip("/") + endpoint, method=method,
                                      headers=headers, data=None if method == "GET" else json.dumps(body).encode())
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with urllib.request.urlopen(request, timeout=args.timeout) as response:
             return json.load(response)
     except urllib.error.HTTPError as exc:
         try:
             message = json.load(exc).get("error", f"HTTP {exc.code}")
         except (ValueError, AttributeError):
             message = f"HTTP {exc.code}"
+        finally:
+            exc.close()
         raise WebAppError(str(message), exc.code) from exc
+    except TimeoutError as exc:
+        raise WebAppError("等待网页服务超时；请先查看任务状态，避免重复提交操作") from exc
     except urllib.error.URLError as exc:
         raise WebAppError("无法连接网页服务，请先运行 start_web.sh，并检查 --url") from exc
 
 
 def main(argv=None) -> int:
     args = parser().parse_args(argv)
+    if not 0 < args.timeout < float("inf"):
+        parser().error("--timeout 必须是有限正数")
     if args.data_dir:
         data = args.data_dir.expanduser().resolve()
         os.environ["WEB_SETTINGS_PATH"] = str(data / "web_settings.json")

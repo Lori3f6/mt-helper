@@ -2,7 +2,8 @@
 .env
 .env.*
 !.env.example
-data/web_settings.json
+data/*
+!data/.gitkeep
 config.local.json
 settings.local.json
 
@@ -18,6 +19,12 @@ settings.local.json
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.venv/
+*.egg-info/
+build/
+dist/
+node_modules/
+.ruff_cache/
 
 # Local logs
 *.log

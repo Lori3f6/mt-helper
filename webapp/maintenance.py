@@ -25,7 +25,11 @@ def backup_data(destination: Path) -> Path:
     destination.mkdir(parents=True, mode=0o700, exist_ok=False)
     saved = []
     try:
-        for source, name in ((settings, "web_settings.json"), (settings.with_name("web_auth.json"), "web_auth.json")):
+        for source, name in (
+            (settings, "web_settings.json"),
+            (settings.with_name("web_auth.json"), "web_auth.json"),
+            (settings.with_name("http_domains.json"), "http_domains.json"),
+        ):
             if source.is_file():
                 descriptor = os.open(destination / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 with os.fdopen(descriptor, "wb") as handle:

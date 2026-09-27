@@ -11,43 +11,60 @@ if [[ -z "$REMOTE_HOST" || -z "$REMOTE_DIR" ]]; then
   exit 2
 fi
 
-PACKAGE_NAME="mt-helper-web-$VERSION"
-ARCHIVE_FILE="$PACKAGE_NAME.tar.gz"
-LOCAL_ARCHIVE="$PROJECT_ROOT/dist/$ARCHIVE_FILE"
-
-# 1. 每次部署前重新构建部署包，避免重复使用旧压缩包
-echo "正在重新构建发布包..."
 "$PROJECT_ROOT/build_web_release.sh" "$VERSION"
+PACKAGE_NAME="mt-helper-web-$VERSION"
+printf -v REMOTE_DIR_QUOTED '%q' "$REMOTE_DIR"
+REMOTE_STAGE="$(ssh -- "$REMOTE_HOST" "umask 077; mkdir -p -- $REMOTE_DIR_QUOTED && mktemp -d -- $REMOTE_DIR_QUOTED/.deploy.XXXXXX")"
+printf -v REMOTE_ARCHIVE_QUOTED '%q' "$REMOTE_STAGE/release.tar.gz"
+ssh -- "$REMOTE_HOST" "umask 077; cat > $REMOTE_ARCHIVE_QUOTED" < "$PROJECT_ROOT/dist/$PACKAGE_NAME.tar.gz"
+printf -v REMOTE_ARGS ' %q' "$REMOTE_DIR" "$REMOTE_STAGE" "$PACKAGE_NAME"
+ssh -- "$REMOTE_HOST" "bash -s --$REMOTE_ARGS" <<'REMOTE'
+set -euo pipefail
+remote_dir="$1"
+stage="$2"
+package="$3"
+trap 'rm -rf -- "$stage"' EXIT
+remote_dir="$(cd "$remote_dir" && pwd)"
+tar -xzf "$stage/release.tar.gz" -C "$stage"
+release="$stage/$package"
+# Use the incoming maintenance code to back up older releases as well.
+cd "$release"
+python3 - "$release" "$remote_dir" <<'PY'
+import os
+import shutil
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
 
-echo "=== 开始远程安全部署 mt-helper-web v$VERSION ==="
-echo "目标主机：$REMOTE_HOST"
-echo "目标路径：$REMOTE_DIR"
+release, target = (Path(value).resolve() for value in sys.argv[1:])
+os.environ["WEB_SETTINGS_PATH"] = str(target / "data" / "web_settings.json")
+os.environ["WEB_BRUSH_DATABASE_PATH"] = str(target / "data" / "brush_state.sqlite3")
+from webapp.maintenance import backup_data
+from webapp.process_lock import ProcessLease
 
-# 2. 确保远端目标目录存在
-ssh "$REMOTE_HOST" "bash -c 'mkdir -p $REMOTE_DIR'"
+# Never replace modules while this release's scheduler is still running.
+with ProcessLease(os.environ["WEB_BRUSH_DATABASE_PATH"]):
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    backup = backup_data(target / f"data_backup_{stamp}")
+    print(f"数据已备份：{backup}")
+    for source in release.iterdir():
+        if source.name in {"data", "webapp"}:
+            continue
+        destination = target / source.name
+        if source.is_dir():
+            shutil.copytree(source, destination, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        else:
+            shutil.copy2(source, destination)
+    # Keep the previous source for rollback and remove obsolete module files.
+    previous = target / f"webapp_previous_{stamp}"
+    if (target / "webapp").exists():
+        (target / "webapp").rename(previous)
+    shutil.copytree(release / "webapp", target / "webapp",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    (target / "start_web.sh").chmod(0o755)
+PY
+REMOTE
 
-# 3. 如果远端已存在 data 目录，强制先做时间戳备份
-ssh "$REMOTE_HOST" "bash -s" << EOF
-  if [ -d "$REMOTE_DIR/data" ]; then
-    BACKUP_DIR="$REMOTE_DIR/data_backup_\$(date +%Y%m%d_%H%M%S)"
-    echo "正在备份远端已有 data 目录至 \$BACKUP_DIR..."
-    cp -Rp "$REMOTE_DIR/data" "\$BACKUP_DIR"
-  fi
-EOF
-
-# 4. 上传部署包到远端
-echo "正在上传 $ARCHIVE_FILE 到远端..."
-scp "$LOCAL_ARCHIVE" "$REMOTE_HOST:$REMOTE_DIR/$ARCHIVE_FILE"
-
-# 5. 在远端安全解包（使用 --exclude 保护 data/ 下的所有文件，绝不覆盖已有配置与数据库）
-echo "正在远端安全解包安装（已开启 data 目录保护）..."
-ssh "$REMOTE_HOST" "bash -s" << EOF
-  cd "$REMOTE_DIR" && \
-  tar -xzvf "$ARCHIVE_FILE" --strip-components=1 --exclude='data/*' && \
-  mkdir -p data && \
-  chmod +x start_web.sh
-EOF
-
-echo "=========================================="
-echo "🎉 部署完成！用户数据已受到全自动保护。"
-echo "=========================================="
+echo "已安装 $VERSION。请安装 requirements-web.txt 中的依赖，再启动 start_web.sh。"
+echo "部署要求先停止原服务；脚本不会自动停止或重新启动服务。"
