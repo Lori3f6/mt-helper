@@ -1,4 +1,5 @@
 """Ordered, transactional schema upgrades, including adoption of pre-0.4 state."""
+
 from __future__ import annotations
 
 import os
@@ -38,12 +39,17 @@ def migrate(connection: sqlite3.Connection, path: Path) -> None:
             connection.backup(backup)
     connection.execute("BEGIN IMMEDIATE")
     try:
-        connection.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+        )
         for index, (upgrade, description) in enumerate(MIGRATIONS, 1):
             if index <= version:
                 continue
             upgrade(connection)
-            connection.execute("INSERT INTO schema_migrations(version, description) VALUES (?, ?)", (index, description))
+            connection.execute(
+                "INSERT INTO schema_migrations(version, description) VALUES (?, ?)",
+                (index, description),
+            )
             connection.execute(f"PRAGMA user_version = {index}")
         connection.commit()
     except BaseException:

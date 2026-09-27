@@ -1,4 +1,5 @@
 """Atomic persistence and validation of application settings."""
+
 from __future__ import annotations
 
 import ipaddress
@@ -10,20 +11,30 @@ from typing import Any
 
 from .errors import WebAppError
 from .files import atomic_write_json
+from .settings_schema import (
+    BOOLEAN_SETTINGS,
+    COMMON_LEGACY_KEYS,
+    DEFAULT_SETTINGS,
+    DEFAULT_SETTINGS_PATH,
+    FLOAT_SETTINGS,
+    INTEGER_SETTINGS,
+    SECRET_KEYS,
+)
 
 _LOCKS_GUARD = threading.Lock()
 _LOCKS: dict[Path, Any] = {}
-from .settings_schema import (
-    DEFAULT_SETTINGS_PATH, DEFAULT_SETTINGS, SECRET_KEYS, BOOLEAN_SETTINGS,
-    INTEGER_SETTINGS, FLOAT_SETTINGS, COMMON_LEGACY_KEYS,
-)
+
 
 class SettingsStore:
     """Persist web settings locally while never returning secret values."""
 
     def __init__(self, path: Path | None = None) -> None:
         configured_path = os.environ.get("WEB_SETTINGS_PATH")
-        self.path = Path(configured_path).expanduser() if configured_path else (path or DEFAULT_SETTINGS_PATH)
+        self.path = (
+            Path(configured_path).expanduser()
+            if configured_path
+            else (path or DEFAULT_SETTINGS_PATH)
+        )
         with _LOCKS_GUARD:
             self._lock = _LOCKS.setdefault(self.path.resolve(), threading.RLock())
         self._cached = None
@@ -47,7 +58,9 @@ class SettingsStore:
                     raise WebAppError("设置文件无法读取，已保留原文件，请从备份恢复", 500) from exc
                 if not isinstance(loaded, dict):
                     raise WebAppError("设置文件必须是 JSON 对象，已保留原文件", 500)
-                values.update({key: value for key, value in loaded.items() if key in DEFAULT_SETTINGS})
+                values.update(
+                    {key: value for key, value in loaded.items() if key in DEFAULT_SETTINGS}
+                )
             self._apply_legacy_common_values(values, loaded)
             self._cached = values
             self._signature = signature
@@ -140,9 +153,7 @@ class SettingsStore:
 
         subnet_text = str(values.get("web_allowed_subnets", "")).strip()
         subnet_tokens = [
-            token.strip()
-            for token in subnet_text.replace("\n", ",").split(",")
-            if token.strip()
+            token.strip() for token in subnet_text.replace("\n", ",").split(",") if token.strip()
         ]
         networks: list[str] = []
         for token in subnet_tokens:

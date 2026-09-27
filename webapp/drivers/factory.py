@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Type
 
-from ..errors import WebAppError
 from ..cancellation import CancellationToken
+from ..errors import WebAppError
 from .base import BTClient, MagicDriver, SiteDriver
 from .mteams import MTeamsDriver
 from .qbittorrent import QBittorrentDriver
@@ -14,7 +14,10 @@ from .qbittorrent import QBittorrentDriver
 class ClientFactory:
     """Registry for BT clients. qBittorrent is the current default."""
 
-    _drivers: dict[str, Type[BTClient]] = {"qbittorrent": QBittorrentDriver, "qbit": QBittorrentDriver}
+    _drivers: dict[str, Type[BTClient]] = {
+        "qbittorrent": QBittorrentDriver,
+        "qbit": QBittorrentDriver,
+    }
 
     @classmethod
     def register(cls, name: str, driver: Type[BTClient]) -> None:
@@ -24,11 +27,21 @@ class ClientFactory:
         cls._drivers[key] = driver
 
     @classmethod
-    def create(cls, settings: dict[str, Any], name: str = "qbittorrent", *, cancellation: CancellationToken | None = None) -> BTClient:
+    def create(
+        cls,
+        settings: dict[str, Any],
+        name: str = "qbittorrent",
+        *,
+        cancellation: CancellationToken | None = None,
+    ) -> BTClient:
         driver = cls._drivers.get(str(name).strip().lower())
         if driver is None:
             raise WebAppError(f"不支持的 BT 客户端：{name}")
-        return driver(settings, cancellation=cancellation) if cancellation is not None else driver(settings)
+        return (
+            driver(settings, cancellation=cancellation)
+            if cancellation is not None
+            else driver(settings)
+        )
 
 
 class SiteFactory:
@@ -47,11 +60,21 @@ class SiteFactory:
         cls._drivers[key] = driver
 
     @classmethod
-    def create(cls, settings: dict[str, Any], name: str = "mteams", *, cancellation: CancellationToken | None = None) -> SiteDriver:
+    def create(
+        cls,
+        settings: dict[str, Any],
+        name: str = "mteams",
+        *,
+        cancellation: CancellationToken | None = None,
+    ) -> SiteDriver:
         driver = cls._drivers.get(str(name).strip().lower())
         if driver is None:
             raise WebAppError(f"不支持的站点驱动：{name}")
-        return driver(settings, cancellation=cancellation) if cancellation is not None else driver(settings)
+        return (
+            driver(settings, cancellation=cancellation)
+            if cancellation is not None
+            else driver(settings)
+        )
 
 
 class MagicDriverFactory:
@@ -70,8 +93,18 @@ class MagicDriverFactory:
         cls._drivers[key] = driver
 
     @classmethod
-    def create(cls, settings: dict[str, Any], name: str = "mteams", *, cancellation: CancellationToken | None = None) -> MagicDriver:
+    def create(
+        cls,
+        settings: dict[str, Any],
+        name: str = "mteams",
+        *,
+        cancellation: CancellationToken | None = None,
+    ) -> MagicDriver:
         driver = cls._drivers.get(str(name).strip().lower())
         if driver is None:
             raise WebAppError(f"不支持的刷魔站点驱动：{name}")
-        return driver(settings, cancellation=cancellation) if cancellation is not None else driver(settings)
+        return (
+            driver(settings, cancellation=cancellation)
+            if cancellation is not None
+            else driver(settings)
+        )

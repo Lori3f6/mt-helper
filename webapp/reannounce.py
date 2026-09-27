@@ -1,15 +1,18 @@
 """New stalled-task reannounce worker, independent of brush scheduling."""
+
 from __future__ import annotations
 
-from .workers import worker_thread
+import random
 import threading
 import time
-import random
 from typing import Any
+
 from .cancellation import CancellationToken, OperationCancelled
 from .settings_schema import is_qbit_configured
+from .workers import worker_thread
 
 AUTO_REANNOUNCE_SCAN_INTERVAL_SECONDS = 15
+
 
 class ReannounceService:
     def __init__(self, settings, state, messages, client_factory):
@@ -61,7 +64,6 @@ class ReannounceService:
             self._reannounce_wake.wait(wait_seconds)
             self._reannounce_wake.clear()
 
-
     def _run_auto_reannounce_scan(
         self,
         values: dict[str, Any],
@@ -70,11 +72,19 @@ class ReannounceService:
     ) -> None:
         if now_unix is None:
             now_unix = time.time()
-        max_age_seconds = max(1, int(values.get("common_auto_reannounce_age_minutes", 60) or 60)) * 60
+        max_age_seconds = (
+            max(1, int(values.get("common_auto_reannounce_age_minutes", 60) or 60)) * 60
+        )
         max_attempts = max(1, int(values.get("common_auto_reannounce_max_attempts", 10) or 10))
-        growth_percent = max(0, int(values.get("common_auto_reannounce_peer_growth_percent", 50) or 0))
-        min_interval = max(15, int(values.get("common_auto_reannounce_interval_min_seconds", 90) or 90))
-        max_interval = max(min_interval, int(values.get("common_auto_reannounce_interval_max_seconds", 150) or 150))
+        growth_percent = max(
+            0, int(values.get("common_auto_reannounce_peer_growth_percent", 50) or 0)
+        )
+        min_interval = max(
+            15, int(values.get("common_auto_reannounce_interval_min_seconds", 90) or 90)
+        )
+        max_interval = max(
+            min_interval, int(values.get("common_auto_reannounce_interval_max_seconds", 150) or 150)
+        )
 
         qbit = self.client_factory(values, cancellation=self.cancellation)
         qbit.login()
@@ -216,7 +226,6 @@ class ReannounceService:
             except Exception as exc:  # noqa: BLE001 - one bad tracker must not block other torrents
                 self._record_auto_reannounce_task_warning(torrent_hash, attempts, exc)
 
-
     def _resolve_auto_reannounce_notifications(
         self,
         task_by_hash: dict[str, dict[str, Any]],
@@ -233,7 +242,11 @@ class ReannounceService:
             before = state.get("pending_peer_count")
             after = self._auto_reannounce_peer_count(task) if task else None
             pending_since = float(state.get("pending_since") or now_unix)
-            if task is not None and after is None and now_unix - pending_since < refresh_timeout_seconds:
+            if (
+                task is not None
+                and after is None
+                and now_unix - pending_since < refresh_timeout_seconds
+            ):
                 continue
 
             if task is None:
@@ -275,7 +288,6 @@ class ReannounceService:
             )
             self.state.clear_auto_reannounce_pending(torrent_hash)
 
-
     @staticmethod
     def _format_auto_reannounce_age(age_seconds: float) -> str:
         total_minutes = max(0, int(age_seconds // 60))
@@ -289,7 +301,6 @@ class ReannounceService:
         days, hours = divmod(total_hours, 24)
         return f"{days} 天 {hours} 小时" if hours else f"{days} 天"
 
-
     @staticmethod
     def _auto_reannounce_peer_count(task: dict[str, Any]) -> int | None:
         try:
@@ -298,7 +309,6 @@ class ReannounceService:
             return None
         return count if count >= 0 else None
 
-
     @staticmethod
     def _auto_reannounce_is_downloading(task: dict[str, Any], state_name: str) -> bool:
         try:
@@ -306,7 +316,6 @@ class ReannounceService:
         except (TypeError, ValueError):
             download_speed = 0
         return state_name in {"downloading", "forceddl"} or download_speed > 0
-
 
     @staticmethod
     def _auto_reannounce_peer_growth_insufficient(
@@ -318,7 +327,6 @@ class ReannounceService:
             return current_peers == 0
         target = baseline_peers * (1 + growth_percent / 100)
         return current_peers < target
-
 
     def _record_auto_reannounce_task_warning(
         self,
@@ -338,7 +346,6 @@ class ReannounceService:
         except Exception:
             pass
 
-
     def _record_auto_reannounce_error(self, exc: Exception) -> None:
         now = time.monotonic()
         signature = f"{type(exc).__name__}:{exc}"
@@ -357,5 +364,3 @@ class ReannounceService:
             )
         except Exception:
             pass
-
-

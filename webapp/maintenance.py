@@ -1,7 +1,6 @@
 """Offline migration and online-safe snapshots of application data."""
-from __future__ import annotations
 
-from .settings_schema import resolve_database_path
+from __future__ import annotations
 
 import os
 import shutil
@@ -11,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .files import atomic_write_json
-from .settings_schema import DEFAULT_SETTINGS_PATH
+from .settings_schema import DEFAULT_SETTINGS_PATH, resolve_database_path
 from .version import get_version
 
 
@@ -33,7 +32,9 @@ def backup_data(destination: Path) -> Path:
             (settings.with_name("http_domains.json"), "http_domains.json"),
         ):
             if source.is_file():
-                descriptor = os.open(destination / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                descriptor = os.open(
+                    destination / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
+                )
                 with os.fdopen(descriptor, "wb") as handle:
                     handle.write(source.read_bytes())
                 saved.append(name)
@@ -42,15 +43,22 @@ def backup_data(destination: Path) -> Path:
             descriptor = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(descriptor)
             # No Database constructor: a backup must never migrate its source.
-            with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as source:
+            with closing(
+                sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+            ) as source:
                 with closing(sqlite3.connect(target)) as backup:
                     source.backup(backup)
                     if backup.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                         raise RuntimeError("SQLite 备份完整性检查失败")
             saved.append(target.name)
-        atomic_write_json(destination / "manifest.json", {
-            "version": get_version(), "created_at": datetime.now(timezone.utc).isoformat(), "files": saved,
-        })
+        atomic_write_json(
+            destination / "manifest.json",
+            {
+                "version": get_version(),
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "files": saved,
+            },
+        )
     except BaseException:
         shutil.rmtree(destination)
         raise

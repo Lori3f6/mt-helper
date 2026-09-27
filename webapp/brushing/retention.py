@@ -5,15 +5,14 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from ..settings_schema import is_qbit_configured
+from ..brush_score import efficiency_reference, torrent_efficiency
 from ..drivers import QBitClient
 from ..errors import WebAppError
-from ..brush_score import efficiency_reference, torrent_efficiency
-
-
-from .constants import SCORE_REASON_PREFIX, EFFICIENCY_MIN_SAMPLE_TASKS, EVICT_REASON_PREFIX
+from ..settings_schema import is_qbit_configured
+from .constants import EFFICIENCY_MIN_SAMPLE_TASKS, EVICT_REASON_PREFIX, SCORE_REASON_PREFIX
 from .policy import BrushPolicy
 from .runtime import BrushRuntime
+
 
 class BrushRetention:
     def __init__(self, runtime: BrushRuntime):
@@ -24,7 +23,6 @@ class BrushRetention:
     def _check_retention(self, values: dict[str, Any]) -> dict[str, Any]:
         with self.runtime._http_cancellation_scope():
             return self._check_retention_inner(values)
-
 
     def _check_retention_inner(self, values: dict[str, Any]) -> dict[str, Any]:
         self.runtime._check_stopped()
@@ -38,11 +36,7 @@ class BrushRetention:
         # 这里不调 reconcile。它只由刷流周期（和停用时的 _sync_only）调用：保种线程手上
         # 是一份可能更旧的任务列表，用它去对账会把刷流周期刚加进来的任务当成「已消失」
         # 删掉。追踪记录直接读数据库，对不上的记录留给下一轮刷流周期清理。
-        by_hash = {
-            str(task.get("hash", "")).lower(): task
-            for task in tasks
-            if task.get("hash")
-        }
+        by_hash = {str(task.get("hash", "")).lower(): task for task in tasks if task.get("hash")}
         tracked_rows = {
             str(row.get("qbit_hash", "")).lower(): row
             for row in self.state.rows()
@@ -51,10 +45,15 @@ class BrushRetention:
         tracked_hashes = set(tracked_rows)
         history_window = max(
             3600 + 180,
-            int(values.get(
-                "common_stall_dl_timeout_minutes",
-                values.get("brush_retention_stall_dl_minutes", 0),
-            ) or 0) * 60 + 180,
+            int(
+                values.get(
+                    "common_stall_dl_timeout_minutes",
+                    values.get("brush_retention_stall_dl_minutes", 0),
+                )
+                or 0
+            )
+            * 60
+            + 180,
             int(values.get("brush_score_min_minutes", 30) or 0) * 60 + 180,
         )
         now = time.time()
@@ -122,11 +121,16 @@ class BrushRetention:
             task = by_hash.get(torrent_hash)
             if not task:
                 continue
-            history = histories.get(torrent_hash) or self.state.metrics(torrent_hash, now - history_window)
+            history = histories.get(torrent_hash) or self.state.metrics(
+                torrent_hash, now - history_window
+            )
             reason = ""
             if check_tracker_status:
                 trackers = qbit.torrent_trackers(str(task.get("hash", torrent_hash)))
-                if any("not registered" in str(tracker.get("msg", "")).casefold() for tracker in trackers):
+                if any(
+                    "not registered" in str(tracker.get("msg", "")).casefold()
+                    for tracker in trackers
+                ):
                     reason = "Tracker 报告 Not registered"
             if not reason:
                 reason = BrushPolicy._retention_reason(task, record, history, values, now)
@@ -187,7 +191,6 @@ class BrushRetention:
 
         return {"deleted": deleted, "message": f"保种检查完成，删除 {deleted} 个刷流任务"}
 
-
     def _evict_for_space(
         self,
         qbit: QBitClient,
@@ -217,7 +220,10 @@ class BrushRetention:
                 continue
             if float(task.get("progress", 0) or 0) < 1:
                 continue
-            if min_seeding_hours > 0 and BrushPolicy._seeding_seconds(task, now) < min_seeding_hours * 3600:
+            if (
+                min_seeding_hours > 0
+                and BrushPolicy._seeding_seconds(task, now) < min_seeding_hours * 3600
+            ):
                 continue
             score = tracked_rows.get(torrent_hash, {}).get("score")
             if score is None:
@@ -263,11 +269,9 @@ class BrushRetention:
             deleted += 1
         return deleted, freed
 
-
     def _sync_only(self) -> None:
         with self.runtime._http_cancellation_scope():
             self._sync_only_inner()
-
 
     def _sync_only_inner(self) -> None:
         values = self.settings.load()
@@ -285,5 +289,3 @@ class BrushRetention:
             # The next task refresh or brush cycle will retry.  A transient
             # qBittorrent failure must not stop the web service.
             return
-
-

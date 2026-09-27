@@ -1,4 +1,5 @@
 """One scheduler process per state database, released automatically on exit."""
+
 from __future__ import annotations
 
 import os
@@ -20,6 +21,7 @@ class ProcessLease:
         try:
             if os.name == "nt":
                 import msvcrt
+
                 if self.path.stat().st_size == 0:
                     self._file.write(b"\0")
                     self._file.flush()
@@ -27,6 +29,7 @@ class ProcessLease:
                 msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
+
                 fcntl.flock(self._file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             self._file.seek(0)
             self._file.write(str(os.getpid()).encode("ascii"))
@@ -42,6 +45,7 @@ class ProcessLease:
         if self._file is not None:
             if os.name == "nt":
                 import msvcrt
+
                 self._file.seek(0)
                 msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
             self._file.close()

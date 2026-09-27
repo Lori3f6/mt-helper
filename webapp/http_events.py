@@ -1,5 +1,7 @@
 """Incremental browser status and persisted notification stream."""
+
 from __future__ import annotations
+
 import json
 import time
 from http import HTTPStatus
@@ -10,7 +12,9 @@ def stream_status_events(request) -> None:
     last_event_id = request.headers.get("Last-Event-ID", "")
     try:
         # On an EventSource reconnect, replay messages missed during the gap.
-        last_message_id = max(0, int(last_event_id)) if last_event_id else request.backend.latest_message_id()
+        last_message_id = (
+            max(0, int(last_event_id)) if last_event_id else request.backend.latest_message_id()
+        )
     except (TypeError, ValueError):
         last_message_id = request.backend.latest_message_id()
     request.send_response(HTTPStatus.OK)
@@ -79,7 +83,9 @@ def stream_status_events(request) -> None:
                 last_message_id = int(message["id"])
                 request.wfile.write(
                     f"id: {last_message_id}\nevent: message\n".encode("ascii")
-                    + b"data: " + body + b"\n\n"
+                    + b"data: "
+                    + body
+                    + b"\n\n"
                 )
             if update or new_messages:
                 request.wfile.flush()
@@ -92,4 +98,3 @@ def stream_status_events(request) -> None:
     except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
         # EventSource closes/reconnects this request automatically.
         return
-

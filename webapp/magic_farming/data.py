@@ -6,16 +6,17 @@ import math
 import time
 from typing import Any, Mapping
 
-from ..formatting import format_discount
 from ..errors import ApiError
+from ..formatting import format_discount
 from ..magic_score import SECONDS_PER_WEEK, integer, number, parse_datetime, parse_size_bytes
-
-
 from .constants import ELIGIBLE_DISCOUNTS, MAX_PUBLIC_MAGIC_CANDIDATES, MAX_USER_TORRENT_PAGES
+
 
 class MagicData:
     @staticmethod
-    def _parse_formula_response(response: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any], float, int, float]:
+    def _parse_formula_response(
+        response: Mapping[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any], float, int, float]:
         data = response.get("data") if isinstance(response.get("data"), dict) else response
         containers: list[Mapping[str, Any]] = []
         if isinstance(data, Mapping):
@@ -37,8 +38,12 @@ class MagicData:
             params = {
                 key: formula[key]
                 for key in (
-                    "tzeroBonus", "nzeroBonus", "bzeroBonus", "lbonus",
-                    "perseedingBonus", "seedingCountCap",
+                    "tzeroBonus",
+                    "nzeroBonus",
+                    "bzeroBonus",
+                    "lbonus",
+                    "perseedingBonus",
+                    "seedingCountCap",
                 )
                 if key in formula
             }
@@ -49,7 +54,6 @@ class MagicData:
             raise ApiError("M-Team 魔力接口缺少 a、count 或 finalBs")
         return formula, params, float(a), max(0, int(count)), float(final)
 
-
     @staticmethod
     def _first_number(mapping: Mapping[str, Any], *keys: str) -> float | None:
         for key in keys:
@@ -57,7 +61,6 @@ class MagicData:
             if value is not None:
                 return value
         return None
-
 
     @staticmethod
     def _normalize_user_torrents(response: Any) -> list[dict[str, Any]]:
@@ -103,25 +106,32 @@ class MagicData:
             seeders = integer(
                 torrent.get(
                     "seeders",
-                    status.get("seeders", status.get("seeder", torrent.get("seeder", item.get("seeder", 0)))),
+                    status.get(
+                        "seeders",
+                        status.get("seeder", torrent.get("seeder", item.get("seeder", 0))),
+                    ),
                 )
             )
             leechers = integer(
                 torrent.get(
                     "leechers",
-                    status.get("leechers", status.get("leecher", torrent.get("leecher", item.get("leecher", 0)))),
+                    status.get(
+                        "leechers",
+                        status.get("leecher", torrent.get("leecher", item.get("leecher", 0))),
+                    ),
                 )
             )
-            result.append({
-                "mteam_id": mteam_id,
-                "size_bytes": size,
-                "created_at": str(created),
-                "seeders": seeders or 0,
-                "leechers": leechers or 0,
-                "raw": dict(item),
-            })
+            result.append(
+                {
+                    "mteam_id": mteam_id,
+                    "size_bytes": size,
+                    "created_at": str(created),
+                    "seeders": seeders or 0,
+                    "leechers": leechers or 0,
+                    "raw": dict(item),
+                }
+            )
         return result
-
 
     @staticmethod
     def _find_list(value: Any, depth: int = 0) -> list[Any]:
@@ -140,7 +150,6 @@ class MagicData:
                 return found
         return []
 
-
     @staticmethod
     def _response_total_pages(response: Any, item_count: int) -> int:
         if not isinstance(response, Mapping):
@@ -158,24 +167,22 @@ class MagicData:
             return min(MAX_USER_TORRENT_PAGES, max(1, math.ceil(total / page_size)))
         return 1 if item_count else 1
 
-
     @staticmethod
     def _public_snapshot(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
         if not snapshot:
             return None
         return {
-            key: value for key, value in snapshot.items()
+            key: value
+            for key, value in snapshot.items()
             if key not in {"raw", "formula_params", "raw_json", "formula_params_json"}
         }
-
 
     @staticmethod
     def _public_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
         for candidate in candidates:
             item = {
-                key: value for key, value in candidate.items()
-                if key not in {"raw", "raw_json"}
+                key: value for key, value in candidate.items() if key not in {"raw", "raw_json"}
             }
             discount = str(candidate.get("discount", "") or "").upper()
             end_at = parse_datetime(candidate.get("discount_end_at", ""))
@@ -184,7 +191,8 @@ class MagicData:
             created_at = parse_datetime(candidate.get("created_at", ""))
             item["age_weeks"] = (
                 max(0.0, time.time() - created_at.timestamp()) / SECONDS_PER_WEEK
-                if created_at else None
+                if created_at
+                else None
             )
             if (
                 discount not in ELIGIBLE_DISCOUNTS
@@ -198,5 +206,3 @@ class MagicData:
             if len(result) >= MAX_PUBLIC_MAGIC_CANDIDATES:
                 break
         return result
-
-

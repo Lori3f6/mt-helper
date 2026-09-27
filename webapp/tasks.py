@@ -1,17 +1,28 @@
 """User task operations and read models; scheduling belongs to feature workers."""
+
 from __future__ import annotations
 
 import time
 from datetime import UTC, datetime
 from typing import Any
 
-from .task_snapshot import TaskSnapshot
 from .errors import ApiError, WebAppError
+from .formatting import format_bytes, format_discount, make_torrent_name, to_int
 from .settings_schema import is_qbit_configured
-from .formatting import to_int, format_bytes, format_discount, make_torrent_name
+from .task_snapshot import TaskSnapshot
+
 
 class TaskService:
-    def __init__(self, settings, bt_client, site_driver, brush_state, magic_state, on_magic_removed, record_info):
+    def __init__(
+        self,
+        settings,
+        bt_client,
+        site_driver,
+        brush_state,
+        magic_state,
+        on_magic_removed,
+        record_info,
+    ):
         self.settings = settings
         self._bt_client = bt_client
         self._site_driver = site_driver
@@ -33,13 +44,12 @@ class TaskService:
             return {"available": False}
         return {"available": True, "free_space_bytes": max(0, free_space)}
 
-
     def reannounce_tasks(self, hashes: list[Any]) -> dict[str, Any]:
         if not isinstance(hashes, list) or not hashes:
             raise WebAppError("请至少选择一个任务")
-        selected = list(dict.fromkeys(
-            str(value).strip().lower() for value in hashes if str(value).strip()
-        ))
+        selected = list(
+            dict.fromkeys(str(value).strip().lower() for value in hashes if str(value).strip())
+        )
         if not selected or len(selected) > 1000:
             raise WebAppError("一次最多可选择 1000 个任务")
         values = self.settings.load()
@@ -72,8 +82,9 @@ class TaskService:
         )
         return {"message": f"已为 {len(selected)} 个任务发送 reannounce 请求", "hashes": selected}
 
-
-    def list_tasks(self, page: int = 1, page_size: int = 20, group: str | None = None) -> dict[str, Any]:
+    def list_tasks(
+        self, page: int = 1, page_size: int = 20, group: str | None = None
+    ) -> dict[str, Any]:
         page = max(1, int(page))
         page_size = min(100, max(1, int(page_size)))
         values = self.settings.load()
@@ -97,7 +108,11 @@ class TaskService:
         tasks, qbit_status = self.snapshot.get(values)
         # Read endpoints never reconcile or delete ownership records. Workers
         # serialize those writes against additions and replacement operations.
-        brush_records = {str(row.get("qbit_hash", "")).lower(): row for row in self.brush_state.rows() if row.get("qbit_hash")}
+        brush_records = {
+            str(row.get("qbit_hash", "")).lower(): row
+            for row in self.brush_state.rows()
+            if row.get("qbit_hash")
+        }
         magic_records = self.magic_state.record_map()
         brush_hashes = set(brush_records)
         magic_hashes = set(magic_records)
@@ -111,7 +126,11 @@ class TaskService:
 
         def view(item: dict[str, Any], origin: str) -> dict[str, Any]:
             torrent_hash = str(item.get("hash", "")).lower()
-            record = magic_records.get(torrent_hash) if origin == "magic" else brush_records.get(torrent_hash)
+            record = (
+                magic_records.get(torrent_hash)
+                if origin == "magic"
+                else brush_records.get(torrent_hash)
+            )
             replacement = replacements_by_hash.get(torrent_hash) if origin == "magic" else None
             return self._task_view(
                 item,
@@ -124,7 +143,9 @@ class TaskService:
         brush_tasks = [item for item in tasks if str(item.get("hash", "")).lower() in brush_hashes]
         magic_tasks = [item for item in tasks if str(item.get("hash", "")).lower() in magic_hashes]
         managed_hashes = brush_hashes | magic_hashes
-        other_tasks = [item for item in tasks if str(item.get("hash", "")).lower() not in managed_hashes]
+        other_tasks = [
+            item for item in tasks if str(item.get("hash", "")).lower() not in managed_hashes
+        ]
         group_name = str(group or "").strip().lower()
         grouped_tasks = {
             "brush": brush_tasks,
@@ -134,13 +155,17 @@ class TaskService:
         selected_tasks = grouped_tasks.get(group_name, tasks)
         total = len(selected_tasks)
         start = (page - 1) * page_size
-        items = [view(
-            item,
-            "magic" if str(item.get("hash", "")).lower() in magic_hashes
-            else "brush" if str(item.get("hash", "")).lower() in brush_hashes
-            else "other",
-        )
-                 for item in selected_tasks[start:start + page_size]]
+        items = [
+            view(
+                item,
+                "magic"
+                if str(item.get("hash", "")).lower() in magic_hashes
+                else "brush"
+                if str(item.get("hash", "")).lower() in brush_hashes
+                else "other",
+            )
+            for item in selected_tasks[start : start + page_size]
+        ]
         return {
             "items": items,
             "brush_items": [view(item, "brush") for item in brush_tasks],
@@ -157,7 +182,6 @@ class TaskService:
             "qbit_status": qbit_status,
         }
 
-
     def list_categories(self) -> list[dict[str, Any]]:
         values = self.settings.load()
         if not is_qbit_configured(values):
@@ -166,10 +190,12 @@ class TaskService:
         client.test_connection()
         categories = client.list_categories()
         return [
-            {"name": name, "save_path": value.get("savePath", "") if isinstance(value, dict) else ""}
+            {
+                "name": name,
+                "save_path": value.get("savePath", "") if isinstance(value, dict) else "",
+            }
             for name, value in sorted(categories.items())
         ]
-
 
     def search(self, keyword: str, page: int = 1) -> dict[str, Any]:
         keyword = keyword.strip()
@@ -181,13 +207,14 @@ class TaskService:
             item["discount_display"] = format_discount(item.get("discount"))
         return result
 
-
     def add_torrent(self, torrent_id: str, category: str | None = None) -> dict[str, Any]:
         torrent_id = torrent_id.strip()
         if not torrent_id.isdigit():
             raise WebAppError("M-Team 种子 ID 必须是数字")
         values = self.settings.load()
-        selected_category = (category if category is not None else values["qbit_default_category"]).strip()
+        selected_category = (
+            category if category is not None else values["qbit_default_category"]
+        ).strip()
         tags = str(values.get("qbit_default_tags", "")).strip()
         mt = self._site_driver(values)
         details = mt.get_torrent(torrent_id)
@@ -204,7 +231,11 @@ class TaskService:
                     message=f"qBittorrent 中已存在种子 {torrent_id}",
                     payload={"mteam_id": torrent_id, "name": existing_name},
                 )
-                return {"already_exists": True, "name": existing_name, "hash": existing.get("hash", "")}
+                return {
+                    "already_exists": True,
+                    "name": existing_name,
+                    "hash": existing.get("hash", ""),
+                }
         url = mt.get_download_url(torrent_id)
         response = qbit.add_torrent_url(url, selected_category, tags, name)
         self.snapshot.invalidate()
@@ -223,9 +254,12 @@ class TaskService:
             "name": name,
             "category": selected_category,
             "size_display": format_bytes(details.get("size")),
-            "discount_display": format_discount((details.get("status") or {}).get("discount") if isinstance(details.get("status"), dict) else details.get("discount")),
+            "discount_display": format_discount(
+                (details.get("status") or {}).get("discount")
+                if isinstance(details.get("status"), dict)
+                else details.get("discount")
+            ),
         }
-
 
     def set_category(self, torrent_hash: str, category: str) -> dict[str, Any]:
         if not torrent_hash.strip():
@@ -245,7 +279,6 @@ class TaskService:
         )
         return {"message": "分类更新成功", "hash": torrent_hash, "category": category.strip()}
 
-
     def delete_task(self, torrent_hash: str, delete_files: bool) -> dict[str, Any]:
         if not torrent_hash.strip():
             raise WebAppError("任务 hash 不能为空")
@@ -263,8 +296,11 @@ class TaskService:
             message=f"已发送删除任务请求：{torrent_hash}",
             payload={"qbit_hash": torrent_hash.strip(), "delete_files": bool(delete_files)},
         )
-        return {"message": "任务删除请求已发送", "hash": torrent_hash, "delete_files": bool(delete_files)}
-
+        return {
+            "message": "任务删除请求已发送",
+            "hash": torrent_hash,
+            "delete_files": bool(delete_files),
+        }
 
     @staticmethod
     def _task_view(
@@ -310,30 +346,33 @@ class TaskService:
         if is_magic and replacement:
             current_hash = str(task.get("hash", "") or "").strip().lower()
             old_hash = str(replacement.get("old_hash", "") or "").strip().lower()
-            result.update({
-                "replacement_id": replacement.get("replacement_id"),
-                "replacement_status": replacement.get("status", ""),
-                "replacement_role": "old" if current_hash == old_hash else "new",
-                "replacement_peer_mteam_id": (
-                    replacement.get("new_mteam_id")
-                    if current_hash == old_hash
-                    else replacement.get("old_mteam_id")
-                ),
-                "replacement_failure_reason": replacement.get("failure_reason", ""),
-                "replacement_old_local_a": replacement.get("old_local_a"),
-                "replacement_new_local_a": replacement.get("new_local_a"),
-                "replacement_verified_old_local_a": replacement.get("verified_old_local_a"),
-                "replacement_verified_new_local_a": replacement.get("verified_new_local_a"),
-                "replacement_delta_b_formula": replacement.get("delta_b_formula"),
-                "replacement_density_gain_ratio": replacement.get("density_gain_ratio"),
-                "replacement_size_delta_bytes": (
-                    int(replacement.get("new_size_bytes", 0) or 0)
-                    - int(replacement.get("old_size_bytes", 0) or 0)
-                ),
-                "replacement_validation_success_count": replacement.get("validation_success_count", 0),
-            })
+            result.update(
+                {
+                    "replacement_id": replacement.get("replacement_id"),
+                    "replacement_status": replacement.get("status", ""),
+                    "replacement_role": "old" if current_hash == old_hash else "new",
+                    "replacement_peer_mteam_id": (
+                        replacement.get("new_mteam_id")
+                        if current_hash == old_hash
+                        else replacement.get("old_mteam_id")
+                    ),
+                    "replacement_failure_reason": replacement.get("failure_reason", ""),
+                    "replacement_old_local_a": replacement.get("old_local_a"),
+                    "replacement_new_local_a": replacement.get("new_local_a"),
+                    "replacement_verified_old_local_a": replacement.get("verified_old_local_a"),
+                    "replacement_verified_new_local_a": replacement.get("verified_new_local_a"),
+                    "replacement_delta_b_formula": replacement.get("delta_b_formula"),
+                    "replacement_density_gain_ratio": replacement.get("density_gain_ratio"),
+                    "replacement_size_delta_bytes": (
+                        int(replacement.get("new_size_bytes", 0) or 0)
+                        - int(replacement.get("old_size_bytes", 0) or 0)
+                    ),
+                    "replacement_validation_success_count": replacement.get(
+                        "validation_success_count", 0
+                    ),
+                }
+            )
         return result
-
 
     @staticmethod
     def _discount_end_unix(stored: dict[str, Any]) -> float | None:
@@ -354,5 +393,3 @@ class TaskService:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=UTC)
         return parsed.timestamp()
-
-

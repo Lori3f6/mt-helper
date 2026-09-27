@@ -8,14 +8,17 @@ from datetime import UTC, datetime
 from typing import Any, Mapping
 from uuid import uuid4
 
-from ..formatting import format_bytes, format_discount, make_torrent_name
 from ..drivers import find_added_task
 from ..errors import ApiError, WebAppError
+from ..formatting import format_bytes, format_discount, make_torrent_name
 from ..magic_score import BYTES_PER_GIB, parse_size_bytes, torrent_contribution
-
-
-from .constants import DEFAULT_MAX_TOTAL_TASKS, DEFAULT_MAGIC_MIN_FREE_SPACE_GB, DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE
+from .constants import (
+    DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE,
+    DEFAULT_MAGIC_MIN_FREE_SPACE_GB,
+    DEFAULT_MAX_TOTAL_TASKS,
+)
 from .policy import MagicPolicy
+
 
 class MagicManual:
     def __init__(self, runtime, budget, run_lock):
@@ -42,7 +45,6 @@ class MagicManual:
         finally:
             self._run_lock.release()
 
-
     def add_manual(
         self,
         torrent_id: str,
@@ -55,7 +57,6 @@ class MagicManual:
             return self._add_manual_locked(torrent_id, confirmation_token, mode)
         finally:
             self._run_lock.release()
-
 
     def _prepare_manual_context(self, torrent_id: str) -> dict[str, Any]:
         """Add one explicitly selected M-Team torrent as a magic task.
@@ -110,12 +111,21 @@ class MagicManual:
         used_after = used_bytes + size
         total_limit = max(
             1,
-            int(values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS) or DEFAULT_MAX_TOTAL_TASKS),
+            int(
+                values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS)
+                or DEFAULT_MAX_TOTAL_TASKS
+            ),
         )
-        min_free = float(values.get(
-            "common_min_free_space_gb",
-            values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
-        ) or 0) * BYTES_PER_GIB
+        min_free = (
+            float(
+                values.get(
+                    "common_min_free_space_gb",
+                    values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
+                )
+                or 0
+            )
+            * BYTES_PER_GIB
+        )
         free_after = free_space - size
         logical_conflict = max_space_bytes is not None and used_after > max_space_bytes
         task_count_conflict = len(tasks) + 1 > total_limit
@@ -129,25 +139,33 @@ class MagicManual:
         )
         conflicts: list[dict[str, Any]] = []
         if logical_conflict:
-            conflicts.append({
-                "code": "magic_space",
-                "message": f"添加后刷魔任务占用将达到 {format_bytes(used_after)}，超过当前上限 {budget['max_space_display']}",
-            })
+            conflicts.append(
+                {
+                    "code": "magic_space",
+                    "message": f"添加后刷魔任务占用将达到 {format_bytes(used_after)}，超过当前上限 {budget['max_space_display']}",
+                }
+            )
         if task_count_conflict:
-            conflicts.append({
-                "code": "task_count",
-                "message": f"添加后 qBittorrent 任务数将达到 {len(tasks) + 1}，超过上限 {total_limit}",
-            })
+            conflicts.append(
+                {
+                    "code": "task_count",
+                    "message": f"添加后 qBittorrent 任务数将达到 {len(tasks) + 1}，超过上限 {total_limit}",
+                }
+            )
         if physical_conflict:
-            conflicts.append({
-                "code": "physical_space",
-                "message": f"添加后 qBittorrent 剩余空间将为 {format_bytes(max(0, free_after))}，低于安全下限 {format_bytes(min_free)}",
-            })
+            conflicts.append(
+                {
+                    "code": "physical_space",
+                    "message": f"添加后 qBittorrent 剩余空间将为 {format_bytes(max(0, free_after))}，低于安全下限 {format_bytes(min_free)}",
+                }
+            )
         if physical_data_conflict:
-            conflicts.append({
-                "code": "physical_data",
-                "message": "qBittorrent 当前剩余空间不足以容纳该任务大小",
-            })
+            conflicts.append(
+                {
+                    "code": "physical_data",
+                    "message": "qBittorrent 当前剩余空间不足以容纳该任务大小",
+                }
+            )
 
         cleanup_allowed = bool(cleanup["resolves"] and not physical_data_conflict)
         expand_allowed = bool(
@@ -162,8 +180,7 @@ class MagicManual:
         if replacement_enabled:
             required_max_bytes += int(budget["reserve_bytes"])
         new_max_space_gb = (
-            math.ceil(required_max_bytes / BYTES_PER_GIB * 10) / 10
-            if expand_allowed else None
+            math.ceil(required_max_bytes / BYTES_PER_GIB * 10) / 10 if expand_allowed else None
         )
         options: list[str] = []
         if cleanup_allowed:
@@ -210,7 +227,6 @@ class MagicManual:
             "fingerprint": fingerprint,
         }
 
-
     def _manual_preview_view(
         self,
         context: Mapping[str, Any],
@@ -230,7 +246,9 @@ class MagicManual:
             "status": status,
             "message": "容量检查完成" if not conflicts else "添加任务前需要确认资源变化",
             "preview_token": token,
-            "expires_at": datetime.fromtimestamp(expires_unix, tz=UTC).isoformat(timespec="seconds"),
+            "expires_at": datetime.fromtimestamp(expires_unix, tz=UTC).isoformat(
+                timespec="seconds"
+            ),
             "id": context["torrent_id"],
             "name": context["name"],
             "size_bytes": context["size_bytes"],
@@ -268,7 +286,6 @@ class MagicManual:
             "new_max_space_gb": context["new_max_space_gb"],
         }
 
-
     @staticmethod
     def _manual_fingerprint(
         torrent_id: str,
@@ -277,7 +294,9 @@ class MagicManual:
         values: Mapping[str, Any],
     ) -> str:
         task_parts = sorted(
-            "|".join(str(task.get(key, "")) for key in ("hash", "name", "size", "progress", "state"))
+            "|".join(
+                str(task.get(key, "")) for key in ("hash", "name", "size", "progress", "state")
+            )
             for task in tasks
         )
         setting_parts = [
@@ -292,7 +311,6 @@ class MagicManual:
         ]
         return "\n".join([str(torrent_id), str(free_space), *setting_parts, *task_parts])
 
-
     def _simulate_manual_cleanup(
         self,
         tasks: list[dict[str, Any]],
@@ -305,13 +323,22 @@ class MagicManual:
         projected_free = int(free_space) - int(new_size)
         projected_count = len(tasks) + 1
         max_space = budget["max_space_bytes"]
-        min_free = float(values.get(
-            "common_min_free_space_gb",
-            values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
-        ) or 0) * BYTES_PER_GIB
+        min_free = (
+            float(
+                values.get(
+                    "common_min_free_space_gb",
+                    values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
+                )
+                or 0
+            )
+            * BYTES_PER_GIB
+        )
         total_limit = max(
             1,
-            int(values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS) or DEFAULT_MAX_TOTAL_TASKS),
+            int(
+                values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS)
+                or DEFAULT_MAX_TOTAL_TASKS
+            ),
         )
         required_magic = max(0, projected_magic - max_space) if max_space is not None else 0
         required_physical = max(0, int(min_free) - projected_free)
@@ -343,13 +370,19 @@ class MagicManual:
         for row in self.state.rows():
             torrent_hash = str(row.get("qbit_hash", "")).lower()
             task = by_hash.get(torrent_hash)
-            if torrent_hash in pending_hashes or not task or float(task.get("progress", 0) or 0) < 1:
+            if (
+                torrent_hash in pending_hashes
+                or not task
+                or float(task.get("progress", 0) or 0) < 1
+            ):
                 continue
             contribution = float(row.get("local_a") or row.get("candidate_a") or 0)
             size = max(0, int(row.get("size_bytes", 0) or 0))
             choices.append((contribution, -size, torrent_hash, row, task))
         choices.sort(key=lambda value: (value[0], value[1], str(value[3].get("mteam_id", ""))))
-        delete_limit = int(values.get("magic_max_delete_per_cycle", DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE) or 0)
+        delete_limit = int(
+            values.get("magic_max_delete_per_cycle", DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE) or 0
+        )
         selected: list[dict[str, Any]] = []
         for contribution, _negative_size, torrent_hash, row, task in choices:
             if delete_limit > 0 and len(selected) >= delete_limit:
@@ -358,16 +391,18 @@ class MagicManual:
             projected_magic -= size
             projected_free += size
             projected_count -= 1
-            selected.append({
-                "hash": str(task.get("hash", torrent_hash)),
-                "mteam_id": str(row.get("mteam_id", "")),
-                "name": str(row.get("name", task.get("name", ""))),
-                "size_bytes": size,
-                "size_display": format_bytes(size),
-                "local_a": contribution,
-                "local_a_display": f"{contribution:.3f}",
-                "reason": "添加手动刷魔任务后释放空间",
-            })
+            selected.append(
+                {
+                    "hash": str(task.get("hash", torrent_hash)),
+                    "mteam_id": str(row.get("mteam_id", "")),
+                    "name": str(row.get("name", task.get("name", ""))),
+                    "size_bytes": size,
+                    "size_display": format_bytes(size),
+                    "local_a": contribution,
+                    "local_a_display": f"{contribution:.3f}",
+                    "reason": "添加手动刷魔任务后释放空间",
+                }
+            )
             if resolves():
                 break
         return {
@@ -377,7 +412,6 @@ class MagicManual:
             "required_physical_bytes": required_physical,
             "required_task_count": required_count,
         }
-
 
     def _add_manual_locked(
         self,
@@ -475,7 +509,8 @@ class MagicManual:
             message=(
                 f"{torrent_id}；刷魔空间上限 {context['values'].get('magic_max_space_gb', 0)} GiB -> "
                 f"{context['new_max_space_gb']} GiB"
-                if mode == "expand" else torrent_id
+                if mode == "expand"
+                else torrent_id
             ),
         )
         if qbit_hash:
@@ -485,7 +520,11 @@ class MagicManual:
             for item in cleanup_items:
                 cleanup_hash = str(item.get("hash", ""))
                 current = next(
-                    (task for task in refreshed if str(task.get("hash", "")).lower() == cleanup_hash.lower()),
+                    (
+                        task
+                        for task in refreshed
+                        if str(task.get("hash", "")).lower() == cleanup_hash.lower()
+                    ),
                     None,
                 )
                 if current is None:
@@ -518,5 +557,3 @@ class MagicManual:
             "deleted_ids": deleted_ids,
             "magic_max_space_gb": context.get("new_max_space_gb"),
         }
-
-

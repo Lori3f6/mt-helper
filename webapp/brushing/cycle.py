@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from ..drivers.http_audit import request_scope
-
 import json
 import os
 import re
@@ -11,20 +9,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..cancellation import BrushStopped
-from ..settings_schema import is_qbit_configured
-from ..formatting import format_bytes, format_discount, make_torrent_name
-from ..drivers import MTeamClient, find_added_task
-from ..errors import ApiError, WebAppError
 from ..brush_score import rate as rate_torrent
+from ..cancellation import BrushStopped
 from ..diagnostics import exception_diagnostics
-
-
-from .constants import ID_IN_NAME, FREE_DISCOUNTS, DETAIL_RETRY_COUNT
-from .rss import parse_datetime
+from ..drivers import MTeamClient, find_added_task
+from ..drivers.http_audit import request_scope
+from ..errors import ApiError, WebAppError
+from ..formatting import format_bytes, format_discount, make_torrent_name
+from ..settings_schema import is_qbit_configured
+from .constants import DETAIL_RETRY_COUNT, FREE_DISCOUNTS, ID_IN_NAME
 from .policy import BrushPolicy
-from .runtime import BrushRuntime
 from .retention import BrushRetention
+from .rss import parse_datetime
+from .runtime import BrushRuntime
+
 
 class BrushCycle:
     def __init__(self, runtime: BrushRuntime, retention: BrushRetention, rss_parser):
@@ -37,7 +35,6 @@ class BrushCycle:
     def _execute_cycle(self) -> dict[str, Any]:
         with self.runtime._http_cancellation_scope():
             return self._execute_cycle_inner()
-
 
     @request_scope("brush.cycle")
     def _execute_cycle_inner(self) -> dict[str, Any]:
@@ -75,7 +72,6 @@ class BrushCycle:
         )
         return result
 
-
     def _execute_cycle_body(self, run_id: int) -> dict[str, Any]:
         self.runtime._check_stopped()
         self.runtime._set_progress(3, "校验刷流配置")
@@ -93,8 +89,14 @@ class BrushCycle:
         max_size = float(values.get("brush_max_torrent_size_gb", 150))
         if min_size > max_size:
             raise WebAppError("刷流最小种子大小不能大于最大种子大小")
-        delay_min = float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0)
-        delay_max = float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or delay_min)
+        delay_min = float(
+            values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3))
+            or 0
+        )
+        delay_max = float(
+            values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5))
+            or delay_min
+        )
         if delay_min > delay_max:
             raise WebAppError("API 最小请求间隔不能大于最大请求间隔")
 
@@ -104,7 +106,9 @@ class BrushCycle:
             qbit.test_connection()
             tasks = qbit.tasks()
         except Exception as exc:
-            raise self.runtime._qbit_connection_failure(exc, "刷流周期启动时的 qBittorrent 连接检查") from exc
+            raise self.runtime._qbit_connection_failure(
+                exc, "刷流周期启动时的 qBittorrent 连接检查"
+            ) from exc
         self.runtime._clear_qbit_connection_error()
         self.runtime._check_stopped()
         with self.runtime._reconcile_lock:
@@ -198,16 +202,23 @@ class BrushCycle:
 
         self.runtime._set_progress(33, f"筛选 RSS 候选（0/{len(items)}）")
         now = datetime.now(timezone.utc)
-        min_size_bytes = int(min_size * 1024 ** 3)
-        max_size_bytes = int(max_size * 1024 ** 3)
+        min_size_bytes = int(min_size * 1024**3)
+        max_size_bytes = int(max_size * 1024**3)
         publish_before = int(values.get("brush_seed_publish_before_hours", 24)) * 3600
-        free_time_hours = int(values.get("common_free_remaining_hours", values.get("brush_seed_free_time_hours", 8)) or 0)
+        free_time_hours = int(
+            values.get("common_free_remaining_hours", values.get("brush_seed_free_time_hours", 8))
+            or 0
+        )
         ratio_limit = float(values.get("brush_downloaders_to_seeders_ratio", 1.0))
         rejection_cache_minutes = int(values.get("brush_candidate_reject_cache_minutes", 480) or 0)
         category = str(values.get("brush_category", "刷流")).strip() or "刷流"
         tags = str(values.get("brush_tags", "刷流")).strip()
-        save_path = str(values.get("common_save_path", values.get("brush_save_path", "/downloads"))).strip()
-        torrent_dir = Path(str(values.get("common_torrent_dir", values.get("brush_torrent_dir", "")))).expanduser()
+        save_path = str(
+            values.get("common_save_path", values.get("brush_save_path", "/downloads"))
+        ).strip()
+        torrent_dir = Path(
+            str(values.get("common_torrent_dir", values.get("brush_torrent_dir", "")))
+        ).expanduser()
         torrent_dir.mkdir(parents=True, exist_ok=True)
         candidates: list[dict[str, Any]] = []
         failed_seeds: list[dict[str, str]] = []
@@ -224,8 +235,10 @@ class BrushCycle:
         ) -> None:
             if result is None:
                 result = (
-                    "qualified" if judgment.startswith("符合")
-                    else "not_qualified" if judgment.startswith("不符合")
+                    "qualified"
+                    if judgment.startswith("符合")
+                    else "not_qualified"
+                    if judgment.startswith("不符合")
                     else "checking"
                 )
             if reason is None:
@@ -242,7 +255,9 @@ class BrushCycle:
                 "retry_total": DETAIL_RETRY_COUNT,
             }
             updates: dict[str, Any] = {
-                "progress_percent": max(0, min(100, round(33 + 36 * item_index / max(1, len(items))))),
+                "progress_percent": max(
+                    0, min(100, round(33 + 36 * item_index / max(1, len(items))))
+                ),
                 "progress_label": (
                     f"筛选 RSS 候选（{item_index + 1}/{len(items)}）：{name} · {judgment}"
                 ),
@@ -294,7 +309,9 @@ class BrushCycle:
             for attempt in range(attempts):
                 self.runtime._check_stopped()
                 retry_count = attempt
-                request_label = "获取详情" if attempt == 0 else f"重试 {attempt}/{DETAIL_RETRY_COUNT}"
+                request_label = (
+                    "获取详情" if attempt == 0 else f"重试 {attempt}/{DETAIL_RETRY_COUNT}"
+                )
                 set_candidate_progress(item_index, rss_name, request_label, retry_count=retry_count)
                 self.runtime._delay(delay_min, delay_max)
                 try:
@@ -308,14 +325,16 @@ class BrushCycle:
                 diagnostic = exception_diagnostics(
                     last_detail_error or RuntimeError("获取种子详情失败")
                 )
-                failed_seeds.append({
-                    "id": torrent_id,
-                    "name": rss_name,
-                    "error": diagnostic["message"],
-                    "error_type": diagnostic["error_type"],
-                    "trace_id": diagnostic["trace_id"],
-                    "traceback": diagnostic["traceback"],
-                })
+                failed_seeds.append(
+                    {
+                        "id": torrent_id,
+                        "name": rss_name,
+                        "error": diagnostic["message"],
+                        "error_type": diagnostic["error_type"],
+                        "trace_id": diagnostic["trace_id"],
+                        "traceback": diagnostic["traceback"],
+                    }
+                )
                 set_candidate_progress(
                     item_index,
                     rss_name,
@@ -350,7 +369,11 @@ class BrushCycle:
                 reason_text = "、".join(reasons)
                 self.state.cache_rejection(torrent_id, reason_text, rejection_cache_minutes)
                 set_candidate_progress(
-                    item_index, name, "不符合：" + reason_text, result="not_qualified", reason=reason_text
+                    item_index,
+                    name,
+                    "不符合：" + reason_text,
+                    result="not_qualified",
+                    reason=reason_text,
                 )
                 continue
 
@@ -364,25 +387,29 @@ class BrushCycle:
                 reason="已通过筛选条件",
             )
 
-            candidates.append({
-                "item_index": item_index,
-                "torrent_id": torrent_id,
-                "details": details,
-                "name": name,
-                "size": size,
-                "discount": discount,
-                "discount_end_unix": free_end.timestamp() if free_end else None,
-                "seeders": seeders,
-                "leechers": leechers,
-                "score": rate_torrent(seeders, leechers, discount, size),
-            })
+            candidates.append(
+                {
+                    "item_index": item_index,
+                    "torrent_id": torrent_id,
+                    "details": details,
+                    "name": name,
+                    "size": size,
+                    "discount": discount,
+                    "discount_end_unix": free_end.timestamp() if free_end else None,
+                    "seeders": seeders,
+                    "leechers": leechers,
+                    "score": rate_torrent(seeders, leechers, discount, size),
+                }
+            )
 
         # 先按优惠档位（2X 优先），同档内按预估收益分从高到低，分数相同再退回 RSS 原序。
-        candidates.sort(key=lambda candidate: (
-            BrushPolicy._discount_priority(candidate["discount"]),
-            -candidate["score"],
-            candidate["item_index"],
-        ))
+        candidates.sort(
+            key=lambda candidate: (
+                BrushPolicy._discount_priority(candidate["discount"]),
+                -candidate["score"],
+                candidate["item_index"],
+            )
+        )
         self.runtime._set_progress(72, f"候选筛选完成（{len(candidates)} 个），准备添加")
         self.runtime._set_status(progress_activity="cycle", cycle_eta_seconds=None)
         added = 0
@@ -443,12 +470,12 @@ class BrushCycle:
         result_message = f"本轮添加 {added} 个刷流任务"
         if failed_seeds:
             failure_lines = [
-                f"- {seed['name']}（ID {seed['id']}）：{seed['error']}"
-                for seed in failed_seeds
+                f"- {seed['name']}（ID {seed['id']}）：{seed['error']}" for seed in failed_seeds
             ]
             traceback_text = "\n\n".join(
                 f"{seed['name']}（ID {seed['id']}）\n{seed['traceback']}"
-                for seed in failed_seeds if seed.get("traceback")
+                for seed in failed_seeds
+                if seed.get("traceback")
             )
             try:
                 self.state.record_message(
@@ -476,7 +503,6 @@ class BrushCycle:
                 # A notification write must not invalidate a completed brush cycle.
                 pass
         return {"added": added, "message": result_message, "failed_count": len(failed_seeds)}
-
 
     @staticmethod
     def _download_torrent(
@@ -513,7 +539,6 @@ class BrushCycle:
                 temporary.unlink()
         return target
 
-
     @staticmethod
     def _add_response_ok(response: str) -> bool:
         text = str(response or "").strip().lower()
@@ -526,8 +551,9 @@ class BrushCycle:
         if not isinstance(data, dict):
             return False
         try:
-            return int(data.get("success_count", 0) or 0) > 0 and int(data.get("failure_count", 0) or 0) == 0
+            return (
+                int(data.get("success_count", 0) or 0) > 0
+                and int(data.get("failure_count", 0) or 0) == 0
+            )
         except (TypeError, ValueError):
             return False
-
-

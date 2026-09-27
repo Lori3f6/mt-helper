@@ -1,4 +1,5 @@
 """Supported command entry point; automation commands control the running service."""
+
 from __future__ import annotations
 
 import argparse
@@ -18,9 +19,17 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description="mt-helper 服务、任务控制与数据维护")
     result.add_argument("--version", action="version", version=get_version())
     result.add_argument("--data-dir", type=Path, help="本地服务与维护命令使用的数据目录")
-    result.add_argument("--url", default=os.environ.get("MT_HELPER_URL", "http://127.0.0.1:8765"), help="正在运行的网页服务地址")
-    result.add_argument("--api-key-file", type=Path, help="服务 API key 文件；也可设置 MT_HELPER_API_KEY")
-    result.add_argument("--timeout", type=float, default=60, help="网页 API 请求超时秒数（默认 60）")
+    result.add_argument(
+        "--url",
+        default=os.environ.get("MT_HELPER_URL", "http://127.0.0.1:8765"),
+        help="正在运行的网页服务地址",
+    )
+    result.add_argument(
+        "--api-key-file", type=Path, help="服务 API key 文件；也可设置 MT_HELPER_API_KEY"
+    )
+    result.add_argument(
+        "--timeout", type=float, default=60, help="网页 API 请求超时秒数（默认 60）"
+    )
     commands = result.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="启动唯一的网页与后台调度服务")
     serve.add_argument("--host")
@@ -40,7 +49,11 @@ def parser() -> argparse.ArgumentParser:
 
 
 def control_request(args):
-    key = args.api_key_file.read_text(encoding="utf-8").strip() if args.api_key_file else os.environ.get("MT_HELPER_API_KEY", "").strip()
+    key = (
+        args.api_key_file.read_text(encoding="utf-8").strip()
+        if args.api_key_file
+        else os.environ.get("MT_HELPER_API_KEY", "").strip()
+    )
     action = "trigger" if args.command == "magic" and args.action == "run" else args.action
     endpoint = f"/api/{args.command}/{action}"
     method = "GET" if action == "status" else "POST"
@@ -48,8 +61,12 @@ def control_request(args):
     headers = {"Content-Type": "application/json"}
     if key:
         headers["X-API-Key"] = key
-    request = urllib.request.Request(args.url.rstrip("/") + endpoint, method=method,
-                                     headers=headers, data=None if method == "GET" else json.dumps(body).encode())
+    request = urllib.request.Request(
+        args.url.rstrip("/") + endpoint,
+        method=method,
+        headers=headers,
+        data=None if method == "GET" else json.dumps(body).encode(),
+    )
     try:
         with urllib.request.urlopen(request, timeout=args.timeout) as response:
             return json.load(response)
@@ -78,6 +95,7 @@ def main(argv=None) -> int:
     try:
         if args.command == "serve":
             from .server import main as serve
+
             options = []
             if args.host is not None:
                 options.extend(["--host", args.host])
@@ -91,6 +109,7 @@ def main(argv=None) -> int:
             from .process_lock import ProcessLease
             from .storage.database import Database
             from .storage.legacy import import_legacy_brush_state
+
             _settings, database = runtime_paths()
             with ProcessLease(database):
                 count = import_legacy_brush_state(Database(database), args.source)

@@ -1,11 +1,12 @@
 """Push policy and failure reporting for application events."""
+
 from __future__ import annotations
 
 from typing import Any
 
-
 from .drivers.bark import send_bark_notification
 from .settings_schema import ACCOUNT_INFO_RETRY_COUNT
+
 
 class BarkNotifier:
     def __init__(self, record_message, send=send_bark_notification):
@@ -38,7 +39,6 @@ class BarkNotifier:
             except Exception:
                 pass
 
-
     def account_failure(self, values: dict[str, Any]) -> None:
         if not (
             values.get("bark_enabled")
@@ -64,5 +64,3 @@ class BarkNotifier:
                 )
             except Exception:
                 pass
-
-

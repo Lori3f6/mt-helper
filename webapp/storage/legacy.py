@@ -1,4 +1,5 @@
 """Explicit import of task records from the retired brush scheduler."""
+
 from __future__ import annotations
 
 import hashlib
@@ -20,7 +21,11 @@ def import_legacy_brush_state(database: Database, source: Path) -> int:
             return 0
         count = 0
         for record in data:
-            if not isinstance(record, dict) or not record.get("id") or record.get("status") != "added_to_qb":
+            if (
+                not isinstance(record, dict)
+                or not record.get("id")
+                or record.get("status") != "added_to_qb"
+            ):
                 continue
             now = utc_now()
             cursor = connection.execute(
@@ -28,9 +33,15 @@ def import_legacy_brush_state(database: Database, source: Path) -> int:
                 (mteam_id, qbit_hash, name, category, size_bytes, discount, state,
                  progress, added_at, updated_at, last_seen_at)
                 VALUES (?, '', ?, '', ?, ?, 'active', 0, ?, ?, ?)""",
-                (str(record["id"]), str(record.get("renamed_name_in_qb") or record.get("name") or ""),
-                 int(record.get("size_bytes") or 0), str(record.get("discount") or ""),
-                 str(record.get("added_time") or now), now, now),
+                (
+                    str(record["id"]),
+                    str(record.get("renamed_name_in_qb") or record.get("name") or ""),
+                    int(record.get("size_bytes") or 0),
+                    str(record.get("discount") or ""),
+                    str(record.get("added_time") or now),
+                    now,
+                    now,
+                ),
             )
             count += max(0, cursor.rowcount)
         connection.execute("INSERT INTO brush_meta(key, value) VALUES (?, ?)", (key, utc_now()))

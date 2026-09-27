@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..formatting import format_bytes, format_discount
 from ..brush_score import efficiency_score, swarm_counts
-
-
-from .constants import SCORE_REASON_PREFIX, NOT_FREE_REASON_PREFIX, FREE_DISCOUNTS, UPLOAD_RATE_WINDOW_SECONDS
+from ..formatting import format_bytes, format_discount
+from .constants import (
+    FREE_DISCOUNTS,
+    NOT_FREE_REASON_PREFIX,
+    SCORE_REASON_PREFIX,
+    UPLOAD_RATE_WINDOW_SECONDS,
+)
 from .rss import parse_datetime
+
 
 class BrushPolicy:
     """Pure eligibility, retention and disk-budget decisions."""
@@ -17,18 +21,23 @@ class BrushPolicy:
     @classmethod
     def _retention_configured(cls, values: dict[str, Any]) -> bool:
         timeout_hours = cls._incomplete_timeout_hours(values)
-        return any((
-            bool(values.get("brush_check_tracker_status", False)),
-            timeout_hours > 0,
-            float(values.get("brush_retention_downloaders_to_seeders_ratio", 0) or 0) > 0,
-            float(values.get("brush_retention_upload_mb_per_hour", 0) or 0) > 0,
-            int(values.get(
-                "common_stall_dl_timeout_minutes",
-                values.get("brush_retention_stall_dl_minutes", 0),
-            ) or 0) > 0,
-            float(values.get("brush_score_min", 0) or 0) > 0,
-        ))
-
+        return any(
+            (
+                bool(values.get("brush_check_tracker_status", False)),
+                timeout_hours > 0,
+                float(values.get("brush_retention_downloaders_to_seeders_ratio", 0) or 0) > 0,
+                float(values.get("brush_retention_upload_mb_per_hour", 0) or 0) > 0,
+                int(
+                    values.get(
+                        "common_stall_dl_timeout_minutes",
+                        values.get("brush_retention_stall_dl_minutes", 0),
+                    )
+                    or 0
+                )
+                > 0,
+                float(values.get("brush_score_min", 0) or 0) > 0,
+            )
+        )
 
     @staticmethod
     def _task_score(
@@ -47,7 +56,6 @@ class BrushPolicy:
         size_bytes = stored.get("size_bytes") or task.get("size")
         return efficiency_score(actual_bytes_per_hour, size_bytes, reference_efficiency)
 
-
     @staticmethod
     def _not_free_reason(record: dict[str, Any], now: float) -> str:
         """未完成的刷流任务是否已经失去免费优惠。
@@ -64,39 +72,61 @@ class BrushPolicy:
             return f"{NOT_FREE_REASON_PREFIX}当前优惠为 {format_discount(discount)}"
         return ""
 
-
     @staticmethod
     def _incomplete_timeout_hours(values: dict[str, Any]) -> int:
-        same_as_free = bool(values.get(
-            "common_incomplete_timeout_same_as_free_time",
-            values.get("brush_incomplete_timeout_same_as_free_time", True),
-        ))
+        same_as_free = bool(
+            values.get(
+                "common_incomplete_timeout_same_as_free_time",
+                values.get("brush_incomplete_timeout_same_as_free_time", True),
+            )
+        )
         if same_as_free:
-            return max(0, int(values.get(
-                "common_free_remaining_hours",
-                values.get("brush_seed_free_time_hours", 0),
-            ) or 0))
-        return max(0, int(values.get(
-            "common_incomplete_timeout_hours",
-            values.get("brush_incomplete_timeout_hours", 0),
-        ) or 0))
-
+            return max(
+                0,
+                int(
+                    values.get(
+                        "common_free_remaining_hours",
+                        values.get("brush_seed_free_time_hours", 0),
+                    )
+                    or 0
+                ),
+            )
+        return max(
+            0,
+            int(
+                values.get(
+                    "common_incomplete_timeout_hours",
+                    values.get("brush_incomplete_timeout_hours", 0),
+                )
+                or 0
+            ),
+        )
 
     @staticmethod
     def _stall_dl_cooldown_hours(values: dict[str, Any]) -> int:
-        return max(0, int(values.get(
-            "common_stall_dl_cooldown_hours",
-            values.get("brush_retention_stall_dl_cooldown_hours", 0),
-        ) or 0))
-
+        return max(
+            0,
+            int(
+                values.get(
+                    "common_stall_dl_cooldown_hours",
+                    values.get("brush_retention_stall_dl_cooldown_hours", 0),
+                )
+                or 0
+            ),
+        )
 
     @staticmethod
     def _log_retention_days(values: dict[str, Any]) -> int:
-        return max(0, int(values.get(
-            "common_log_retention_days",
-            values.get("brush_log_retention_days", 30),
-        ) or 0))
-
+        return max(
+            0,
+            int(
+                values.get(
+                    "common_log_retention_days",
+                    values.get("brush_log_retention_days", 30),
+                )
+                or 0
+            ),
+        )
 
     @classmethod
     def _retention_reason(
@@ -108,10 +138,12 @@ class BrushPolicy:
         now: float,
     ) -> str:
         progress = float(task.get("progress", 0) or 0)
-        if progress < 1 and bool(values.get(
-            "common_delete_unfinished_not_free",
-            values.get("brush_delete_unfinished_not_free", True),
-        )):
+        if progress < 1 and bool(
+            values.get(
+                "common_delete_unfinished_not_free",
+                values.get("brush_delete_unfinished_not_free", True),
+            )
+        ):
             reason = cls._not_free_reason(record, now)
             if reason:
                 return reason
@@ -121,10 +153,13 @@ class BrushPolicy:
             if age_seconds >= timeout_hours * 3600:
                 return f"未完成时间 {age_seconds / 3600:.1f} 小时达到上限 {timeout_hours} 小时"
 
-        stall_minutes = int(values.get(
-            "common_stall_dl_timeout_minutes",
-            values.get("brush_retention_stall_dl_minutes", 0),
-        ) or 0)
+        stall_minutes = int(
+            values.get(
+                "common_stall_dl_timeout_minutes",
+                values.get("brush_retention_stall_dl_minutes", 0),
+            )
+            or 0
+        )
         stalled_seconds = cls._stalled_seconds(history)
         if stall_minutes > 0 and stalled_seconds >= stall_minutes * 60:
             return f"stallDL 已持续 {stalled_seconds / 60:.1f} 分钟，达到上限 {stall_minutes} 分钟"
@@ -148,7 +183,7 @@ class BrushPolicy:
                     return f"下载人数/做种人数为 {ratio:.2f}，低于 {ratio_limit:.2f}"
 
         # 设置项的单位是 MB，这里统一换算成字节再比较，避免再引入一层浮点单位。
-        upload_limit = float(values.get("brush_retention_upload_mb_per_hour", 0) or 0) * 1024 ** 2
+        upload_limit = float(values.get("brush_retention_upload_mb_per_hour", 0) or 0) * 1024**2
         if upload_limit > 0:
             upload_rate = cls._upload_rate_bytes_per_hour(history, now)
             if upload_rate is not None and upload_rate < upload_limit:
@@ -165,7 +200,6 @@ class BrushPolicy:
                 return f"{SCORE_REASON_PREFIX}持续 {low_seconds / 60:.1f} 分钟低于 {threshold:.1f}"
         return ""
 
-
     @staticmethod
     def _task_age_seconds(task: dict[str, Any], record: dict[str, Any], now: float) -> float:
         try:
@@ -176,7 +210,6 @@ class BrushPolicy:
             added_at = parse_datetime(record.get("added_at"))
             added_on = added_at.timestamp() if added_at else now
         return max(0, now - added_on)
-
 
     @staticmethod
     def _seeding_seconds(task: dict[str, Any], now: float) -> float:
@@ -192,7 +225,6 @@ class BrushPolicy:
             completion_on = 0
         return max(0, now - completion_on) if completion_on > 0 else 0
 
-
     @staticmethod
     def _stalled_seconds(history: list[dict[str, Any]]) -> float:
         if not history:
@@ -204,7 +236,11 @@ class BrushPolicy:
                 speed = int(snapshot.get("download_speed", 0) or 0)
             except (TypeError, ValueError):
                 return False
-            return progress < 1 and speed <= 0 and str(snapshot.get("state", "")).lower() == "stalleddl"
+            return (
+                progress < 1
+                and speed <= 0
+                and str(snapshot.get("state", "")).lower() == "stalleddl"
+            )
 
         latest = history[0]
         if not is_stalled(latest):
@@ -227,7 +263,6 @@ class BrushPolicy:
             previous = snapshot
             latest = previous
         return max(0, float(history[0]["observed_unix"]) - start)
-
 
     @staticmethod
     def _low_score_seconds(history: list[dict[str, Any]], threshold: float) -> float:
@@ -260,7 +295,6 @@ class BrushPolicy:
             start = current_time
         return max(0, float(history[0]["observed_unix"]) - start)
 
-
     @staticmethod
     def _upload_rate_bytes_per_hour(history: list[dict[str, Any]], now: float) -> float | None:
         if not history:
@@ -287,7 +321,6 @@ class BrushPolicy:
             return None
         return delta / (elapsed / 3600)
 
-
     @staticmethod
     def _over_space_budget(
         brush_size: int,
@@ -307,14 +340,19 @@ class BrushPolicy:
         `extra` 是准备新增任务的体积，用来判断加进去之后是否越线。任一为 0 表示不启用
         该条，两条都为 0 时不做任何限制。
         """
-        max_space = int(float(values.get("brush_max_space_gb", 0) or 0) * 1024 ** 3)
-        min_free = int(float(values.get("common_min_free_space_gb", values.get("brush_disk_space_limit_gb", 0)) or 0) * 1024 ** 3)
+        max_space = int(float(values.get("brush_max_space_gb", 0) or 0) * 1024**3)
+        min_free = int(
+            float(
+                values.get("common_min_free_space_gb", values.get("brush_disk_space_limit_gb", 0))
+                or 0
+            )
+            * 1024**3
+        )
         if max_space > 0 and brush_size + extra > max_space:
             return True
         if min_free > 0 and available - extra < min_free:
             return True
         return False
-
 
     @staticmethod
     def _task_size_bytes(task: dict[str, Any]) -> int:
@@ -322,7 +360,6 @@ class BrushPolicy:
             return max(0, int(task.get("size") or 0))
         except (TypeError, ValueError):
             return 0
-
 
     @classmethod
     def _task_used_bytes(cls, task: dict[str, Any]) -> int:
@@ -333,7 +370,6 @@ class BrushPolicy:
             amount_left = 0
         return max(0, size - amount_left)
 
-
     @staticmethod
     def _discount_priority(discount: Any) -> int:
         normalized = str(discount or "").upper()
@@ -342,5 +378,3 @@ class BrushPolicy:
         if normalized == "FREE":
             return 1
         return 2
-
-

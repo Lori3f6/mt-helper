@@ -7,72 +7,85 @@ independent local process.
 
 from __future__ import annotations
 
-from .settings_schema import resolve_database_path
-
-import ipaddress
-import json
-import os
-import threading
 import time
-import urllib.parse
-import urllib.request
-from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
-from .drivers import (
-    ClientFactory,
-    DEFAULT_MTEAM_WEB_ORIGIN,
-    MTEAM_CATEGORY_DATA,
-    MTeamClient,
-    QBitClient,
-    SiteFactory,
-    UrlSession,
-)
-from .errors import ApiError, WebAppError
-
-
+from .account import AccountService
 from .brush import BrushService
+from .drivers import DEFAULT_MTEAM_WEB_ORIGIN as DEFAULT_MTEAM_WEB_ORIGIN
+from .drivers import MTEAM_CATEGORY_DATA as MTEAM_CATEGORY_DATA
+from .drivers import ClientFactory, MTeamClient, SiteFactory
+from .drivers import QBitClient as QBitClient
+from .drivers import UrlSession as UrlSession
+from .drivers.bark import send_bark_notification
+from .errors import ApiError as ApiError
+from .errors import WebAppError
+from .formatting import format_bytes, format_discount
+from .formatting import make_torrent_name as make_torrent_name
+from .formatting import to_int as to_int
 from .magic import MagicService
-from .storage.database import Database
+from .notifications import BarkNotifier
+from .reannounce import ReannounceService
+from .seedbox import SeedboxGuard
+from .settings import SettingsStore
+from .settings_schema import ACCOUNT_CACHE_INTERVAL_SECONDS as ACCOUNT_CACHE_INTERVAL_SECONDS
+from .settings_schema import ACCOUNT_INFO_RETRY_COUNT as ACCOUNT_INFO_RETRY_COUNT
+from .settings_schema import ACCOUNT_INFO_RETRY_DELAY_SECONDS as ACCOUNT_INFO_RETRY_DELAY_SECONDS
+from .settings_schema import DEFAULT_BRUSH_DATABASE_PATH as DEFAULT_BRUSH_DATABASE_PATH
+from .settings_schema import DEFAULT_DATA_PATH as DEFAULT_DATA_PATH
+from .settings_schema import DEFAULT_SETTINGS as DEFAULT_SETTINGS
+from .settings_schema import DEFAULT_SETTINGS_PATH as DEFAULT_SETTINGS_PATH
+from .settings_schema import PROJECT_ROOT as PROJECT_ROOT
+from .settings_schema import SECRET_KEYS, resolve_database_path
+from .settings_schema import default_brush_torrent_dir as default_brush_torrent_dir
+from .settings_schema import default_qbit_url as default_qbit_url
+from .settings_schema import is_mt_configured as is_mt_configured
+from .settings_schema import is_qbit_configured as is_qbit_configured
 from .storage.brush import BrushStateStore
+from .storage.database import Database
 from .storage.magic import MagicStateStore
 from .storage.messages import MessageStore
-from .settings import SettingsStore
-from .settings_schema import (
-    PROJECT_ROOT, DEFAULT_DATA_PATH, DEFAULT_SETTINGS_PATH, DEFAULT_BRUSH_DATABASE_PATH,
-    DEFAULT_SETTINGS, SECRET_KEYS, ACCOUNT_CACHE_INTERVAL_SECONDS, ACCOUNT_INFO_RETRY_COUNT,
-    ACCOUNT_INFO_RETRY_DELAY_SECONDS, default_brush_torrent_dir, default_qbit_url,
-    is_mt_configured, is_qbit_configured,
-)
-from .formatting import to_int, format_bytes, format_discount, make_torrent_name
-
-
-from .account import AccountService
-from .tasks import TaskService
-from .notifications import BarkNotifier
-from .seedbox import SeedboxGuard
-from .drivers.bark import send_bark_notification
-from .reannounce import ReannounceService
 from .storage.reannounce import ReannounceStateStore
+from .tasks import TaskService
+
 
 class WebBackend:
     """Composition root and compatibility facade for HTTP and local commands."""
 
-    def __init__(self, settings: SettingsStore | None = None, *, database: Database | None = None) -> None:
+    def __init__(
+        self, settings: SettingsStore | None = None, *, database: Database | None = None
+    ) -> None:
         self.settings = settings or SettingsStore()
         self.database = database or Database(resolve_database_path(self.settings.path))
         self.message_store = MessageStore(self.database)
         self.brush = BrushService(self.settings, state=BrushStateStore(database=self.database))
-        self.magic = MagicService(self.settings, message_store=self.message_store, state=MagicStateStore(database=self.database))
-        self.reannounce = ReannounceService(self.settings, ReannounceStateStore(self.database), self.message_store, self._bt_client)
+        self.magic = MagicService(
+            self.settings,
+            message_store=self.message_store,
+            state=MagicStateStore(database=self.database),
+        )
+        self.reannounce = ReannounceService(
+            self.settings, ReannounceStateStore(self.database), self.message_store, self._bt_client
+        )
         self.notifier = BarkNotifier(self.record_message)
         self.seedbox = SeedboxGuard(self._bt_client, self.record_message, self.notifier)
-        self.account = AccountService(self.settings, self._site_driver, self.record_message,
-                                      self.seedbox, self.notifier, self.magic.state.latest_snapshot)
-        self.tasks = TaskService(self.settings, self._bt_client, self._site_driver,
-                                 self.brush.state, self.magic.state, self.magic.note_removed_hash,
-                                 self._record_info_message)
+        self.account = AccountService(
+            self.settings,
+            self._site_driver,
+            self.record_message,
+            self.seedbox,
+            self.notifier,
+            self.magic.state.latest_snapshot,
+        )
+        self.tasks = TaskService(
+            self.settings,
+            self._bt_client,
+            self._site_driver,
+            self.brush.state,
+            self.magic.state,
+            self.magic.note_removed_hash,
+            self._record_info_message,
+        )
 
     def start(self) -> None:
         self.brush.start()
@@ -88,7 +101,6 @@ class WebBackend:
 
     def public_settings(self) -> dict[str, Any]:
         return self.settings.public()
-
 
     def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
         result = self.settings.update(payload)
@@ -106,34 +118,38 @@ class WebBackend:
         self.reannounce.wake()
         return result
 
-
     def setting_secret(self, name: str) -> dict[str, str]:
         if name not in SECRET_KEYS:
             raise WebAppError("未知的凭据字段", 404)
         return {"name": name, "value": str(self.settings.load().get(name, "") or "")}
 
-
     def _bt_client(self, values: dict[str, Any] | None = None, *, cancellation=None):
-        return ClientFactory.create(values or self.settings.load(), "qbittorrent", cancellation=cancellation)
-
+        return ClientFactory.create(
+            values or self.settings.load(), "qbittorrent", cancellation=cancellation
+        )
 
     def _site_driver(self, values: dict[str, Any] | None = None, *, cancellation=None):
-        return SiteFactory.create(values or self.settings.load(), "mteams", cancellation=cancellation)
-
+        return SiteFactory.create(
+            values or self.settings.load(), "mteams", cancellation=cancellation
+        )
 
     def brush_status(self) -> dict[str, Any]:
         return self.brush.status()
 
-
     def messages(self, page: int = 1, page_size: int = 20, severity: str = "all") -> dict[str, Any]:
         values = self.settings.load()
-        retention_days = max(0, int(values.get(
-            "common_log_retention_days",
-            values.get("brush_log_retention_days", 30),
-        ) or 0))
+        retention_days = max(
+            0,
+            int(
+                values.get(
+                    "common_log_retention_days",
+                    values.get("brush_log_retention_days", 30),
+                )
+                or 0
+            ),
+        )
         self.message_store.purge(retention_days)
         return self.message_store.messages(page, page_size, severity)
-
 
     def message(self, message_id: int) -> dict[str, Any]:
         result = self.message_store.message(message_id)
@@ -141,18 +157,14 @@ class WebBackend:
             raise WebAppError("消息不存在", 404)
         return result
 
-
     def messages_after(self, message_id: int) -> list[dict[str, Any]]:
         return self.message_store.messages_after(message_id)
-
 
     def latest_message_id(self) -> int:
         return self.message_store.latest_message_id()
 
-
     def record_message(self, **values: Any) -> int:
         return self.message_store.record_message(**values)
-
 
     def _record_info_message(
         self,
@@ -175,7 +187,6 @@ class WebBackend:
         except Exception:
             pass  # Notification storage must not block a successful user operation.
 
-
     def brush_logs(self, page: int = 1, page_size: int = 20, hours: int = 24) -> dict[str, Any]:
         page = max(1, int(page))
         page_size = min(100, max(1, int(page_size)))
@@ -194,14 +205,11 @@ class WebBackend:
         result["hours"] = hours
         return result
 
-
     def start_brush(self) -> dict[str, Any]:
         return self.brush.start_brush()
 
-
     def stop_brush(self) -> dict[str, Any]:
         return self.brush.set_enabled(False)
-
 
     def trigger_brush(self) -> dict[str, Any]:
         try:
@@ -221,30 +229,23 @@ class WebBackend:
                     pass
             raise
 
-
     def magic_status(self) -> dict[str, Any]:
         return self.magic.status()
-
 
     def start_magic(self) -> dict[str, Any]:
         return self.magic.set_enabled(True)
 
-
     def stop_magic(self) -> dict[str, Any]:
         return self.magic.set_enabled(False)
-
 
     def trigger_magic(self) -> dict[str, Any]:
         return self.magic.trigger()
 
-
     def refresh_magic(self) -> dict[str, Any]:
         return self.magic.refresh()
 
-
     def preview_manual_magic(self, torrent_id: str) -> dict[str, Any]:
         return self.magic.preview_manual(torrent_id)
-
 
     def add_manual_magic(
         self,
@@ -254,10 +255,8 @@ class WebBackend:
     ) -> dict[str, Any]:
         return self.magic.add_manual(torrent_id, confirmation_token, mode)
 
-
     def migrate_brush_category(self, category: str) -> dict[str, Any]:
         return self.brush.migrate_category(category)
-
 
     def test_service(self, service: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         values = self.settings.resolve_request(payload)
@@ -279,8 +278,7 @@ class WebBackend:
             return MTeamClient.test_rss(url)
         raise WebAppError("未知测试类型")
 
-
-    def account_info(self, *, force_refresh: bool=False) -> dict[str, Any]:
+    def account_info(self, *, force_refresh: bool = False) -> dict[str, Any]:
         return self.account.account_info(force_refresh=force_refresh)
 
     def active_examinations(self) -> dict[str, Any]:
@@ -292,16 +290,18 @@ class WebBackend:
     def reannounce_tasks(self, hashes: list[Any]) -> dict[str, Any]:
         return self.tasks.reannounce_tasks(hashes)
 
-    def list_tasks(self, page: int=1, page_size: int=20, group: str | None=None) -> dict[str, Any]:
+    def list_tasks(
+        self, page: int = 1, page_size: int = 20, group: str | None = None
+    ) -> dict[str, Any]:
         return self.tasks.list_tasks(page, page_size, group)
 
     def list_categories(self) -> list[dict[str, Any]]:
         return self.tasks.list_categories()
 
-    def search(self, keyword: str, page: int=1) -> dict[str, Any]:
+    def search(self, keyword: str, page: int = 1) -> dict[str, Any]:
         return self.tasks.search(keyword, page)
 
-    def add_torrent(self, torrent_id: str, category: str | None=None) -> dict[str, Any]:
+    def add_torrent(self, torrent_id: str, category: str | None = None) -> dict[str, Any]:
         return self.tasks.add_torrent(torrent_id, category)
 
     def set_category(self, torrent_hash: str, category: str) -> dict[str, Any]:

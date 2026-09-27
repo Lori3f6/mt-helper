@@ -1,4 +1,5 @@
 """Short-lived, single-flight qBittorrent snapshots for browser readers."""
+
 from __future__ import annotations
 
 import copy
@@ -24,8 +25,11 @@ class TaskSnapshot:
 
     def get(self, values):
         # Credentials remain in memory and never enter logs or response data.
-        key = tuple((name, str(value)) for name, value in sorted(values.items())
-                    if name.startswith("qbit_") or name == "common_user_agent")
+        key = tuple(
+            (name, str(value))
+            for name, value in sorted(values.items())
+            if name.startswith("qbit_") or name == "common_user_agent"
+        )
         with self._lock:
             if self._value is None or self._key != key or time.monotonic() >= self._expires:
                 self._value = self._fetch(values)
@@ -50,14 +54,16 @@ class TaskSnapshot:
         if callable(transfer_info):
             try:
                 transfer = transfer_info()
-                qbit_status.update({
-                    "stats_available": True,
-                    "connection_status": str(transfer.get("connection_status", "") or ""),
-                    "upload_speed": to_int(transfer.get("up_info_speed")),
-                    "download_speed": to_int(transfer.get("dl_info_speed")),
-                    "uploaded": to_int(transfer.get("up_info_data")),
-                    "downloaded": to_int(transfer.get("dl_info_data")),
-                })
+                qbit_status.update(
+                    {
+                        "stats_available": True,
+                        "connection_status": str(transfer.get("connection_status", "") or ""),
+                        "upload_speed": to_int(transfer.get("up_info_speed")),
+                        "download_speed": to_int(transfer.get("dl_info_speed")),
+                        "uploaded": to_int(transfer.get("up_info_data")),
+                        "downloaded": to_int(transfer.get("dl_info_data")),
+                    }
+                )
             except Exception:
                 # Keep task management available if this qBittorrent version or
                 # proxy does not expose global transfer statistics.

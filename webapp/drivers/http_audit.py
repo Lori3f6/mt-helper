@@ -1,11 +1,12 @@
 """Request counters and opt-out domain logging, without credentials or bodies."""
+
 from __future__ import annotations
 
 import contextvars
+import json
 import logging
 import threading
 import time
-import json
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -77,12 +78,24 @@ def request_scope(name: str):
         if parent is not None:
             parent["total"] += counter["total"]
             parent["failed"] += counter["failed"]
-        logger.info("http_scope_summary scope=%s total=%d failed=%d elapsed=%.3f",
-                    name, counter["total"], counter["failed"], time.monotonic() - started)
+        logger.info(
+            "http_scope_summary scope=%s total=%d failed=%d elapsed=%.3f",
+            name,
+            counter["total"],
+            counter["failed"],
+            time.monotonic() - started,
+        )
 
 
-def record_request(registry: HttpDomainRegistry, *, method: str, url: str,
-                   operation: str, status: int | None, elapsed: float) -> None:
+def record_request(
+    registry: HttpDomainRegistry,
+    *,
+    method: str,
+    url: str,
+    operation: str,
+    status: int | None,
+    elapsed: float,
+) -> None:
     counter = _scope.get()
     if counter is not None:
         counter["total"] += 1
@@ -90,6 +103,12 @@ def record_request(registry: HttpDomainRegistry, *, method: str, url: str,
     domain = (urlsplit(url).hostname or "unknown").lower()
     if registry.enabled(domain):
         # Only domain and caller-provided operation names; URL paths may contain keys.
-        logger.info("http_request scope=%s method=%s domain=%s operation=%s status=%s elapsed=%.3f",
-                    counter["name"] if counter else "-", method, domain,
-                    operation or "-", status or "failed", elapsed)
+        logger.info(
+            "http_request scope=%s method=%s domain=%s operation=%s status=%s elapsed=%.3f",
+            counter["name"] if counter else "-",
+            method,
+            domain,
+            operation or "-",
+            status or "failed",
+            elapsed,
+        )

@@ -1,4 +1,5 @@
 """Brush cycle history and atomic notification records."""
+
 from __future__ import annotations
 
 import time
@@ -6,8 +7,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .database import Repository
-
 from .message_records import _mirror_brush_log
+
 
 class BrushHistory(Repository):
     def purge_logs(self, retention_days: int | float, now_unix: float | None = None) -> int:
@@ -31,9 +32,9 @@ class BrushHistory(Repository):
         if now_unix is None:
             now_unix = time.time()
         occurred_unix = float(now_unix)
-        occurred_at = datetime.fromtimestamp(
-            occurred_unix, timezone.utc
-        ).isoformat(timespec="seconds")
+        occurred_at = datetime.fromtimestamp(occurred_unix, timezone.utc).isoformat(
+            timespec="seconds"
+        )
         with self._lock, self._connection() as connection:
             cursor = connection.execute(
                 """
@@ -69,9 +70,9 @@ class BrushHistory(Repository):
         if now_unix is None:
             now_unix = time.time()
         finished_unix = float(now_unix)
-        finished_at = datetime.fromtimestamp(
-            finished_unix, timezone.utc
-        ).isoformat(timespec="seconds")
+        finished_at = datetime.fromtimestamp(finished_unix, timezone.utc).isoformat(
+            timespec="seconds"
+        )
         with self._lock, self._connection() as connection:
             connection.execute(
                 """
@@ -93,7 +94,9 @@ class BrushHistory(Repository):
                     int(run_id),
                 ),
             )
-            row = connection.execute("SELECT * FROM brush_logs WHERE id = ?", (int(run_id),)).fetchone()
+            row = connection.execute(
+                "SELECT * FROM brush_logs WHERE id = ?", (int(run_id),)
+            ).fetchone()
             if row:
                 return _mirror_brush_log(connection, dict(row))
             return None
@@ -117,9 +120,9 @@ class BrushHistory(Repository):
         if occurred_unix is None:
             occurred_unix = time.time()
         occurred_unix = float(occurred_unix)
-        occurred_at = datetime.fromtimestamp(
-            occurred_unix, timezone.utc
-        ).isoformat(timespec="seconds")
+        occurred_at = datetime.fromtimestamp(occurred_unix, timezone.utc).isoformat(
+            timespec="seconds"
+        )
         try:
             size = max(0, int(size_bytes or 0))
         except (TypeError, ValueError):
@@ -148,7 +151,9 @@ class BrushHistory(Repository):
                     str(message),
                 ),
             )
-            row = connection.execute("SELECT * FROM brush_logs WHERE id = ?", (int(cursor.lastrowid),)).fetchone()
+            row = connection.execute(
+                "SELECT * FROM brush_logs WHERE id = ?", (int(cursor.lastrowid),)
+            ).fetchone()
             if row:
                 _mirror_brush_log(connection, dict(row))
 
@@ -156,10 +161,12 @@ class BrushHistory(Repository):
         page = max(1, int(page))
         page_size = min(100, max(1, int(page_size)))
         with self._lock, self._connection() as connection:
-            total = int(connection.execute(
-                "SELECT COUNT(*) FROM brush_logs WHERE occurred_unix >= ?",
-                (float(since_unix),),
-            ).fetchone()[0])
+            total = int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM brush_logs WHERE occurred_unix >= ?",
+                    (float(since_unix),),
+                ).fetchone()[0]
+            )
             offset = (page - 1) * page_size
             rows = connection.execute(
                 """
@@ -177,4 +184,3 @@ class BrushHistory(Repository):
             "total": total,
             "total_pages": (total + page_size - 1) // page_size if total else 0,
         }
-

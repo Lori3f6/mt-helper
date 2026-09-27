@@ -1,7 +1,6 @@
 """Account refresh lifecycle, retry policy and cached account reads."""
-from __future__ import annotations
 
-from .workers import worker_thread
+from __future__ import annotations
 
 import threading
 import time
@@ -9,12 +8,18 @@ from typing import Any
 
 from .cancellation import CancellationToken, OperationCancelled
 from .errors import WebAppError
-from .settings_schema import is_mt_configured
+from .settings_schema import (
+    ACCOUNT_CACHE_INTERVAL_SECONDS,
+    ACCOUNT_INFO_RETRY_COUNT,
+    ACCOUNT_INFO_RETRY_DELAY_SECONDS,
+    is_mt_configured,
+)
+from .workers import worker_thread
 
-from .settings_schema import ACCOUNT_CACHE_INTERVAL_SECONDS, ACCOUNT_INFO_RETRY_COUNT, ACCOUNT_INFO_RETRY_DELAY_SECONDS
 
 class AccountRefreshStopped(OperationCancelled):
     pass
+
 
 class AccountService:
     def __init__(self, settings, site_driver, record_message, guard, notifier, snapshot_provider):
@@ -47,19 +52,16 @@ class AccountService:
         )
         self._account_refresh_thread.start()
 
-
     def stop(self) -> None:
         self._account_refresh_stop.set()
         self.cancellation.cancel()
         if self._account_refresh_thread and self._account_refresh_thread.is_alive():
             self._account_refresh_thread.join(timeout=2)
 
-
     @staticmethod
     def _account_settings_key(values: dict[str, Any]) -> tuple[str, str]:
         # Keep the API key only in memory; it is never sent to the browser.
         return str(values.get("mt_host", "")), str(values.get("mt_api_key", ""))
-
 
     @staticmethod
     def _empty_account_info(hourly: Any = 0.0) -> dict[str, Any]:
@@ -74,7 +76,6 @@ class AccountService:
             "configured": False,
         }
 
-
     def _refresh_account_info_loop(self) -> None:
         while not self._account_refresh_stop.is_set():
             try:
@@ -86,13 +87,14 @@ class AccountService:
             if self._account_refresh_stop.wait(ACCOUNT_CACHE_INTERVAL_SECONDS):
                 return
 
-
     def _record_account_refresh_error(self, exc: Exception) -> None:
         values = self.settings.load()
         key = self._account_settings_key(values)
         message = str(exc) or type(exc).__name__
         with self._account_cache_lock:
-            should_log = self._account_cache_error_key != key or self._account_cache_error != message
+            should_log = (
+                self._account_cache_error_key != key or self._account_cache_error != message
+            )
             self._account_cache_error = message
             self._account_cache_error_key = key
         if should_log:
@@ -110,7 +112,6 @@ class AccountService:
                 pass
             self.account_failure(values)
 
-
     def _fetch_account_info(self, *, force: bool = True) -> dict[str, Any]:
         values = self.settings.load()
         key = self._account_settings_key(values)
@@ -120,7 +121,8 @@ class AccountService:
                     not force
                     and self._account_cache is not None
                     and self._account_cache_key == key
-                    and time.monotonic() - self._account_cache_updated_at < ACCOUNT_CACHE_INTERVAL_SECONDS
+                    and time.monotonic() - self._account_cache_updated_at
+                    < ACCOUNT_CACHE_INTERVAL_SECONDS
                 ):
                     return dict(self._account_cache)
                 self._account_cache_attempted_at = time.monotonic()
@@ -149,7 +151,6 @@ class AccountService:
                 self._account_cache_error = None
                 self._account_cache_error_key = None
             return dict(result)
-
 
     def account_info(self, *, force_refresh: bool = False) -> dict[str, Any]:
         values = self.settings.load()
@@ -185,19 +186,20 @@ class AccountService:
             raise WebAppError(recent_error, 502)
 
         snapshot = self._snapshot_provider() or {}
-        hourly = snapshot.get("site_final_bs") if snapshot.get("site_final_bs") is not None else 0.0
         info = dict(cached if cached is not None else self._empty_account_info())
         if snapshot.get("site_final_bs") is not None:
             info["hourly_bonus"] = snapshot.get("site_final_bs")
         return info
 
-
     def active_examinations(self) -> dict[str, Any]:
         values = self.settings.load()
         if not is_mt_configured(values):
             return {"items": []}
-        return {"items": self._site_driver(values, cancellation=self.cancellation).get_active_examinations()}
-
+        return {
+            "items": self._site_driver(
+                values, cancellation=self.cancellation
+            ).get_active_examinations()
+        }
 
     def settings_changed(self, values, payload):
         if values.get("seedbox_auto_pause_tasks") and "seedbox_auto_pause_tasks" in payload:

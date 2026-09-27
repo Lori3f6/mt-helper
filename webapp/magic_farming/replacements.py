@@ -7,14 +7,29 @@ import time
 from datetime import UTC, datetime
 from typing import Any, Mapping
 
-from ..formatting import make_torrent_name
 from ..drivers import find_added_task
 from ..errors import ApiError, WebAppError
-from ..magic_score import BYTES_PER_GIB, formula_base, integer, number, parameters_from_mapping, torrent_contribution
-
-
-from .constants import DEFAULT_MAGIC_SITE_INTERVAL_SECONDS, DEFAULT_MAX_TOTAL_TASKS, DEFAULT_MAGIC_MIN_FREE_SPACE_GB, DEFAULT_MAGIC_REPLACEMENT_MIN_DELTA_B, DEFAULT_MAGIC_REPLACEMENT_MIN_DENSITY_GAIN, DEFAULT_MAGIC_REPLACEMENT_COOLDOWN_HOURS, DEFAULT_MAGIC_REPLACEMENT_VERIFY_SNAPSHOTS, DEFAULT_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS
+from ..formatting import make_torrent_name
+from ..magic_score import (
+    BYTES_PER_GIB,
+    formula_base,
+    integer,
+    number,
+    parameters_from_mapping,
+    torrent_contribution,
+)
+from .constants import (
+    DEFAULT_MAGIC_MIN_FREE_SPACE_GB,
+    DEFAULT_MAGIC_REPLACEMENT_COOLDOWN_HOURS,
+    DEFAULT_MAGIC_REPLACEMENT_MIN_DELTA_B,
+    DEFAULT_MAGIC_REPLACEMENT_MIN_DENSITY_GAIN,
+    DEFAULT_MAGIC_REPLACEMENT_VERIFY_SNAPSHOTS,
+    DEFAULT_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS,
+    DEFAULT_MAGIC_SITE_INTERVAL_SECONDS,
+    DEFAULT_MAX_TOTAL_TASKS,
+)
 from .policy import MagicPolicy
+
 
 class MagicReplacements:
     def __init__(self, runtime, budget, candidates):
@@ -34,10 +49,15 @@ class MagicReplacements:
     ) -> dict[str, Any] | None:
         """Select the best one-for-one replacement pair for one snapshot."""
 
-        if self.runtime._controller_state != "FILLING" or snapshot.get("source_status") != "success":
+        if (
+            self.runtime._controller_state != "FILLING"
+            or snapshot.get("source_status") != "success"
+        ):
             return None
         snapshot_age = time.time() - float(snapshot.get("fetched_unix", 0) or 0)
-        if snapshot_age > max(60, int(values.get("magic_max_site_snapshot_age_seconds", 600) or 600)):
+        if snapshot_age > max(
+            60, int(values.get("magic_max_site_snapshot_age_seconds", 600) or 600)
+        ):
             return None
         site_a = number(snapshot.get("site_a"))
         snapshot_id = int(snapshot.get("id", 0) or 0)
@@ -47,11 +67,23 @@ class MagicReplacements:
         free_space = MagicPolicy._safe_free_space(qbit)
         if free_space is None:
             return None
-        min_free = float(values.get(
-            "common_min_free_space_gb",
-            values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
-        ) or 0) * BYTES_PER_GIB
-        total_limit = max(1, int(values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS) or DEFAULT_MAX_TOTAL_TASKS))
+        min_free = (
+            float(
+                values.get(
+                    "common_min_free_space_gb",
+                    values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
+                )
+                or 0
+            )
+            * BYTES_PER_GIB
+        )
+        total_limit = max(
+            1,
+            int(
+                values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS)
+                or DEFAULT_MAX_TOTAL_TASKS
+            ),
+        )
         if len(tasks) >= total_limit:
             return None
         budget = self.budget._replacement_budget(values)
@@ -91,20 +123,21 @@ class MagicReplacements:
             old_density = old_local_a / (old_size / BYTES_PER_GIB)
             if not math.isfinite(old_density) or old_density <= 0:
                 continue
-            old_items.append({
-                "row": row,
-                "task": task,
-                "old_hash": str(task.get("hash", "")),
-                "old_local_a": old_local_a,
-                "old_size_bytes": old_size,
-                "old_density": old_density,
-            })
+            old_items.append(
+                {
+                    "row": row,
+                    "task": task,
+                    "old_hash": str(task.get("hash", "")),
+                    "old_local_a": old_local_a,
+                    "old_size_bytes": old_size,
+                    "old_density": old_density,
+                }
+            )
         if not old_items:
             return None
 
         pairs: list[dict[str, Any]] = []
         for candidate in eligible:
-            torrent_id = str(candidate.get("mteam_id", "")).strip()
             new_size = int(candidate.get("size_bytes", 0) or 0)
             created_at = candidate.get("created_at", "")
             predicted_seeders = integer(candidate.get("predicted_seeders"), None)
@@ -126,51 +159,62 @@ class MagicReplacements:
                 if delta_a <= 0:
                     continue
                 density_gain = new_density / old["old_density"] - 1.0
-                if density_gain < float(values.get(
-                    "magic_replacement_min_density_gain",
-                    DEFAULT_MAGIC_REPLACEMENT_MIN_DENSITY_GAIN,
-                ) or 0):
+                if density_gain < float(
+                    values.get(
+                        "magic_replacement_min_density_gain",
+                        DEFAULT_MAGIC_REPLACEMENT_MIN_DENSITY_GAIN,
+                    )
+                    or 0
+                ):
                     continue
                 delta_b = formula_base(site_a + delta_a, params) - formula_base(site_a, params)
-                if delta_b < float(values.get(
-                    "magic_replacement_min_delta_b",
-                    DEFAULT_MAGIC_REPLACEMENT_MIN_DELTA_B,
-                ) or 0):
+                if delta_b < float(
+                    values.get(
+                        "magic_replacement_min_delta_b",
+                        DEFAULT_MAGIC_REPLACEMENT_MIN_DELTA_B,
+                    )
+                    or 0
+                ):
                     continue
                 size_delta = new_size - old["old_size_bytes"]
-                if size_delta > MagicPolicy._replacement_size_delta_limit(old["old_size_bytes"], values, budget):
+                if size_delta > MagicPolicy._replacement_size_delta_limit(
+                    old["old_size_bytes"], values, budget
+                ):
                     continue
                 if max_space is not None and used_bytes + new_size > int(max_space):
                     continue
                 if free_space - new_size < min_free:
                     continue
-                pairs.append({
-                    "old": old,
-                    "candidate": candidate,
-                    "new_local_a": new_local_a,
-                    "new_density": new_density,
-                    "delta_a": delta_a,
-                    "density_gain_ratio": density_gain,
-                    "delta_b_formula": delta_b,
-                    "size_delta_bytes": size_delta,
-                    "site_a": site_a,
-                    "site_final_b": number(snapshot.get("site_final_bs")),
-                    "site_count": integer(snapshot.get("site_count")),
-                    "snapshot_id": snapshot_id,
-                    "snapshot_seq": snapshot_seq,
-                })
+                pairs.append(
+                    {
+                        "old": old,
+                        "candidate": candidate,
+                        "new_local_a": new_local_a,
+                        "new_density": new_density,
+                        "delta_a": delta_a,
+                        "density_gain_ratio": density_gain,
+                        "delta_b_formula": delta_b,
+                        "size_delta_bytes": size_delta,
+                        "site_a": site_a,
+                        "site_final_b": number(snapshot.get("site_final_bs")),
+                        "site_count": integer(snapshot.get("site_count")),
+                        "snapshot_id": snapshot_id,
+                        "snapshot_seq": snapshot_seq,
+                    }
+                )
         if not pairs:
             return None
-        pairs.sort(key=lambda pair: (
-            -float(pair["delta_b_formula"]),
-            -float(pair["density_gain_ratio"]),
-            int(pair["size_delta_bytes"]),
-            -float(pair["new_local_a"]),
-            int(pair["candidate"].get("size_bytes", 0) or 0),
-            str(pair["candidate"].get("mteam_id", "")),
-        ))
+        pairs.sort(
+            key=lambda pair: (
+                -float(pair["delta_b_formula"]),
+                -float(pair["density_gain_ratio"]),
+                int(pair["size_delta_bytes"]),
+                -float(pair["new_local_a"]),
+                int(pair["candidate"].get("size_bytes", 0) or 0),
+                str(pair["candidate"].get("mteam_id", "")),
+            )
+        )
         return pairs[0]
-
 
     def _start_replacement_if_available(
         self,
@@ -190,15 +234,27 @@ class MagicReplacements:
         torrent_id = str(candidate.get("mteam_id", ""))
         category = str(values.get("magic_category", "刷魔")).strip()
         tags = str(values.get("magic_tags", "刷魔")).strip()
-        save_path = str(values.get("common_save_path", values.get("magic_save_path", "/downloads"))).strip()
-        details = candidate.get("raw", {}).get("details") if isinstance(candidate.get("raw"), Mapping) else {}
+        save_path = str(
+            values.get("common_save_path", values.get("magic_save_path", "/downloads"))
+        ).strip()
+        details = (
+            candidate.get("raw", {}).get("details")
+            if isinstance(candidate.get("raw"), Mapping)
+            else {}
+        )
         details = details if isinstance(details, Mapping) else {"name": candidate.get("name", "")}
         name = make_torrent_name(torrent_id, dict(details), category)
         action_id = ""
         qbit_hash = ""
         try:
             current_tasks = qbit.tasks()
-            if len(current_tasks) >= max(1, int(values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS) or DEFAULT_MAX_TOTAL_TASKS)):
+            if len(current_tasks) >= max(
+                1,
+                int(
+                    values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS)
+                    or DEFAULT_MAX_TOTAL_TASKS
+                ),
+            ):
                 return {"started": 0}
             current_hashes = {str(task.get("hash", "")).lower() for task in current_tasks}
             if str(old["old_hash"]).lower() not in current_hashes:
@@ -214,11 +270,25 @@ class MagicReplacements:
             if not qbit_hash:
                 raise ApiError("qBittorrent 添加替换任务后未找到任务 hash")
             now = time.time()
-            interval = max(60, int(values.get("magic_snapshot_interval_seconds", DEFAULT_MAGIC_SITE_INTERVAL_SECONDS) or DEFAULT_MAGIC_SITE_INTERVAL_SECONDS))
-            timeout = max(60, int(values.get(
-                "magic_replacement_verify_timeout_seconds",
-                DEFAULT_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS,
-            ) or DEFAULT_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS))
+            interval = max(
+                60,
+                int(
+                    values.get(
+                        "magic_snapshot_interval_seconds", DEFAULT_MAGIC_SITE_INTERVAL_SECONDS
+                    )
+                    or DEFAULT_MAGIC_SITE_INTERVAL_SECONDS
+                ),
+            )
+            timeout = max(
+                60,
+                int(
+                    values.get(
+                        "magic_replacement_verify_timeout_seconds",
+                        DEFAULT_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS,
+                    )
+                    or DEFAULT_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS
+                ),
+            )
             deadline = now + max(timeout, interval)
             action_id, replacement_id = self.state.record_replacement_start(
                 old_mteam_id=str(old["row"].get("mteam_id", "")),
@@ -254,7 +324,9 @@ class MagicReplacements:
                 reason=f"替换 {old['row'].get('mteam_id', '')}",
                 action_message=f"{old['row'].get('mteam_id', '')} -> {torrent_id}",
             )
-            self.state.set_pause_source([qbit_hash], "none", action_id=action_id, reason="替换任务等待验证")
+            self.state.set_pause_source(
+                [qbit_hash], "none", action_id=action_id, reason="替换任务等待验证"
+            )
             self.runtime._controller_state = "WAIT_SITE"
             return {
                 "started": 1,
@@ -274,7 +346,6 @@ class MagicReplacements:
             self.candidates._record_candidate_failure(candidate, exc, values)
             return {"started": 0, "message": str(exc)}
 
-
     def _check_replacement_capacity(
         self,
         qbit: Any,
@@ -282,24 +353,37 @@ class MagicReplacements:
         candidate: Mapping[str, Any],
         values: Mapping[str, Any],
     ) -> None:
-        total_limit = max(1, int(values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS) or DEFAULT_MAX_TOTAL_TASKS))
+        total_limit = max(
+            1,
+            int(
+                values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS)
+                or DEFAULT_MAX_TOTAL_TASKS
+            ),
+        )
         if len(tasks) >= total_limit:
             raise WebAppError(f"qBittorrent 任务数已达到 {total_limit}")
         candidate_size = int(candidate.get("size_bytes", 0) or 0)
         budget = self.budget._replacement_budget(values)
         max_space = budget.get("max_space_bytes")
-        if max_space is not None and int(budget.get("magic_used_bytes", 0) or 0) + candidate_size > int(max_space):
+        if max_space is not None and int(
+            budget.get("magic_used_bytes", 0) or 0
+        ) + candidate_size > int(max_space):
             raise WebAppError("刷魔任务同时保留新旧任务时会超过空间上限")
         free_space = MagicPolicy._safe_free_space(qbit)
         if free_space is None:
             raise WebAppError("无法读取 qBittorrent 剩余空间")
-        min_free = float(values.get(
-            "common_min_free_space_gb",
-            values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
-        ) or 0) * BYTES_PER_GIB
+        min_free = (
+            float(
+                values.get(
+                    "common_min_free_space_gb",
+                    values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
+                )
+                or 0
+            )
+            * BYTES_PER_GIB
+        )
         if free_space - candidate_size < min_free:
             raise WebAppError("qBittorrent 剩余空间低于刷魔安全下限")
-
 
     def _process_pending_replacements(
         self,
@@ -342,8 +426,7 @@ class MagicReplacements:
                 old_record_for_state.get("pause_source", "") if old_record_for_state else ""
             )
             if (
-                old_state in {"paused", "pauseddl", "pausedup"}
-                and old_pause_source != "target"
+                old_state in {"paused", "pauseddl", "pausedup"} and old_pause_source != "target"
             ) or old_pause_source == "manual":
                 self._fail_replacement(
                     replacement,
@@ -370,7 +453,9 @@ class MagicReplacements:
                 continue
             snapshot_id = int(snapshot.get("id", 0) or 0)
             snapshot_seq = int(snapshot.get("snapshot_seq", 0) or 0)
-            if snapshot_id <= 0 or snapshot_seq < int(replacement.get("validation_min_snapshot_seq", 0) or 0):
+            if snapshot_id <= 0 or snapshot_seq < int(
+                replacement.get("validation_min_snapshot_seq", 0) or 0
+            ):
                 continue
             validate_after = float(replacement.get("validate_after_unix", 0) or 0)
             if validate_after and now < validate_after:
@@ -379,10 +464,11 @@ class MagicReplacements:
             old_record = records.get(old_hash.lower())
             new_record = records.get(new_hash.lower())
             new_pause_source = str(new_record.get("pause_source", "") if new_record else "")
-            if (
-                str(new_task.get("state", "")).lower().replace("_", "") in {"paused", "pauseddl", "pausedup"}
-                and new_pause_source not in {"target", "replacement"}
-            ):
+            if str(new_task.get("state", "")).lower().replace("_", "") in {
+                "paused",
+                "pauseddl",
+                "pausedup",
+            } and new_pause_source not in {"target", "replacement"}:
                 self._fail_replacement(
                     replacement,
                     qbit,
@@ -413,7 +499,10 @@ class MagicReplacements:
                 )
                 result["failed"] += 1
                 continue
-            if int(old_record.get("last_site_snapshot_id", 0) or 0) != snapshot_id or int(new_record.get("last_site_snapshot_id", 0) or 0) != snapshot_id:
+            if (
+                int(old_record.get("last_site_snapshot_id", 0) or 0) != snapshot_id
+                or int(new_record.get("last_site_snapshot_id", 0) or 0) != snapshot_id
+            ):
                 continue
             old_local_a = number(old_record.get("local_a"))
             new_local_a = number(new_record.get("local_a"))
@@ -449,8 +538,21 @@ class MagicReplacements:
             density_gain = new_density / old_density - 1 if old_density > 0 else -1
             if (
                 delta_a <= 0
-                or delta_b < float(values.get("magic_replacement_min_delta_b", DEFAULT_MAGIC_REPLACEMENT_MIN_DELTA_B) or 0)
-                or density_gain < float(values.get("magic_replacement_min_density_gain", DEFAULT_MAGIC_REPLACEMENT_MIN_DENSITY_GAIN) or 0)
+                or delta_b
+                < float(
+                    values.get(
+                        "magic_replacement_min_delta_b", DEFAULT_MAGIC_REPLACEMENT_MIN_DELTA_B
+                    )
+                    or 0
+                )
+                or density_gain
+                < float(
+                    values.get(
+                        "magic_replacement_min_density_gain",
+                        DEFAULT_MAGIC_REPLACEMENT_MIN_DENSITY_GAIN,
+                    )
+                    or 0
+                )
             ):
                 self._fail_replacement(
                     replacement,
@@ -461,7 +563,19 @@ class MagicReplacements:
                 )
                 result["failed"] += 1
                 continue
-            required = max(1, min(3, int(values.get("magic_replacement_verify_snapshots", DEFAULT_MAGIC_REPLACEMENT_VERIFY_SNAPSHOTS) or 1)))
+            required = max(
+                1,
+                min(
+                    3,
+                    int(
+                        values.get(
+                            "magic_replacement_verify_snapshots",
+                            DEFAULT_MAGIC_REPLACEMENT_VERIFY_SNAPSHOTS,
+                        )
+                        or 1
+                    ),
+                ),
+            )
             last_snapshot_id = int(replacement.get("validation_snapshot_id", 0) or 0)
             success_count = int(replacement.get("validation_success_count", 0) or 0)
             if last_snapshot_id != snapshot_id:
@@ -502,13 +616,20 @@ class MagicReplacements:
                     failure_reason=reason,
                 )
                 if replacement.get("action_id"):
-                    self.state.update_action(str(replacement["action_id"]), status="pending_validation", message=reason)
+                    self.state.update_action(
+                        str(replacement["action_id"]), status="pending_validation", message=reason
+                    )
                 self.runtime._set_status(last_message=reason)
                 result["failed"] += 1
                 continue
             self.state.set_cooldown(
                 str(replacement.get("old_mteam_id", "")),
-                int(values.get("magic_replacement_cooldown_hours", DEFAULT_MAGIC_REPLACEMENT_COOLDOWN_HOURS) or 0),
+                int(
+                    values.get(
+                        "magic_replacement_cooldown_hours", DEFAULT_MAGIC_REPLACEMENT_COOLDOWN_HOURS
+                    )
+                    or 0
+                ),
                 "质量替换完成",
                 now,
             )
@@ -527,7 +648,6 @@ class MagicReplacements:
                 )
             result["completed"] += 1
         return result
-
 
     def _fail_replacement(
         self,
@@ -560,5 +680,3 @@ class MagicReplacements:
         if action_id:
             self.state.update_action(action_id, status="error", message=reason)
         self.runtime._set_status(last_message=reason)
-
-

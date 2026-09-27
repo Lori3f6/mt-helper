@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
-from ..drivers.http_audit import request_scope
-
 import time
 from datetime import UTC, datetime
 from typing import Any
 
+from ..drivers.http_audit import request_scope
 from ..errors import ApiError
-from ..magic_score import MagicFormulaParameters, count_bonus, final_formula_value, integer, local_estimate, parameters_from_mapping, target_a_for_final_bonus, torrent_contribution
-
-
+from ..magic_score import (
+    MagicFormulaParameters,
+    count_bonus,
+    final_formula_value,
+    integer,
+    local_estimate,
+    parameters_from_mapping,
+    target_a_for_final_bonus,
+    torrent_contribution,
+)
 from .data import MagicData
+
 
 class MagicSite:
     def __init__(self, runtime):
@@ -24,7 +31,9 @@ class MagicSite:
     def _fetch_site_snapshot(self, values: dict[str, Any]) -> dict[str, Any]:
         mt = self.runtime.site_factory(values)
         bonus_response = self.runtime._api_call(values, mt.get_magic_bonus)
-        formula, formula_params, site_a, site_count, site_final = MagicData._parse_formula_response(bonus_response)
+        formula, formula_params, site_a, site_count, site_final = MagicData._parse_formula_response(
+            bonus_response
+        )
         params = parameters_from_mapping(formula_params)
         user_responses: list[Any] = []
         local_error: Exception | None = None
@@ -62,7 +71,9 @@ class MagicSite:
             "target_final_b": target,
             "formula_target_b_estimate": formula_target,
             "target_a_estimate": target_a,
-            "a_gap_estimate": max(0.0, (target_a or 0.0) - site_a) if target_a is not None else None,
+            "a_gap_estimate": max(0.0, (target_a or 0.0) - site_a)
+            if target_a is not None
+            else None,
             "pending_a": self.runtime._pending_a,
             "local_a": local_values.get("a") if local_values else None,
             "local_final_bs": local_values.get("final_b") if local_values else None,
@@ -86,9 +97,14 @@ class MagicSite:
         if local_error is not None:
             self.runtime._record_error(local_error, message_prefix="本地魔力估算数据不可用")
         else:
-            self.runtime._set_status(last_error="", last_error_at="", last_trace_id="", last_error_type="", last_traceback="")
+            self.runtime._set_status(
+                last_error="",
+                last_error_at="",
+                last_trace_id="",
+                last_error_type="",
+                last_traceback="",
+            )
         return stored
-
 
     def _update_site_rows(
         self,
@@ -116,5 +132,3 @@ class MagicSite:
                 leechers=integer(torrent.get("leechers")),
                 snapshot_id=snapshot_id,
             )
-
-

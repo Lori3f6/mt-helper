@@ -2,23 +2,24 @@
 
 from __future__ import annotations
 
-import json
 import http.client
+import json
 import os
-from pathlib import Path
 import ssl
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from http.cookiejar import CookieJar
+from pathlib import Path
 from typing import Any
 
 from ..cancellation import BrushStopped, CancellationToken
 from ..errors import ApiError
 from ..settings_schema import DEFAULT_SETTINGS_PATH
-from .http_audit import HttpDomainRegistry, record_request, request_scope
-from .http_cancel import _interrupt_response, _CancellableHTTPHandler, _CancellableHTTPSHandler
+from .http_audit import HttpDomainRegistry, record_request
+from .http_audit import request_scope as request_scope
+from .http_cancel import _CancellableHTTPHandler, _CancellableHTTPSHandler, _interrupt_response
 
 _HTTP_DOMAIN_REGISTRY = None
 
@@ -29,7 +30,6 @@ def _domain_registry() -> HttpDomainRegistry:
         settings_path = Path(os.environ.get("WEB_SETTINGS_PATH") or DEFAULT_SETTINGS_PATH)
         _HTTP_DOMAIN_REGISTRY = HttpDomainRegistry(settings_path.with_name("http_domains.json"))
     return _HTTP_DOMAIN_REGISTRY
-
 
 
 DEFAULT_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:155.0) Gecko/20100101 Firefox/155.0"
@@ -49,20 +49,28 @@ class UrlSession:
         if cookies:
             handlers.append(urllib.request.HTTPCookieProcessor(CookieJar()))
         if cancellation:
-            handlers.extend([
-                _CancellableHTTPHandler(cancellation),
-                _CancellableHTTPSHandler(
-                    cancellation,
-                    context=None if verify_cert else ssl._create_unverified_context(),
-                ),
-            ])
+            handlers.extend(
+                [
+                    _CancellableHTTPHandler(cancellation),
+                    _CancellableHTTPSHandler(
+                        cancellation,
+                        context=None if verify_cert else ssl._create_unverified_context(),
+                    ),
+                ]
+            )
         elif not verify_cert:
             handlers.append(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
         self.opener = urllib.request.build_opener(*handlers)
-        self.user_agent = str(user_agent).strip() if user_agent and str(user_agent).strip() else DEFAULT_USER_AGENT
+        self.user_agent = (
+            str(user_agent).strip()
+            if user_agent and str(user_agent).strip()
+            else DEFAULT_USER_AGENT
+        )
         self.cancellation = cancellation
 
-    def _read_response(self, request: urllib.request.Request, timeout: int, *, decode: bool) -> tuple[int, Any]:
+    def _read_response(
+        self, request: urllib.request.Request, timeout: int, *, decode: bool
+    ) -> tuple[int, Any]:
         cancellation = self.cancellation
         if cancellation:
             cancellation.raise_if_cancelled()
@@ -107,9 +115,16 @@ class UrlSession:
                 cancellation.unregister(exc)
 
     def request(
-        self, method: str, url: str, *, form: dict[str, Any] | None = None,
-        json_body: dict[str, Any] | None = None, headers: dict[str, str] | None = None,
-        timeout: int = 25, operation: str = "", retry_transient: bool = False,
+        self,
+        method: str,
+        url: str,
+        *,
+        form: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: int = 25,
+        operation: str = "",
+        retry_transient: bool = False,
         retry_delay: float = 0.5,
     ) -> tuple[int, str]:
         request_headers = dict(headers or {})
@@ -120,21 +135,55 @@ class UrlSession:
         elif json_body is not None:
             data = json.dumps(json_body, ensure_ascii=False).encode("utf-8")
             request_headers["Content-Type"] = "application/json"
-        return self._request(method, url, body=data, headers=request_headers, timeout=timeout,
-                             decode=True, operation=operation, retry_transient=retry_transient,
-                             retry_delay=retry_delay)
+        return self._request(
+            method,
+            url,
+            body=data,
+            headers=request_headers,
+            timeout=timeout,
+            decode=True,
+            operation=operation,
+            retry_transient=retry_transient,
+            retry_delay=retry_delay,
+        )
 
     def request_bytes(
-        self, method: str, url: str, *, body: bytes | None = None,
-        headers: dict[str, str] | None = None, timeout: int = 45,
-        operation: str = "", retry_transient: bool = False, retry_delay: float = 0.5,
+        self,
+        method: str,
+        url: str,
+        *,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: int = 45,
+        operation: str = "",
+        retry_transient: bool = False,
+        retry_delay: float = 0.5,
     ) -> tuple[int, bytes]:
-        return self._request(method, url, body=body, headers=headers, timeout=timeout,
-                             decode=False, operation=operation, retry_transient=retry_transient,
-                             retry_delay=retry_delay)
+        return self._request(
+            method,
+            url,
+            body=body,
+            headers=headers,
+            timeout=timeout,
+            decode=False,
+            operation=operation,
+            retry_transient=retry_transient,
+            retry_delay=retry_delay,
+        )
 
-    def _request(self, method, url, *, body, headers, timeout, decode,
-                 operation, retry_transient, retry_delay):
+    def _request(
+        self,
+        method,
+        url,
+        *,
+        body,
+        headers,
+        timeout,
+        decode,
+        operation,
+        retry_transient,
+        retry_delay,
+    ):
         method = method.upper()
         request_headers = {"User-Agent": self.user_agent, **(headers or {})}
         retryable = method in {"GET", "HEAD", "OPTIONS"} or retry_transient
@@ -147,7 +196,9 @@ class UrlSession:
             status = None
             retry = False
             try:
-                request = urllib.request.Request(url, data=body, headers=request_headers, method=method)
+                request = urllib.request.Request(
+                    url, data=body, headers=request_headers, method=method
+                )
                 status, content = self._read_response(request, timeout, decode=decode)
                 return status, content
             except urllib.error.HTTPError as exc:
@@ -157,13 +208,17 @@ class UrlSession:
                 finally:
                     exc.close()
                 suffix = f": {detail[:300]}" if detail else ""
-                raise ApiError(f"上游请求失败{label}：HTTP {exc.code} {exc.reason}{suffix}", 502) from exc
+                raise ApiError(
+                    f"上游请求失败{label}：HTTP {exc.code} {exc.reason}{suffix}", 502
+                ) from exc
             except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
                 if self.cancellation and self.cancellation.cancelled:
                     raise BrushStopped() from exc
                 reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
                 # Invalid certificates will not recover by retrying.
-                retry = attempt + 1 < attempts and not isinstance(reason, ssl.SSLCertVerificationError)
+                retry = attempt + 1 < attempts and not isinstance(
+                    reason, ssl.SSLCertVerificationError
+                )
                 if not retry:
                     if isinstance(reason, ssl.SSLError):
                         raise ApiError(f"上游 TLS 连接失败{label}：{reason}", 502) from exc
@@ -171,8 +226,14 @@ class UrlSession:
                         raise ApiError(f"上游服务请求超时{label}", 504) from exc
                     raise ApiError(f"无法连接上游服务{label}：{reason}", 502) from exc
             finally:
-                record_request(_domain_registry(), method=method, url=url, operation=operation,
-                               status=status, elapsed=time.monotonic() - started)
+                record_request(
+                    _domain_registry(),
+                    method=method,
+                    url=url,
+                    operation=operation,
+                    status=status,
+                    elapsed=time.monotonic() - started,
+                )
             if retry:
                 if self.cancellation:
                     self.cancellation.wait(max(0, retry_delay))

@@ -6,9 +6,8 @@ from typing import Any, Mapping
 
 from ..formatting import format_bytes
 from ..magic_score import BYTES_PER_GIB
-
-
 from .constants import DEFAULT_MAGIC_MAX_SPACE_GB, DEFAULT_MAGIC_REPLACEMENT_RESERVE_GB
+
 
 class MagicBudget:
     def __init__(self, runtime):
@@ -18,19 +17,28 @@ class MagicBudget:
 
     def _replacement_budget(self, values: Mapping[str, Any] | None = None) -> dict[str, Any]:
         active = values or self.settings.load()
-        configured_max_gb = max(0.0, float(active.get(
-            "magic_max_space_gb",
-            DEFAULT_MAGIC_MAX_SPACE_GB,
-        ) or 0))
-        configured_reserve_gb = max(0.0, float(active.get(
-            "magic_replacement_reserve_gb",
-            DEFAULT_MAGIC_REPLACEMENT_RESERVE_GB,
-        ) or 0))
-        replacement_enabled = bool(active.get("magic_replacement_enabled", False))
-        used_bytes = sum(
-            max(0, int(row.get("size_bytes", 0) or 0))
-            for row in self.state.rows()
+        configured_max_gb = max(
+            0.0,
+            float(
+                active.get(
+                    "magic_max_space_gb",
+                    DEFAULT_MAGIC_MAX_SPACE_GB,
+                )
+                or 0
+            ),
         )
+        configured_reserve_gb = max(
+            0.0,
+            float(
+                active.get(
+                    "magic_replacement_reserve_gb",
+                    DEFAULT_MAGIC_REPLACEMENT_RESERVE_GB,
+                )
+                or 0
+            ),
+        )
+        replacement_enabled = bool(active.get("magic_replacement_enabled", False))
+        used_bytes = sum(max(0, int(row.get("size_bytes", 0) or 0)) for row in self.state.rows())
         if configured_max_gb <= 0:
             max_bytes: int | None = None
             reserve_bytes = 0
@@ -66,5 +74,3 @@ class MagicBudget:
             "absolute_remaining_bytes": absolute_remaining,
             "absolute_remaining_display": display(absolute_remaining),
         }
-
-

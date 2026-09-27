@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from .settings_schema import resolve_database_path
-
 import argparse
+import ipaddress
 import json
 import logging
-import ipaddress
 import mimetypes
 import os
 import signal
@@ -18,14 +16,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from .backend import WebAppError, WebBackend
-from .settings import SettingsStore
-from .process_lock import ProcessLease
 from .auth import AuthManager
+from .backend import WebAppError, WebBackend
+from .diagnostics import exception_diagnostics, redact_diagnostics
 from .http_auth import AuthEndpoints
 from .http_events import stream_status_events
-from .diagnostics import exception_diagnostics, redact_diagnostics
-
+from .process_lock import ProcessLease
+from .settings import SettingsStore
+from .settings_schema import resolve_database_path
 
 WEBAPP_ROOT = Path(__file__).resolve().parent
 STATIC_ROOT = WEBAPP_ROOT / "static"
@@ -155,7 +153,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(self.backend.trigger_brush())
                 return
             if parsed.path == "/api/brush/migrate-category":
-                self._send_json(self.backend.migrate_brush_category(str(payload.get("category", ""))))
+                self._send_json(
+                    self.backend.migrate_brush_category(str(payload.get("category", "")))
+                )
                 return
             if parsed.path == "/api/magic/start":
                 self._send_json(self.backend.start_magic())
@@ -173,29 +173,35 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(self.backend.preview_manual_magic(str(payload.get("id", ""))))
                 return
             if parsed.path == "/api/magic/add":
-                self._send_json(self.backend.add_manual_magic(
-                    str(payload.get("id", "")),
-                    str(payload.get("confirmation_token", "")),
-                    str(payload.get("mode", "keep")),
-                ))
+                self._send_json(
+                    self.backend.add_manual_magic(
+                        str(payload.get("id", "")),
+                        str(payload.get("confirmation_token", "")),
+                        str(payload.get("mode", "keep")),
+                    )
+                )
                 return
             if parsed.path.startswith("/api/test/"):
                 service = parsed.path.removeprefix("/api/test/")
                 self._send_json(self.backend.test_service(service, payload))
                 return
             if parsed.path == "/api/tasks/add":
-                self._send_json(self.backend.add_torrent(
-                    str(payload.get("id", "")),
-                    payload.get("category"),
-                ))
+                self._send_json(
+                    self.backend.add_torrent(
+                        str(payload.get("id", "")),
+                        payload.get("category"),
+                    )
+                )
                 return
             if parsed.path == "/api/tasks/reannounce":
                 hashes = payload.get("hashes")
                 self._send_json(self.backend.reannounce_tasks(hashes))
                 return
             if parsed.path.startswith("/api/tasks/") and parsed.path.endswith("/category"):
-                hash_value = unquote(parsed.path[len("/api/tasks/"):-len("/category")]).strip("/")
-                self._send_json(self.backend.set_category(hash_value, str(payload.get("category", ""))))
+                hash_value = unquote(parsed.path[len("/api/tasks/") : -len("/category")]).strip("/")
+                self._send_json(
+                    self.backend.set_category(hash_value, str(payload.get("category", "")))
+                )
                 return
             raise WebAppError(f"接口不存在：{parsed.path}", 404)
         except Exception as exc:
@@ -208,9 +214,11 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 return
             if not parsed.path.startswith("/api/tasks/"):
                 raise WebAppError(f"接口不存在：{parsed.path}", 404)
-            hash_value = unquote(parsed.path[len("/api/tasks/"):]).strip("/")
+            hash_value = unquote(parsed.path[len("/api/tasks/") :]).strip("/")
             payload = self._read_json(allow_empty=True)
-            self._send_json(self.backend.delete_task(hash_value, bool(payload.get("delete_files", False))))
+            self._send_json(
+                self.backend.delete_task(hash_value, bool(payload.get("delete_files", False)))
+            )
         except Exception as exc:
             self._send_exception(exc)
 
@@ -283,7 +291,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _authorize_api_request(self, *, is_write: bool = False, event_stream: bool = False) -> bool:
-        return AuthEndpoints(self)._authorize_api_request(is_write=is_write, event_stream=event_stream)
+        return AuthEndpoints(self)._authorize_api_request(
+            is_write=is_write, event_stream=event_stream
+        )
 
     def _handle_auth_get(self, path: str) -> None:
         AuthEndpoints(self)._handle_auth_get(path)
@@ -321,18 +331,25 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                     trace_id=diagnostic["trace_id"],
                     error_type=diagnostic["error_type"],
                     traceback_text=diagnostic["traceback"],
-                    payload={"status": status, "method": self.command, "path": urlsplit(self.path).path},
+                    payload={
+                        "status": status,
+                        "method": self.command,
+                        "path": urlsplit(self.path).path,
+                    },
                 )
             except Exception as record_exc:
                 self.log_error("message center write failed: %s", type(record_exc).__name__)
-        self._send_json({
-            "error": message,
-            "error_at": diagnostic["error_at"],
-            "trace_id": diagnostic["trace_id"],
-            "error_type": diagnostic["error_type"],
-            "traceback": diagnostic["traceback"],
-            "message_id": message_id,
-        }, status)
+        self._send_json(
+            {
+                "error": message,
+                "error_at": diagnostic["error_at"],
+                "trace_id": diagnostic["trace_id"],
+                "error_type": diagnostic["error_type"],
+                "traceback": diagnostic["traceback"],
+                "message_id": message_id,
+            },
+            status,
+        )
 
     def log_message(self, format: str, *args: object) -> None:
         # Keep the default access log, but never log request bodies or secrets.
@@ -398,7 +415,10 @@ def main(argv=None) -> None:
             server = WebServer((host, args.port), backend)
             if threading.current_thread() is threading.main_thread():
                 previous_sigterm = signal.getsignal(signal.SIGTERM)
-                signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())
+                signal.signal(
+                    signal.SIGTERM,
+                    lambda *_: threading.Thread(target=server.shutdown, daemon=True).start(),
+                )
             backend.start()
             print(f"M-Team 网页管理服务已启动：http://{host}:{args.port}", flush=True)
             server.serve_forever(poll_interval=0.2)
@@ -410,7 +430,6 @@ def main(argv=None) -> None:
                 server.server_close()
             if previous_sigterm is not None:
                 signal.signal(signal.SIGTERM, previous_sigterm)
-
 
 
 if __name__ == "__main__":

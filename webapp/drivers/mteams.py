@@ -16,22 +16,56 @@ from ..errors import ApiError, WebAppError
 from .base import MagicDriver, SiteDriver, TorrentCandidate
 from .http import UrlSession
 
-
 DEFAULT_MTEAM_WEB_ORIGIN = os.environ.get("MT_WEB_ORIGIN", "https://kp.m-team.cc").rstrip("/")
 
 MTEAM_CATEGORY_DATA = {
-    "100": "电影", "423": "PC游戏", "427": "电子書", "401": "电影/SD", "434": "Music(无损)",
-    "403": "影剧/综艺/SD", "404": "纪录", "405": "动画", "407": "运动", "419": "电影/HD",
-    "422": "软件", "402": "影剧/综艺/HD", "448": "TV遊戲", "105": "影剧/综艺", "442": "有聲書",
-    "438": "影剧/综艺/BD", "444": "紀錄", "451": "教育影片", "406": "演唱", "420": "电影/DVDiSo",
-    "435": "影剧/综艺/DVDiSo", "110": "Music", "409": "Misc(其他)", "421": "电影/Blu-Ray",
-    "439": "电影/Remux", "447": "遊戲", "449": "動漫", "450": "其他", "115": "AV(有码)",
-    "120": "AV(无码)", "445": "IV", "446": "H-ACG", "410": "AV(有码)/HD Censored",
-    "429": "AV(无码)/HD Uncensored", "424": "AV(有码)/SD Censored", "430": "AV(无码)/SD Uncensored",
-    "426": "AV(无码)/DVDiSo Uncensored", "437": "AV(有码)/DVDiSo Censored",
-    "431": "AV(有码)/Blu-Ray Censored", "432": "AV(无码)/Blu-Ray Uncensored",
-    "436": "AV(网站)/0Day", "425": "IV(写真影集)", "433": "IV(写真图集)", "411": "H-游戏",
-    "412": "H-动漫", "413": "H-漫画", "440": "AV(Gay)/HD",
+    "100": "电影",
+    "423": "PC游戏",
+    "427": "电子書",
+    "401": "电影/SD",
+    "434": "Music(无损)",
+    "403": "影剧/综艺/SD",
+    "404": "纪录",
+    "405": "动画",
+    "407": "运动",
+    "419": "电影/HD",
+    "422": "软件",
+    "402": "影剧/综艺/HD",
+    "448": "TV遊戲",
+    "105": "影剧/综艺",
+    "442": "有聲書",
+    "438": "影剧/综艺/BD",
+    "444": "紀錄",
+    "451": "教育影片",
+    "406": "演唱",
+    "420": "电影/DVDiSo",
+    "435": "影剧/综艺/DVDiSo",
+    "110": "Music",
+    "409": "Misc(其他)",
+    "421": "电影/Blu-Ray",
+    "439": "电影/Remux",
+    "447": "遊戲",
+    "449": "動漫",
+    "450": "其他",
+    "115": "AV(有码)",
+    "120": "AV(无码)",
+    "445": "IV",
+    "446": "H-ACG",
+    "410": "AV(有码)/HD Censored",
+    "429": "AV(无码)/HD Uncensored",
+    "424": "AV(有码)/SD Censored",
+    "430": "AV(无码)/SD Uncensored",
+    "426": "AV(无码)/DVDiSo Uncensored",
+    "437": "AV(有码)/DVDiSo Censored",
+    "431": "AV(有码)/Blu-Ray Censored",
+    "432": "AV(无码)/Blu-Ray Uncensored",
+    "436": "AV(网站)/0Day",
+    "425": "IV(写真影集)",
+    "433": "IV(写真图集)",
+    "411": "H-游戏",
+    "412": "H-动漫",
+    "413": "H-漫画",
+    "440": "AV(Gay)/HD",
 }
 
 # M-Team's discount names are kept as site data.  The brush policy decides
@@ -64,7 +98,9 @@ class MTeamsDriver(SiteDriver, MagicDriver):
     def check_cooldown(cls) -> None:
         remaining = cls._cooldown_until - time.monotonic()
         if remaining > 0:
-            raise ApiError(f"M-Team 接口处于防护冷却中（剩余 {int(remaining)} 秒），请稍后重试", 429)
+            raise ApiError(
+                f"M-Team 接口处于防护冷却中（剩余 {int(remaining)} 秒），请稍后重试", 429
+            )
 
     @classmethod
     def throttle(cls, cancellation: CancellationToken | None = None) -> None:
@@ -105,7 +141,9 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         self._user_id: int | None = None
         if not self.api_key:
             raise WebAppError("请先设置 M-Team API key")
-        user_agent = str(settings.get("common_user_agent") or settings.get("user_agent") or "").strip()
+        user_agent = str(
+            settings.get("common_user_agent") or settings.get("user_agent") or ""
+        ).strip()
         self.session = UrlSession(user_agent=user_agent, cancellation=cancellation)
 
     def _request(
@@ -140,9 +178,16 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             raise ApiError("M-Team 返回格式无效")
         msg = str(data.get("message", ""))
         if msg.upper() != "SUCCESS":
-            if "TOO MANY" in msg.upper() or "BAN" in msg.upper() or "LIMIT" in msg.upper() or any(text in msg for text in ("請求過於頻繁", "请求过于频繁")):
+            if (
+                "TOO MANY" in msg.upper()
+                or "BAN" in msg.upper()
+                or "LIMIT" in msg.upper()
+                or any(text in msg for text in ("請求過於頻繁", "请求过于频繁"))
+            ):
                 self.set_cooldown(900.0)
-            raise ApiError(f"M-Team API {endpoint} 返回错误：{data.get('message', '未知错误')}", 502)
+            raise ApiError(
+                f"M-Team API {endpoint} 返回错误：{data.get('message', '未知错误')}", 502
+            )
         return data
 
     @classmethod
@@ -182,13 +227,15 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         query["useHttps"] = ["true"]
         query["type"] = ["ipv6" if self.use_ipv6 else "ipv4"]
         host_parts = urllib.parse.urlsplit(self.host)
-        return urllib.parse.urlunsplit((
-            parsed.scheme or host_parts.scheme,
-            parsed.netloc or host_parts.netloc,
-            parsed.path,
-            urllib.parse.urlencode(query, doseq=True),
-            parsed.fragment,
-        ))
+        return urllib.parse.urlunsplit(
+            (
+                parsed.scheme or host_parts.scheme,
+                parsed.netloc or host_parts.netloc,
+                parsed.path,
+                urllib.parse.urlencode(query, doseq=True),
+                parsed.fragment,
+            )
+        )
 
     def get_download_url(self, torrent_id: str) -> str:
         return self.download_url(torrent_id)
@@ -270,20 +317,24 @@ class MTeamsDriver(SiteDriver, MagicDriver):
                     continue
                 status = item.get("status") if isinstance(item.get("status"), dict) else {}
                 category_id = str(item.get("category", ""))
-                items.append({
-                    "id": str(item.get("id", "")),
-                    "name": item.get("name") or item.get("smallDescr") or "未知标题",
-                    "small_descr": item.get("smallDescr") or "",
-                    "size": item.get("size", 0),
-                    "category": MTEAM_CATEGORY_DATA.get(category_id, f"分类ID:{category_id}"),
-                    "category_id": category_id,
-                    "discount": status.get("discount") or item.get("discount") or "",
-                    "seeders": status.get("seeders", item.get("seeders", 0)),
-                    "leechers": status.get("leechers", item.get("leechers", 0)),
-                    "created_at": item.get("createdDate") or item.get("publishDate") or "",
-                    "discount_end_at": status.get("discountEndTime") or item.get("discountEndTime") or "",
-                    "raw": item,
-                })
+                items.append(
+                    {
+                        "id": str(item.get("id", "")),
+                        "name": item.get("name") or item.get("smallDescr") or "未知标题",
+                        "small_descr": item.get("smallDescr") or "",
+                        "size": item.get("size", 0),
+                        "category": MTEAM_CATEGORY_DATA.get(category_id, f"分类ID:{category_id}"),
+                        "category_id": category_id,
+                        "discount": status.get("discount") or item.get("discount") or "",
+                        "seeders": status.get("seeders", item.get("seeders", 0)),
+                        "leechers": status.get("leechers", item.get("leechers", 0)),
+                        "created_at": item.get("createdDate") or item.get("publishDate") or "",
+                        "discount_end_at": status.get("discountEndTime")
+                        or item.get("discountEndTime")
+                        or "",
+                        "raw": item,
+                    }
+                )
         total = int(result_data.get("total", len(items)) or 0)
         result_page_size = int(result_data.get("pageSize", page_size) or page_size)
         total_pages = int(result_data.get("totalPages", 0) or 0)
@@ -354,10 +405,13 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             ("uid", member_id),
             ("_timestamp", str(int(time.time() * 1000))),
         )
-        body = "".join(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
-            for name, value in fields
-        ) + f"--{boundary}--\r\n"
+        body = (
+            "".join(
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+                for name, value in fields
+            )
+            + f"--{boundary}--\r\n"
+        )
 
         self.throttle(self.session.cancellation)
         _status, response_body = self.session.request_bytes(
@@ -569,7 +623,9 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             "start_at": str(item.get("startDate") or item.get("start_at") or ""),
             "end_at": str(item.get("endDate") or item.get("end_at") or ""),
             "upload_target": MTeamsDriver._number_value(item, "uploadTarget", "upload_target"),
-            "download_target": MTeamsDriver._number_value(item, "downloadTarget", "download_target"),
+            "download_target": MTeamsDriver._number_value(
+                item, "downloadTarget", "download_target"
+            ),
             "bonus_target": MTeamsDriver._number_value(item, "bonusTarget", "bonus_target"),
             "uploaded": MTeamsDriver._number_value(item, "uploaed", "uploaded", "upload"),
             "downloaded": MTeamsDriver._number_value(item, "downloaed", "downloaded", "download"),

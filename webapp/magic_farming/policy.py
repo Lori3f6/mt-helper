@@ -6,9 +6,12 @@ import math
 from typing import Any, Mapping
 
 from ..magic_score import BYTES_PER_GIB, parse_datetime
+from .constants import (
+    DEFAULT_MAGIC_REPLACEMENT_MAX_SIZE_DELTA_GB,
+    DEFAULT_MAGIC_REPLACEMENT_MAX_SIZE_GROWTH_RATIO,
+    ELIGIBLE_DISCOUNTS,
+)
 
-
-from .constants import ELIGIBLE_DISCOUNTS, DEFAULT_MAGIC_REPLACEMENT_MAX_SIZE_DELTA_GB, DEFAULT_MAGIC_REPLACEMENT_MAX_SIZE_GROWTH_RATIO
 
 class MagicPolicy:
     @staticmethod
@@ -22,14 +25,12 @@ class MagicPolicy:
         stall_days = math.ceil((stall_minutes * 60 * 2) / (24 * 60 * 60))
         return max(configured, 8, stall_days)
 
-
     @staticmethod
     def _safe_free_space(qbit: Any) -> int | None:
         try:
             return int(qbit.free_space())
         except Exception:
             return None
-
 
     @classmethod
     def _magic_retention_reason(
@@ -57,11 +58,19 @@ class MagicPolicy:
             if now >= free_end.timestamp():
                 return "未完成时间达到免费期结束时间"
         else:
-            timeout_hours = int(values.get(
-                "common_free_remaining_hours" if same_as_free else "common_incomplete_timeout_hours",
-                0,
-            ) or 0)
-            if timeout_hours > 0 and now - cls._magic_task_added_at(task, record, now) >= timeout_hours * 3600:
+            timeout_hours = int(
+                values.get(
+                    "common_free_remaining_hours"
+                    if same_as_free
+                    else "common_incomplete_timeout_hours",
+                    0,
+                )
+                or 0
+            )
+            if (
+                timeout_hours > 0
+                and now - cls._magic_task_added_at(task, record, now) >= timeout_hours * 3600
+            ):
                 return f"未完成时间达到上限 {timeout_hours} 小时"
 
         stall_minutes = int(values.get("common_stall_dl_timeout_minutes", 0) or 0)
@@ -70,9 +79,10 @@ class MagicPolicy:
             return f"stallDL 已持续 {stalled_seconds / 60:.1f} 分钟"
         return ""
 
-
     @staticmethod
-    def _magic_task_added_at(task: Mapping[str, Any], record: Mapping[str, Any], now: float) -> float:
+    def _magic_task_added_at(
+        task: Mapping[str, Any], record: Mapping[str, Any], now: float
+    ) -> float:
         try:
             added_on = float(task.get("added_on", 0) or 0)
         except (TypeError, ValueError):
@@ -81,7 +91,6 @@ class MagicPolicy:
             return added_on
         added_at = parse_datetime(record.get("added_at", ""))
         return added_at.timestamp() if added_at else now
-
 
     @staticmethod
     def _magic_stalled_seconds(history: list[Mapping[str, Any]]) -> float:
@@ -110,7 +119,6 @@ class MagicPolicy:
             oldest_time = float(item.get("observed_unix", oldest_time) or oldest_time)
         return max(0.0, latest_time - oldest_time)
 
-
     @staticmethod
     def _replacement_size_delta_limit(
         old_size_bytes: int,
@@ -118,18 +126,31 @@ class MagicPolicy:
         budget: Mapping[str, Any],
     ) -> int:
         limits = [
-            int(float(values.get(
-                "magic_replacement_max_size_delta_gb",
-                DEFAULT_MAGIC_REPLACEMENT_MAX_SIZE_DELTA_GB,
-            ) or 0) * BYTES_PER_GIB),
-            int(max(0.0, float(old_size_bytes)) * max(0.0, float(values.get(
-                "magic_replacement_max_size_growth_ratio",
-                DEFAULT_MAGIC_REPLACEMENT_MAX_SIZE_GROWTH_RATIO,
-            ) or 0))),
+            int(
+                float(
+                    values.get(
+                        "magic_replacement_max_size_delta_gb",
+                        DEFAULT_MAGIC_REPLACEMENT_MAX_SIZE_DELTA_GB,
+                    )
+                    or 0
+                )
+                * BYTES_PER_GIB
+            ),
+            int(
+                max(0.0, float(old_size_bytes))
+                * max(
+                    0.0,
+                    float(
+                        values.get(
+                            "magic_replacement_max_size_growth_ratio",
+                            DEFAULT_MAGIC_REPLACEMENT_MAX_SIZE_GROWTH_RATIO,
+                        )
+                        or 0
+                    ),
+                )
+            ),
         ]
         reserve = budget.get("replacement_capacity_bytes")
         if reserve is not None:
             limits.append(max(0, int(reserve)))
         return max(0, min(limits))
-
-

@@ -1,7 +1,6 @@
 """SQLite connection lifecycle, ordered migrations and consistent backups."""
-from __future__ import annotations
 
-from ..settings_schema import resolve_database_path
+from __future__ import annotations
 
 import os
 import sqlite3
@@ -10,7 +9,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ..settings_schema import DEFAULT_BRUSH_DATABASE_PATH
+from ..settings_schema import resolve_database_path
 
 _MIGRATION_LOCK = threading.RLock()
 

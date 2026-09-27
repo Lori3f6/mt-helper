@@ -6,10 +6,13 @@ import time
 from typing import Any
 
 from ..magic_score import BYTES_PER_GIB, number
-
-
-from .constants import DEFAULT_MAGIC_MAX_SPACE_GB, DEFAULT_MAGIC_MIN_FREE_SPACE_GB, DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE
+from .constants import (
+    DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE,
+    DEFAULT_MAGIC_MAX_SPACE_GB,
+    DEFAULT_MAGIC_MIN_FREE_SPACE_GB,
+)
 from .policy import MagicPolicy
+
 
 class MagicRetention:
     def __init__(self, runtime):
@@ -17,19 +20,29 @@ class MagicRetention:
         self.settings = runtime.settings
         self.state = runtime.state
 
-    def _enforce_magic_space(self, qbit: Any, tasks: list[dict[str, Any]], values: dict[str, Any]) -> int:
+    def _enforce_magic_space(
+        self, qbit: Any, tasks: list[dict[str, Any]], values: dict[str, Any]
+    ) -> int:
         rows = self.state.rows()
         if not rows:
             return 0
         by_hash = {str(task.get("hash", "")).lower(): task for task in tasks if task.get("hash")}
         pending_hashes = self.state.pending_replacement_hashes()
         magic_total = sum(int(row.get("size_bytes", 0) or 0) for row in rows)
-        max_space = float(values.get("magic_max_space_gb", DEFAULT_MAGIC_MAX_SPACE_GB) or 0) * BYTES_PER_GIB
+        max_space = (
+            float(values.get("magic_max_space_gb", DEFAULT_MAGIC_MAX_SPACE_GB) or 0) * BYTES_PER_GIB
+        )
         free_space = MagicPolicy._safe_free_space(qbit)
-        min_free = float(values.get(
-            "common_min_free_space_gb",
-            values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
-        ) or 0) * BYTES_PER_GIB
+        min_free = (
+            float(
+                values.get(
+                    "common_min_free_space_gb",
+                    values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
+                )
+                or 0
+            )
+            * BYTES_PER_GIB
+        )
         over_space = max_space > 0 and magic_total > max_space
         low_physical = free_space is not None and free_space < min_free
         if not over_space and not low_physical:
@@ -38,16 +51,23 @@ class MagicRetention:
         for row in rows:
             torrent_hash = str(row.get("qbit_hash", "")).lower()
             task = by_hash.get(torrent_hash)
-            if torrent_hash in pending_hashes or not task or float(task.get("progress", 0) or 0) < 1:
+            if (
+                torrent_hash in pending_hashes
+                or not task
+                or float(task.get("progress", 0) or 0) < 1
+            ):
                 continue
             contribution = float(row.get("local_a") or row.get("candidate_a") or 0)
             completed.append((contribution, -int(row.get("size_bytes", 0) or 0), row, task))
         deleted = 0
         for _contribution, _negative_size, row, task in sorted(completed):
-            delete_limit = int(values.get(
-                "magic_max_delete_per_cycle",
-                DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE,
-            ) or 0)
+            delete_limit = int(
+                values.get(
+                    "magic_max_delete_per_cycle",
+                    DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE,
+                )
+                or 0
+            )
             if delete_limit > 0 and deleted >= delete_limit:
                 break
             torrent_hash = str(task.get("hash", ""))
@@ -64,12 +84,15 @@ class MagicRetention:
                 message=str(row.get("name", "")),
             )
             deleted += 1
-            self.runtime._set_status(last_message=f"已删除 1 个空间超限的刷魔任务，动作 {action_id}")
+            self.runtime._set_status(
+                last_message=f"已删除 1 个空间超限的刷魔任务，动作 {action_id}"
+            )
             magic_total -= int(row.get("size_bytes", 0) or 0)
-            if not (max_space > 0 and magic_total > max_space) and not (free_space is not None and free_space < min_free):
+            if not (max_space > 0 and magic_total > max_space) and not (
+                free_space is not None and free_space < min_free
+            ):
                 break
         return deleted
-
 
     def _check_magic_retention(
         self,
@@ -85,10 +108,13 @@ class MagicRetention:
             3600 + 180,
             int(values.get("common_stall_dl_timeout_minutes", 0) or 0) * 60 + 180,
         )
-        delete_limit = int(values.get(
-            "magic_max_delete_per_cycle",
-            DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE,
-        ) or 0)
+        delete_limit = int(
+            values.get(
+                "magic_max_delete_per_cycle",
+                DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE,
+            )
+            or 0
+        )
         deleted = 0
         for task in tasks:
             if delete_limit > 0 and deleted >= delete_limit:
@@ -124,8 +150,13 @@ class MagicRetention:
             deleted += 1
         return deleted
 
-
-    def _handle_excess(self, qbit: Any, tasks: list[dict[str, Any]], snapshot: dict[str, Any], values: dict[str, Any]) -> int:
+    def _handle_excess(
+        self,
+        qbit: Any,
+        tasks: list[dict[str, Any]],
+        snapshot: dict[str, Any],
+        values: dict[str, Any],
+    ) -> int:
         final = number(snapshot.get("site_final_bs"))
         target = float(values.get("magic_target_bonus", 42) or 0)
         margin = float(values.get("magic_excess_pause_margin_bonus", 1.0) or 1.0)
@@ -162,10 +193,13 @@ class MagicRetention:
             self.runtime._controller_state = "HOLD"
             return 0
         choices.sort(key=lambda item: (item[0], -int(item[2].get("size_bytes", 0) or 0)))
-        pause_limit = int(values.get(
-            "magic_max_delete_per_cycle",
-            DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE,
-        ) or 0)
+        pause_limit = int(
+            values.get(
+                "magic_max_delete_per_cycle",
+                DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE,
+            )
+            or 0
+        )
         selected = choices if pause_limit <= 0 else choices[:pause_limit]
         hashes = [item[1] for item in selected]
         qbit.pause_torrents(hashes)
@@ -174,19 +208,23 @@ class MagicRetention:
             snapshot_seq=seq,
             qbit_hashes=hashes,
             estimated_delta_a=-sum(item[0] for item in selected),
-            wait_until_unix=time.time() + max(60, int(values.get("magic_snapshot_interval_seconds", 300) or 300)),
+            wait_until_unix=time.time()
+            + max(60, int(values.get("magic_snapshot_interval_seconds", 300) or 300)),
             status="pending_site",
             reason="网站最终值连续超过目标",
             message=", ".join(hashes),
         )
-        self.state.set_pause_source(hashes, "target", action_id=action_id, reason="网站最终值超出目标")
+        self.state.set_pause_source(
+            hashes, "target", action_id=action_id, reason="网站最终值超出目标"
+        )
         self.runtime._excess_handled_seq = seq
         self.runtime._controller_state = "HOLD"
         self.runtime._set_status(last_message=f"已暂停 {len(hashes)} 个超量刷魔任务")
         return len(hashes)
 
-
-    def _resume_target_paused(self, qbit: Any, snapshot: dict[str, Any], values: dict[str, Any]) -> int:
+    def _resume_target_paused(
+        self, qbit: Any, snapshot: dict[str, Any], values: dict[str, Any]
+    ) -> int:
         if self.runtime._controller_state != "FILLING":
             return 0
         hashes = self.state.resume_target_paused()
@@ -208,5 +246,3 @@ class MagicRetention:
             reason="网站最终值低于恢复阈值",
         )
         return len(hashes)
-
-

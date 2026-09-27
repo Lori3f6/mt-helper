@@ -1,4 +1,5 @@
 """Private, atomic runtime-file writes."""
+
 from __future__ import annotations
 
 import json

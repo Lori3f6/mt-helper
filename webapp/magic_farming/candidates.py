@@ -2,22 +2,33 @@
 
 from __future__ import annotations
 
-from ..drivers.http_audit import request_scope
-
 import math
 import time
 from datetime import UTC, datetime
 from typing import Any, Mapping
 
-from ..formatting import format_bytes, make_torrent_name
 from ..drivers import find_added_task
+from ..drivers.http_audit import request_scope
 from ..errors import ApiError, WebAppError
-from ..magic_score import BYTES_PER_GIB, integer, number, parse_datetime, parse_size_bytes, torrent_contribution
-
-
-from .constants import ELIGIBLE_DISCOUNTS, TWO_X_DISCOUNTS, DEFAULT_MAGIC_CANDIDATE_CACHE_SECONDS, DEFAULT_MAX_TOTAL_TASKS, DEFAULT_MAGIC_MIN_FREE_SPACE_GB
+from ..formatting import format_bytes, make_torrent_name
+from ..magic_score import (
+    BYTES_PER_GIB,
+    integer,
+    number,
+    parse_datetime,
+    parse_size_bytes,
+    torrent_contribution,
+)
+from .constants import (
+    DEFAULT_MAGIC_CANDIDATE_CACHE_SECONDS,
+    DEFAULT_MAGIC_MIN_FREE_SPACE_GB,
+    DEFAULT_MAX_TOTAL_TASKS,
+    ELIGIBLE_DISCOUNTS,
+    TWO_X_DISCOUNTS,
+)
 from .exceptions import MagicStopped
 from .policy import MagicPolicy
+
 
 class MagicCandidates:
     def __init__(self, runtime, budget):
@@ -58,9 +69,13 @@ class MagicCandidates:
                 )
             for item in result.get("items", []):
                 if isinstance(item, dict):
-                    raw_candidates.append((requested_discount, item, int(result.get("page", 1) or 1)))
+                    raw_candidates.append(
+                        (requested_discount, item, int(result.get("page", 1) or 1))
+                    )
             if history_due:
-                history_page = self.runtime._next_history_page(int(result.get("total_pages", 0) or 0))
+                history_page = self.runtime._next_history_page(
+                    int(result.get("total_pages", 0) or 0)
+                )
                 if history_page > 1:
                     try:
                         history_result = self.runtime._api_call(
@@ -75,13 +90,25 @@ class MagicCandidates:
                     else:
                         for item in history_result.get("items", []):
                             if isinstance(item, dict):
-                                raw_candidates.append((discount, item, int(history_result.get("page", history_page) or history_page)))
+                                raw_candidates.append(
+                                    (
+                                        discount,
+                                        item,
+                                        int(
+                                            history_result.get("page", history_page) or history_page
+                                        ),
+                                    )
+                                )
 
         existing_ids = {str(row.get("mteam_id", "")) for row in self.state.rows()}
         preliminary: list[tuple[float, str, dict[str, Any], int]] = []
         for search_kind, item, page in raw_candidates:
             torrent_id = str(item.get("id", "")).strip()
-            if not torrent_id or torrent_id in existing_ids or self.state.is_in_cooldown(torrent_id):
+            if (
+                not torrent_id
+                or torrent_id in existing_ids
+                or self.state.is_in_cooldown(torrent_id)
+            ):
                 continue
             discount = str(item.get("discount") or search_kind).upper()
             if discount not in ELIGIBLE_DISCOUNTS:
@@ -89,12 +116,18 @@ class MagicCandidates:
             created = item.get("created_at") or item.get("createdDate") or ""
             size = parse_size_bytes(item.get("size"))
             seeders = integer(item.get("seeders"), 0) or 0
-            estimate = torrent_contribution(size or 0, created, max(1, seeders + 1)) if size is not None and parse_datetime(created) else None
+            estimate = (
+                torrent_contribution(size or 0, created, max(1, seeders + 1))
+                if size is not None and parse_datetime(created)
+                else None
+            )
             preliminary.append((float(estimate or 0), search_kind, item, page))
-        preliminary.sort(key=lambda value: (
-            -value[0],
-            parse_size_bytes(value[2].get("size")) or 0,
-        ))
+        preliminary.sort(
+            key=lambda value: (
+                -value[0],
+                parse_size_bytes(value[2].get("size")) or 0,
+            )
+        )
         limit = max(0, int(values.get("magic_max_details_per_cycle", 5) or 0))
         detailed: list[dict[str, Any]] = []
         for _estimate, search_kind, item, page in preliminary[:limit]:
@@ -113,27 +146,30 @@ class MagicCandidates:
                 if discount not in ELIGIBLE_DISCOUNTS or estimate is None or size <= 0:
                     continue
                 size_gib = size / BYTES_PER_GIB
-                detailed.append({
-                    "mteam_id": torrent_id,
-                    "name": candidate.name or str(item.get("name", "")),
-                    "created_at": created,
-                    "size_bytes": size,
-                    "discount": discount,
-                    "discount_end_at": candidate.discount_end_at or str(item.get("discount_end_at", "")),
-                    "seeders": seeders,
-                    "leechers": leechers,
-                    "candidate_a_estimate": estimate,
-                    "density": estimate / size_gib if size_gib > 0 else 0,
-                    "last_checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
-                    "last_checked_unix": time.time(),
-                    "search_kind": search_kind,
-                    "cooldown_until": "",
-                    "cooldown_until_unix": None,
-                    "failure_reason": "",
-                    "source_page": page,
-                    "predicted_seeders": predicted,
-                    "raw": {"search": item, "details": details},
-                })
+                detailed.append(
+                    {
+                        "mteam_id": torrent_id,
+                        "name": candidate.name or str(item.get("name", "")),
+                        "created_at": created,
+                        "size_bytes": size,
+                        "discount": discount,
+                        "discount_end_at": candidate.discount_end_at
+                        or str(item.get("discount_end_at", "")),
+                        "seeders": seeders,
+                        "leechers": leechers,
+                        "candidate_a_estimate": estimate,
+                        "density": estimate / size_gib if size_gib > 0 else 0,
+                        "last_checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                        "last_checked_unix": time.time(),
+                        "search_kind": search_kind,
+                        "cooldown_until": "",
+                        "cooldown_until_unix": None,
+                        "failure_reason": "",
+                        "source_page": page,
+                        "predicted_seeders": predicted,
+                        "raw": {"search": item, "details": details},
+                    }
+                )
             except Exception as exc:
                 base = {
                     "mteam_id": torrent_id,
@@ -151,16 +187,19 @@ class MagicCandidates:
                     "raw": {"search": item},
                 }
                 self.state.upsert_candidate(base)
-                cooldown = time.time() + max(0, int(values.get("magic_candidate_failure_cooldown_seconds", 86400) or 0))
+                cooldown = time.time() + max(
+                    0, int(values.get("magic_candidate_failure_cooldown_seconds", 86400) or 0)
+                )
                 self.state.update_candidate_failure(torrent_id, str(exc), cooldown)
         for candidate in detailed:
             self.state.upsert_candidate(candidate)
         self.runtime._last_candidate_fetch_monotonic = time.monotonic()
         if history_due:
             self.runtime._last_candidate_history_monotonic = time.monotonic()
-        self.runtime._set_status(last_candidate_fetch_at=datetime.now(UTC).isoformat(timespec="seconds"))
+        self.runtime._set_status(
+            last_candidate_fetch_at=datetime.now(UTC).isoformat(timespec="seconds")
+        )
         return detailed
-
 
     def _add_candidates(
         self,
@@ -175,7 +214,9 @@ class MagicCandidates:
         if snapshot.get("source_status") != "success":
             return 0
         snapshot_age = time.time() - float(snapshot.get("fetched_unix", 0) or 0)
-        if snapshot_age > max(60, int(values.get("magic_max_site_snapshot_age_seconds", 600) or 600)):
+        if snapshot_age > max(
+            60, int(values.get("magic_max_site_snapshot_age_seconds", 600) or 600)
+        ):
             self.runtime._set_status(last_message="魔力快照已过期，暂停新增")
             return 0
         target_a = snapshot.get("target_a_estimate")
@@ -192,30 +233,50 @@ class MagicCandidates:
         mt = self.runtime.site_factory(values)
         category = str(values.get("magic_category", "刷魔")).strip()
         tags = str(values.get("magic_tags", "刷魔")).strip()
-        save_path = str(values.get(
-            "common_save_path",
-            values.get("magic_save_path", "/downloads"),
-        )).strip()
+        save_path = str(
+            values.get(
+                "common_save_path",
+                values.get("magic_save_path", "/downloads"),
+            )
+        ).strip()
         added_ids: list[str] = []
         added_hashes: list[str] = []
         estimated_delta = 0.0
         for candidate in selected:
             self.runtime._check_stopped()
             current_tasks = qbit.tasks()
-            total_limit = max(1, int(values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS) or DEFAULT_MAX_TOTAL_TASKS))
+            total_limit = max(
+                1,
+                int(
+                    values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS)
+                    or DEFAULT_MAX_TOTAL_TASKS
+                ),
+            )
             if len(current_tasks) >= total_limit:
                 break
             torrent_id = str(candidate.get("mteam_id", ""))
-            if any(str(task.get("name", "")).startswith(f"[{torrent_id}]") for task in current_tasks):
+            if any(
+                str(task.get("name", "")).startswith(f"[{torrent_id}]") for task in current_tasks
+            ):
                 continue
             try:
                 self._check_candidate_capacity(qbit, current_tasks, candidate, values)
                 url = self.runtime._api_call(values, mt.get_download_url, torrent_id)
-                details = candidate.get("raw", {}).get("details") if isinstance(candidate.get("raw"), Mapping) else {}
-                details = details if isinstance(details, Mapping) else {"name": candidate.get("name", "")}
+                details = (
+                    candidate.get("raw", {}).get("details")
+                    if isinstance(candidate.get("raw"), Mapping)
+                    else {}
+                )
+                details = (
+                    details if isinstance(details, Mapping) else {"name": candidate.get("name", "")}
+                )
                 name = make_torrent_name(torrent_id, dict(details), category)
                 response = qbit.add_torrent_url(url, category, tags, name, save_path)
-                if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
+                if (
+                    response
+                    and response.lower() not in {"ok.", "ok"}
+                    and not response.startswith("{")
+                ):
                     raise ApiError(f"qBittorrent 添加刷魔任务返回异常：{response}")
                 matched = find_added_task(qbit, name, prefix=f"[{torrent_id}]")
                 qbit_hash = str(matched.get("hash", "")) if matched else ""
@@ -258,16 +319,18 @@ class MagicCandidates:
                 snapshot_seq=int(snapshot.get("snapshot_seq", 0) or 0) or None,
                 qbit_hashes=added_hashes,
                 estimated_delta_a=estimated_delta,
-                wait_until_unix=time.time() + max(60, int(values.get("magic_snapshot_interval_seconds", 300) or 300)),
+                wait_until_unix=time.time()
+                + max(60, int(values.get("magic_snapshot_interval_seconds", 300) or 300)),
                 status="pending_site",
                 reason="补足网站 A 缺口",
                 message=", ".join(added_ids),
             )
-            self.state.set_pause_source(added_hashes, "none", action_id=action_id, reason="自动新增")
+            self.state.set_pause_source(
+                added_hashes, "none", action_id=action_id, reason="自动新增"
+            )
             self.runtime._controller_state = "WAIT_SITE"
             return len(added_ids)
         return 0
-
 
     def _record_candidate_failure(
         self,
@@ -279,18 +342,19 @@ class MagicCandidates:
         if not torrent_id:
             return
         now = time.time()
-        self.state.upsert_candidate({
-            **dict(candidate),
-            "last_checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
-            "last_checked_unix": now,
-            "failure_reason": str(exc),
-        })
+        self.state.upsert_candidate(
+            {
+                **dict(candidate),
+                "last_checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                "last_checked_unix": now,
+                "failure_reason": str(exc),
+            }
+        )
         cooldown = now + max(
             0,
             int(values.get("magic_candidate_failure_cooldown_seconds", 86400) or 0),
         )
         self.state.update_candidate_failure(torrent_id, str(exc), cooldown)
-
 
     def _eligible_candidate_rows(
         self,
@@ -301,15 +365,20 @@ class MagicCandidates:
         """Apply the shared cached-candidate filters used by add and replace."""
 
         now = time.time()
-        known_ids = existing_ids if existing_ids is not None else {
-            str(row.get("mteam_id", "")) for row in self.state.rows()
-        }
+        known_ids = (
+            existing_ids
+            if existing_ids is not None
+            else {str(row.get("mteam_id", "")) for row in self.state.rows()}
+        )
         min_size = float(values.get("magic_min_torrent_size_gb", 0.01) or 0)
         max_size = float(values.get("magic_max_torrent_size_gb", 150) or 0)
         free_remaining_hours = max(0, int(values.get("common_free_remaining_hours", 8) or 0))
         candidate_cache_seconds = max(
             60,
-            int(values.get("magic_candidate_refresh_seconds", DEFAULT_MAGIC_CANDIDATE_CACHE_SECONDS) or 0),
+            int(
+                values.get("magic_candidate_refresh_seconds", DEFAULT_MAGIC_CANDIDATE_CACHE_SECONDS)
+                or 0
+            ),
             DEFAULT_MAGIC_CANDIDATE_CACHE_SECONDS,
         )
         eligible: list[dict[str, Any]] = []
@@ -339,7 +408,6 @@ class MagicCandidates:
             eligible.append(candidate)
         return eligible
 
-
     def _select_candidates(
         self,
         qbit: Any,
@@ -353,11 +421,16 @@ class MagicCandidates:
         if not eligible:
             return [], "没有符合条件的免费候选"
         budget = self.budget._replacement_budget(values)
-        magic_total_bytes = int(budget["magic_used_bytes"])
         remaining_magic_space = budget["ordinary_remaining_bytes"]
         if remaining_magic_space is None:
             remaining_magic_space = math.inf
-        total_limit = max(1, int(values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS) or DEFAULT_MAX_TOTAL_TASKS))
+        total_limit = max(
+            1,
+            int(
+                values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS)
+                or DEFAULT_MAX_TOTAL_TASKS
+            ),
+        )
         remaining_slots = max(0, total_limit - len(tasks))
         if remaining_slots <= 0:
             return [], f"qBittorrent 任务数已达到 {total_limit}"
@@ -366,15 +439,24 @@ class MagicCandidates:
             free_space = MagicPolicy._safe_free_space(qbit)
         if free_space is None:
             return [], "无法读取 qBittorrent 剩余空间"
-        min_free = float(values.get(
-            "common_min_free_space_gb",
-            values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
-        ) or 0) * BYTES_PER_GIB
+        min_free = (
+            float(
+                values.get(
+                    "common_min_free_space_gb",
+                    values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
+                )
+                or 0
+            )
+            * BYTES_PER_GIB
+        )
         # qBittorrent 返回的是当前真实剩余空间。刷魔不能把用户任务占用的
         # 空间加回预算，否则新增后可能低于通用安全下限。
         remaining_physical = free_space - min_free
         if remaining_physical <= 0:
-            return [], f"可用于刷魔的空间不足，剩余安全空间为 {format_bytes(max(0, remaining_physical))}"
+            return (
+                [],
+                f"可用于刷魔的空间不足，剩余安全空间为 {format_bytes(max(0, remaining_physical))}",
+            )
 
         def order(candidate: dict[str, Any]) -> tuple[Any, ...]:
             return (
@@ -388,7 +470,9 @@ class MagicCandidates:
         used_space = 0
         estimated = 0.0
         for candidate in sorted(eligible, key=order):
-            if len(selected) >= min(remaining_slots, max(0, int(values.get("magic_max_add_per_cycle", 10) or 0))):
+            if len(selected) >= min(
+                remaining_slots, max(0, int(values.get("magic_max_add_per_cycle", 10) or 0))
+            ):
                 break
             size = int(candidate.get("size_bytes", 0) or 0)
             if size > remaining_magic_space - used_space or size > remaining_physical - used_space:
@@ -404,7 +488,6 @@ class MagicCandidates:
             return selected, f"候选不足，先添加 {len(selected)} 个任务"
         return selected, f"预计新增 A {estimated:.3f}，目标缺口 {gap:.3f}"
 
-
     def _check_candidate_capacity(
         self,
         qbit: Any,
@@ -412,7 +495,13 @@ class MagicCandidates:
         candidate: dict[str, Any],
         values: dict[str, Any],
     ) -> None:
-        total_limit = max(1, int(values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS) or DEFAULT_MAX_TOTAL_TASKS))
+        total_limit = max(
+            1,
+            int(
+                values.get("common_max_total_tasks", DEFAULT_MAX_TOTAL_TASKS)
+                or DEFAULT_MAX_TOTAL_TASKS
+            ),
+        )
         if len(tasks) >= total_limit:
             raise WebAppError(f"qBittorrent 任务数已达到 {total_limit}")
         budget = self.budget._replacement_budget(values)
@@ -423,11 +512,15 @@ class MagicCandidates:
         free_space = MagicPolicy._safe_free_space(qbit)
         if free_space is None:
             raise WebAppError("无法读取 qBittorrent 剩余空间")
-        min_free = float(values.get(
-            "common_min_free_space_gb",
-            values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
-        ) or 0) * BYTES_PER_GIB
+        min_free = (
+            float(
+                values.get(
+                    "common_min_free_space_gb",
+                    values.get("magic_min_free_space_gb", DEFAULT_MAGIC_MIN_FREE_SPACE_GB),
+                )
+                or 0
+            )
+            * BYTES_PER_GIB
+        )
         if free_space - candidate_size < min_free:
             raise WebAppError("qBittorrent 剩余空间低于刷魔安全下限")
-
-

@@ -1,15 +1,16 @@
 """Magic replacements persistence."""
+
 from __future__ import annotations
 
 import sqlite3
 import time
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 from .database import Repository, utc_now
-
 from .values import _json
+
 
 class MagicReplacements(Repository):
     def create_replacement(
@@ -70,10 +71,14 @@ class MagicReplacements(Repository):
                     delta_b_formula,
                     datetime.fromtimestamp(created_unix, tz=UTC).isoformat(timespec="seconds"),
                     created_unix,
-                    datetime.fromtimestamp(validate_after_unix, tz=UTC).isoformat(timespec="seconds"),
+                    datetime.fromtimestamp(validate_after_unix, tz=UTC).isoformat(
+                        timespec="seconds"
+                    ),
                     float(validate_after_unix),
                     validation_min_snapshot_seq,
-                    datetime.fromtimestamp(validation_deadline_unix, tz=UTC).isoformat(timespec="seconds"),
+                    datetime.fromtimestamp(validation_deadline_unix, tz=UTC).isoformat(
+                        timespec="seconds"
+                    ),
                     float(validation_deadline_unix),
                     str(action_id),
                 ),
@@ -174,10 +179,24 @@ class MagicReplacements(Repository):
                     added_snapshot_seq = excluded.added_snapshot_seq
                 """,
                 (
-                    str(new_mteam_id), str(new_hash), str(name), str(category), str(tags),
-                    int(size_bytes), str(discount).upper(), str(free_end_at), str(mteam_created_at),
-                    seeders, leechers, float(candidate_a), float(density), created_at, created_at,
-                    created_at, str(reason), snapshot_seq,
+                    str(new_mteam_id),
+                    str(new_hash),
+                    str(name),
+                    str(category),
+                    str(tags),
+                    int(size_bytes),
+                    str(discount).upper(),
+                    str(free_end_at),
+                    str(mteam_created_at),
+                    seeders,
+                    leechers,
+                    float(candidate_a),
+                    float(density),
+                    created_at,
+                    created_at,
+                    created_at,
+                    str(reason),
+                    snapshot_seq,
                 ),
             )
             cursor = connection.execute(
@@ -193,14 +212,32 @@ class MagicReplacements(Repository):
                         'pending_validation', ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    str(old_mteam_id), str(new_mteam_id), str(old_hash), str(new_hash),
-                    int(old_size_bytes), int(size_bytes), float(old_local_a), float(new_local_a),
-                    float(delta_a), float(old_density), float(new_density), float(density_gain_ratio),
-                    site_a_before, site_final_b_before, site_count_before, delta_b_formula,
-                    created_at, created_unix,
-                    datetime.fromtimestamp(validate_after_unix, tz=UTC).isoformat(timespec="seconds"),
-                    float(validate_after_unix), validation_min_snapshot_seq,
-                    wait_until, float(validation_deadline_unix), action_id,
+                    str(old_mteam_id),
+                    str(new_mteam_id),
+                    str(old_hash),
+                    str(new_hash),
+                    int(old_size_bytes),
+                    int(size_bytes),
+                    float(old_local_a),
+                    float(new_local_a),
+                    float(delta_a),
+                    float(old_density),
+                    float(new_density),
+                    float(density_gain_ratio),
+                    site_a_before,
+                    site_final_b_before,
+                    site_count_before,
+                    delta_b_formula,
+                    created_at,
+                    created_unix,
+                    datetime.fromtimestamp(validate_after_unix, tz=UTC).isoformat(
+                        timespec="seconds"
+                    ),
+                    float(validate_after_unix),
+                    validation_min_snapshot_seq,
+                    wait_until,
+                    float(validation_deadline_unix),
+                    action_id,
                 ),
             )
             return action_id, int(cursor.lastrowid)
@@ -321,4 +358,3 @@ class MagicReplacements(Repository):
             """,
             (utc_now(), time.time(), torrent_hash, torrent_hash),
         )
-

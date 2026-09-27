@@ -1,11 +1,14 @@
 """Bark notification transport."""
+
 from __future__ import annotations
 
 import json
 import urllib.parse
 import urllib.request
 from typing import Any
+
 from ..errors import WebAppError
+
 
 def send_bark_notification(
     values: dict[str, Any],
@@ -31,5 +34,3 @@ def send_bark_notification(
         result = None
     if isinstance(result, dict) and "code" in result and str(result["code"]) != "200":
         raise WebAppError("Bark 返回了失败状态")
-
-

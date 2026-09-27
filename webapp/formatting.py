@@ -1,7 +1,9 @@
 """Pure display formatting shared by application services."""
+
 from __future__ import annotations
 
 from typing import Any
+
 
 def to_int(value: Any) -> int:
     try:
@@ -41,7 +43,9 @@ def format_discount(value: Any) -> str:
 
 def make_torrent_name(torrent_id: str, details: dict[str, Any], category: str) -> str:
     title = str(details.get("smallDescr") or details.get("name") or "M-Team Torrent")
-    safe_category = "".join(char if char not in '\\/*?:"<>|' else "_" for char in category).strip(" ._")
+    safe_category = "".join(char if char not in '\\/*?:"<>|' else "_" for char in category).strip(
+        " ._"
+    )
     safe_title = "".join(char if char not in '\\/*?:"<>|' else "_" for char in title)
     safe_title = safe_title.replace(" ", ".")[:72].strip(" ._")
     parts = [f"[{torrent_id}]"]
@@ -50,5 +54,3 @@ def make_torrent_name(torrent_id: str, details: dict[str, Any], category: str) -
     if safe_title:
         parts.append(f"[{safe_title}]")
     return "".join(parts)[:250]
-
-

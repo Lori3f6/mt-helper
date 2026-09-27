@@ -1,4 +1,5 @@
 """Message serialization and migration from historical brush logs."""
+
 from __future__ import annotations
 
 import json
@@ -8,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .database import utc_now
+
 
 def _insert_message(
     connection: sqlite3.Connection,
@@ -28,9 +30,9 @@ def _insert_message(
     if occurred_unix is None:
         occurred_unix = time.time()
     occurred_unix = float(occurred_unix)
-    occurred_at = occurred_at or datetime.fromtimestamp(
-        occurred_unix, timezone.utc
-    ).isoformat(timespec="seconds")
+    occurred_at = occurred_at or datetime.fromtimestamp(occurred_unix, timezone.utc).isoformat(
+        timespec="seconds"
+    )
     cursor = connection.execute(
         """
         INSERT INTO messages
@@ -39,9 +41,17 @@ def _insert_message(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
-            str(source), str(event_type), str(severity), str(title), str(message),
-            str(details), str(trace_id), str(error_type), str(traceback_text),
-            str(occurred_at), occurred_unix,
+            str(source),
+            str(event_type),
+            str(severity),
+            str(title),
+            str(message),
+            str(details),
+            str(trace_id),
+            str(error_type),
+            str(traceback_text),
+            str(occurred_at),
+            occurred_unix,
             json.dumps(payload or {}, ensure_ascii=False, default=str),
         ),
     )
@@ -111,7 +121,9 @@ def _backfill_message_history(connection: sqlite3.Connection) -> None:
     )
 
 
-def _decode_message(row: sqlite3.Row | dict[str, Any], *, include_traceback: bool) -> dict[str, Any]:
+def _decode_message(
+    row: sqlite3.Row | dict[str, Any], *, include_traceback: bool
+) -> dict[str, Any]:
     result = dict(row)
     try:
         payload = json.loads(str(result.pop("payload_json", "{}")))
@@ -123,4 +135,3 @@ def _decode_message(row: sqlite3.Row | dict[str, Any], *, include_traceback: boo
     if not include_traceback:
         result.pop("traceback", None)
     return result
-

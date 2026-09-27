@@ -1,4 +1,5 @@
 """The release version has one source: VERSION (or installed metadata)."""
+
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 

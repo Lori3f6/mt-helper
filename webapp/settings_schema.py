@@ -1,4 +1,5 @@
 """Setting names, defaults and validation ranges, independent of services."""
+
 from __future__ import annotations
 
 import os
@@ -10,7 +11,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # Source checkouts keep their established data path. Wheels must not write to
 # site-packages; installed commands use a directory owned by the invoking user.
 DEFAULT_DATA_PATH = (
-    PROJECT_ROOT / "data" if (PROJECT_ROOT / "VERSION").is_file()
+    PROJECT_ROOT / "data"
+    if (PROJECT_ROOT / "VERSION").is_file()
     else Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "mt-helper"
 )
 DEFAULT_SETTINGS_PATH = DEFAULT_DATA_PATH / "web_settings.json"
@@ -22,36 +24,43 @@ ACCOUNT_INFO_RETRY_DELAY_SECONDS = 1
 
 def resolve_database_path(settings_path: Path | str | None = None) -> Path:
     settings = Path(settings_path or os.environ.get("WEB_SETTINGS_PATH") or DEFAULT_SETTINGS_PATH)
-    return Path(os.environ.get("WEB_BRUSH_DATABASE_PATH") or settings.with_name("brush_state.sqlite3")).expanduser()
+    return Path(
+        os.environ.get("WEB_BRUSH_DATABASE_PATH") or settings.with_name("brush_state.sqlite3")
+    ).expanduser()
 
-SECRET_KEYS = frozenset({
-    "qbit_username",
-    "qbit_password",
-    "qbit_api_key",
-    "mt_api_key",
-    "bark_api_key",
-})
 
-BOOLEAN_SETTINGS = frozenset({
-    "qbit_verify_cert",
-    "use_ipv6_download",
-    "brush_enabled",
-    "magic_enabled",
-    "magic_replacement_enabled",
-    "magic_allow_2x_free",
-    "common_incomplete_timeout_same_as_free_time",
-    "common_delete_unfinished_not_free",
-    "common_auto_reannounce_enabled",
-    "seedbox_auto_pause_tasks",
-    "bark_enabled",
-    "bark_seedbox_enabled",
-    "bark_account_info_failure_enabled",
-    "bark_brush_failure_enabled",
-    "bark_download_complete_enabled",
-    "brush_incomplete_timeout_same_as_free_time",
-    "brush_delete_unfinished_not_free",
-    "brush_check_tracker_status",
-})
+SECRET_KEYS = frozenset(
+    {
+        "qbit_username",
+        "qbit_password",
+        "qbit_api_key",
+        "mt_api_key",
+        "bark_api_key",
+    }
+)
+
+BOOLEAN_SETTINGS = frozenset(
+    {
+        "qbit_verify_cert",
+        "use_ipv6_download",
+        "brush_enabled",
+        "magic_enabled",
+        "magic_replacement_enabled",
+        "magic_allow_2x_free",
+        "common_incomplete_timeout_same_as_free_time",
+        "common_delete_unfinished_not_free",
+        "common_auto_reannounce_enabled",
+        "seedbox_auto_pause_tasks",
+        "bark_enabled",
+        "bark_seedbox_enabled",
+        "bark_account_info_failure_enabled",
+        "bark_brush_failure_enabled",
+        "bark_download_complete_enabled",
+        "brush_incomplete_timeout_same_as_free_time",
+        "brush_delete_unfinished_not_free",
+        "brush_check_tracker_status",
+    }
+)
 
 INTEGER_SETTINGS = {
     "brush_interval_seconds": (30, 86400),
@@ -124,7 +133,11 @@ FLOAT_SETTINGS = {
 
 def default_brush_torrent_dir() -> str:
     configured = os.environ.get("BRUSH_TORRENT_DIR")
-    return str(Path(configured).expanduser()) if configured else str(DEFAULT_DATA_PATH / "torrent-files")
+    return (
+        str(Path(configured).expanduser())
+        if configured
+        else str(DEFAULT_DATA_PATH / "torrent-files")
+    )
 
 
 def default_qbit_url() -> str:
@@ -151,7 +164,6 @@ def is_qbit_configured(values: dict[str, Any]) -> bool:
     # WebUI address is the only universally required setting; the connection
     # test determines whether the selected authentication mode is accepted.
     return bool(url)
-
 
 
 DEFAULT_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:155.0) Gecko/20100101 Firefox/155.0"
@@ -199,16 +211,19 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "mt_rss_url_movie": os.environ.get("MT_RSS_URL_MOVIE", ""),
     "use_ipv6_download": os.environ.get("USE_IPV6_DOWNLOAD", "false").lower() == "true",
     "brush_enabled": os.environ.get("WEB_BRUSH_ENABLED", "true").lower() == "true",
-    "brush_check_tracker_status": os.environ.get("WEB_BRUSH_CHECK_TRACKER_STATUS", "false").lower() == "true",
+    "brush_check_tracker_status": os.environ.get("WEB_BRUSH_CHECK_TRACKER_STATUS", "false").lower()
+    == "true",
     "brush_candidate_reject_cache_minutes": int(
         os.environ.get("WEB_BRUSH_CANDIDATE_REJECT_CACHE_MINUTES", "480")
     ),
     "brush_incomplete_timeout_same_as_free_time": os.environ.get(
         "WEB_BRUSH_INCOMPLETE_TIMEOUT_SAME_AS_FREE_TIME", "true"
-    ).lower() == "true",
+    ).lower()
+    == "true",
     "brush_delete_unfinished_not_free": os.environ.get(
         "WEB_BRUSH_DELETE_UNFINISHED_NOT_FREE", "true"
-    ).lower() == "true",
+    ).lower()
+    == "true",
     "brush_interval_seconds": int(os.environ.get("WEB_BRUSH_INTERVAL_SECONDS", "240")),
     "brush_category": os.environ.get("QBIT_CATEGORY", "刷流"),
     "brush_tags": os.environ.get("QBIT_TAGS", "brush"),
@@ -221,7 +236,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "brush_incomplete_timeout_hours": int(
         os.environ.get("WEB_BRUSH_INCOMPLETE_TIMEOUT_HOURS", "8")
     ),
-    "brush_downloaders_to_seeders_ratio": float(os.environ.get("DOWNLOADERS_TO_SEEDERS_RATIO", "1.0")),
+    "brush_downloaders_to_seeders_ratio": float(
+        os.environ.get("DOWNLOADERS_TO_SEEDERS_RATIO", "1.0")
+    ),
     "brush_disk_space_limit_gb": float(os.environ.get("DISK_SPACE_LIMIT_GB", "60")),
     "brush_max_space_gb": float(os.environ.get("WEB_BRUSH_MAX_SPACE_GB", "100")),
     "brush_max_unfinished_downloads": int(os.environ.get("MAX_UNFINISHED_DOWNLOADS", "50")),
@@ -247,9 +264,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "brush_max_score_deletes_per_cycle": int(
         os.environ.get("WEB_BRUSH_MAX_SCORE_DELETES_PER_CYCLE", "5")
     ),
-    "brush_log_retention_days": int(
-        os.environ.get("WEB_BRUSH_LOG_RETENTION_DAYS", "30")
-    ),
+    "brush_log_retention_days": int(os.environ.get("WEB_BRUSH_LOG_RETENTION_DAYS", "30")),
     "magic_enabled": os.environ.get("WEB_MAGIC_ENABLED", "true").lower() == "true",
     "magic_target_bonus": int(os.environ.get("WEB_MAGIC_TARGET_BONUS", "42")),
     "magic_category": os.environ.get("WEB_MAGIC_CATEGORY", "刷魔"),
@@ -261,43 +276,76 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "magic_max_add_per_cycle": int(os.environ.get("WEB_MAGIC_MAX_ADD_PER_CYCLE", "10")),
     "magic_max_delete_per_cycle": int(os.environ.get("WEB_MAGIC_MAX_DELETE_PER_CYCLE", "5")),
     "magic_max_details_per_cycle": int(os.environ.get("WEB_MAGIC_MAX_DETAILS_PER_CYCLE", "5")),
-    "magic_max_site_snapshot_age_seconds": int(os.environ.get("WEB_MAGIC_MAX_SITE_SNAPSHOT_AGE", "600")),
+    "magic_max_site_snapshot_age_seconds": int(
+        os.environ.get("WEB_MAGIC_MAX_SITE_SNAPSHOT_AGE", "600")
+    ),
     "magic_transient_failure_retry_seconds": int(os.environ.get("WEB_MAGIC_RETRY_SECONDS", "300")),
-    "magic_candidate_failure_cooldown_seconds": int(os.environ.get("WEB_MAGIC_CANDIDATE_COOLDOWN", "86400")),
+    "magic_candidate_failure_cooldown_seconds": int(
+        os.environ.get("WEB_MAGIC_CANDIDATE_COOLDOWN", "86400")
+    ),
     "magic_stop_margin_bonus": float(os.environ.get("WEB_MAGIC_STOP_MARGIN", "0.5")),
     "magic_resume_gap_bonus": float(os.environ.get("WEB_MAGIC_RESUME_GAP", "1.0")),
     "magic_excess_pause_margin_bonus": float(os.environ.get("WEB_MAGIC_EXCESS_MARGIN", "1.0")),
     "magic_snapshot_interval_seconds": int(os.environ.get("WEB_MAGIC_SNAPSHOT_INTERVAL", "300")),
     "magic_candidate_refresh_seconds": int(os.environ.get("WEB_MAGIC_CANDIDATE_INTERVAL", "300")),
-    "magic_history_candidate_interval_seconds": int(os.environ.get("WEB_MAGIC_HISTORY_INTERVAL", "900")),
+    "magic_history_candidate_interval_seconds": int(
+        os.environ.get("WEB_MAGIC_HISTORY_INTERVAL", "900")
+    ),
     "magic_max_space_gb": float(os.environ.get("WEB_MAGIC_MAX_SPACE_GB", "150")),
     "magic_min_free_space_gb": float(os.environ.get("WEB_MAGIC_MIN_FREE_SPACE_GB", "60")),
-    "magic_replacement_enabled": os.environ.get("WEB_MAGIC_REPLACEMENT_ENABLED", "true").lower() == "true",
+    "magic_replacement_enabled": os.environ.get("WEB_MAGIC_REPLACEMENT_ENABLED", "true").lower()
+    == "true",
     "magic_replacement_reserve_gb": float(os.environ.get("WEB_MAGIC_REPLACEMENT_RESERVE_GB", "20")),
-    "magic_replacement_min_delta_b": float(os.environ.get("WEB_MAGIC_REPLACEMENT_MIN_DELTA_B", "0.05")),
-    "magic_replacement_min_density_gain": float(os.environ.get("WEB_MAGIC_REPLACEMENT_MIN_DENSITY_GAIN", "0.15")),
-    "magic_replacement_max_size_delta_gb": float(os.environ.get("WEB_MAGIC_REPLACEMENT_MAX_SIZE_DELTA_GB", "20")),
-    "magic_replacement_max_size_growth_ratio": float(os.environ.get("WEB_MAGIC_REPLACEMENT_MAX_SIZE_GROWTH_RATIO", "0.5")),
-    "magic_replacement_cooldown_hours": int(os.environ.get("WEB_MAGIC_REPLACEMENT_COOLDOWN_HOURS", "72")),
-    "magic_replacement_verify_snapshots": int(os.environ.get("WEB_MAGIC_REPLACEMENT_VERIFY_SNAPSHOTS", "1")),
-    "magic_replacement_verify_timeout_seconds": int(os.environ.get("WEB_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS", "600")),
+    "magic_replacement_min_delta_b": float(
+        os.environ.get("WEB_MAGIC_REPLACEMENT_MIN_DELTA_B", "0.05")
+    ),
+    "magic_replacement_min_density_gain": float(
+        os.environ.get("WEB_MAGIC_REPLACEMENT_MIN_DENSITY_GAIN", "0.15")
+    ),
+    "magic_replacement_max_size_delta_gb": float(
+        os.environ.get("WEB_MAGIC_REPLACEMENT_MAX_SIZE_DELTA_GB", "20")
+    ),
+    "magic_replacement_max_size_growth_ratio": float(
+        os.environ.get("WEB_MAGIC_REPLACEMENT_MAX_SIZE_GROWTH_RATIO", "0.5")
+    ),
+    "magic_replacement_cooldown_hours": int(
+        os.environ.get("WEB_MAGIC_REPLACEMENT_COOLDOWN_HOURS", "72")
+    ),
+    "magic_replacement_verify_snapshots": int(
+        os.environ.get("WEB_MAGIC_REPLACEMENT_VERIFY_SNAPSHOTS", "1")
+    ),
+    "magic_replacement_verify_timeout_seconds": int(
+        os.environ.get("WEB_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS", "600")
+    ),
     "common_max_total_tasks": int(os.environ.get("WEB_COMMON_MAX_TOTAL_TASKS", "500")),
-    "common_qbit_healthy_empty_confirmations": int(os.environ.get("WEB_COMMON_EMPTY_CONFIRMATIONS", "3")),
+    "common_qbit_healthy_empty_confirmations": int(
+        os.environ.get("WEB_COMMON_EMPTY_CONFIRMATIONS", "3")
+    ),
     "common_api_delay_min_seconds": float(os.environ.get("WEB_COMMON_API_DELAY_MIN", "5")),
     "common_api_delay_max_seconds": float(os.environ.get("WEB_COMMON_API_DELAY_MAX", "10")),
     "common_min_free_space_gb": float(os.environ.get("WEB_COMMON_MIN_FREE_SPACE_GB", "60")),
-    "common_save_path": os.environ.get("WEB_COMMON_SAVE_PATH", os.environ.get("QBIT_SAVE_PATH", "/downloads")),
+    "common_save_path": os.environ.get(
+        "WEB_COMMON_SAVE_PATH", os.environ.get("QBIT_SAVE_PATH", "/downloads")
+    ),
     "common_torrent_dir": os.environ.get("WEB_COMMON_TORRENT_DIR", default_brush_torrent_dir()),
     "common_free_remaining_hours": int(os.environ.get("WEB_COMMON_FREE_REMAINING_HOURS", "8")),
-    "common_incomplete_timeout_hours": int(os.environ.get("WEB_COMMON_INCOMPLETE_TIMEOUT_HOURS", "8")),
+    "common_incomplete_timeout_hours": int(
+        os.environ.get("WEB_COMMON_INCOMPLETE_TIMEOUT_HOURS", "8")
+    ),
     "common_incomplete_timeout_same_as_free_time": os.environ.get(
         "WEB_COMMON_INCOMPLETE_TIMEOUT_SAME_AS_FREE_TIME", "true"
-    ).lower() == "true",
+    ).lower()
+    == "true",
     "common_delete_unfinished_not_free": os.environ.get(
         "WEB_COMMON_DELETE_UNFINISHED_NOT_FREE", "true"
-    ).lower() == "true",
-    "common_stall_dl_timeout_minutes": int(os.environ.get("WEB_COMMON_STALL_DL_TIMEOUT_MINUTES", "10")),
-    "common_stall_dl_cooldown_hours": int(os.environ.get("WEB_COMMON_STALL_DL_COOLDOWN_HOURS", "8")),
+    ).lower()
+    == "true",
+    "common_stall_dl_timeout_minutes": int(
+        os.environ.get("WEB_COMMON_STALL_DL_TIMEOUT_MINUTES", "10")
+    ),
+    "common_stall_dl_cooldown_hours": int(
+        os.environ.get("WEB_COMMON_STALL_DL_COOLDOWN_HOURS", "8")
+    ),
     "common_log_retention_days": int(os.environ.get("WEB_COMMON_LOG_RETENTION_DAYS", "30")),
 }
 

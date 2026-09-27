@@ -9,9 +9,9 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 
 from ..errors import ApiError
-
-
 from .constants import SHANGHAI_TIMEZONE
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -39,9 +39,7 @@ def parse_datetime(value: Any) -> datetime | None:
 
 
 def parse_rss_items(xml_text: str) -> list[dict[str, Any]]:
-    xml_text = "".join(
-        char for char in xml_text if ord(char) in (9, 10, 13) or ord(char) >= 32
-    )
+    xml_text = "".join(char for char in xml_text if ord(char) in (9, 10, 13) or ord(char) >= 32)
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError as exc:
@@ -61,12 +59,12 @@ def parse_rss_items(xml_text: str) -> list[dict[str, Any]]:
                 size = int(enclosure.get("length", "-1"))
             except ValueError:
                 size = -1
-        items.append({
-            "id": match.group(1),
-            "title": (element.findtext("title") or "未知标题").strip(),
-            "publish_time": parse_datetime(pub_date),
-            "size": size,
-        })
+        items.append(
+            {
+                "id": match.group(1),
+                "title": (element.findtext("title") or "未知标题").strip(),
+                "publish_time": parse_datetime(pub_date),
+                "size": size,
+            }
+        )
     return items
-
-

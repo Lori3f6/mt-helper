@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-GIB = 1024 ** 3
+GIB = 1024**3
 
 DISCOUNT_FACTORS = {
     "FREE_2X": 2.0,
@@ -76,7 +76,9 @@ def rate(seeders: Any, leechers: Any, discount: Any, size_bytes: Any) -> float:
     if leechers <= 0:
         return 0.0
     base = 50 if seeders <= 1 else 30 if seeders <= 3 else 10
-    return round((base + leechers) * discount_factor(discount) * size_factor(size_bytes, leechers), 2)
+    return round(
+        (base + leechers) * discount_factor(discount) * size_factor(size_bytes, leechers), 2
+    )
 
 
 # 存量收益分的刻度：达到参照效率记 100 分，两倍记 200 分。

@@ -1,6 +1,7 @@
 """Brush policy constants."""
+
 import re
-from datetime import timezone, timedelta
+from datetime import timedelta, timezone
 
 SHANGHAI_TIMEZONE = timezone(timedelta(hours=8))
 ID_IN_NAME = re.compile(r"\[(\d+)\]")
@@ -27,5 +28,3 @@ EFFICIENCY_MIN_SAMPLE_TASKS = 3
 EVICT_REASON_PREFIX = "磁盘超限淘汰 "
 # Retry the original request three more times before skipping an RSS item.
 DETAIL_RETRY_COUNT = 3
-
-

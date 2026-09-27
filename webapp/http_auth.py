@@ -1,17 +1,23 @@
 """HTTP authentication endpoints and cookie/CSRF boundary."""
+
 from __future__ import annotations
 
 import ipaddress
 import json
 from http import HTTPStatus
 from http.cookies import SimpleCookie
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
-from .errors import WebAppError
+
 from .auth import (
-    AuthenticationFailed, LoginThrottled, _host_header_matches_origin,
-    SESSION_COOKIE, PREAUTH_COOKIE,
+    PREAUTH_COOKIE,
+    SESSION_COOKIE,
+    AuthenticationFailed,
+    LoginThrottled,
+    _host_header_matches_origin,
 )
-from typing import Any, TYPE_CHECKING
+from .errors import WebAppError
+
 if TYPE_CHECKING:
     from .server import WebRequestHandler
 
@@ -65,7 +71,9 @@ class AuthEndpoints:
                 self.request._event_auth_session_id = session_id
                 self.request._event_auth_api_key = api_key
             return True
-        self.request._send_json({"error": "需要登录或有效的 API key", "auth_required": True}, HTTPStatus.UNAUTHORIZED)
+        self.request._send_json(
+            {"error": "需要登录或有效的 API key", "auth_required": True}, HTTPStatus.UNAUTHORIZED
+        )
         return False
 
     def _require_session(self, *, is_write: bool = False) -> tuple[str, dict[str, Any]] | None:
@@ -83,13 +91,17 @@ class AuthEndpoints:
             origin_is_same_host=self._origin_matches_request(),
         )
         if not tokens or principal != "session":
-            self.request._send_json({"error": "需要已登录的浏览器会话", "auth_required": True}, HTTPStatus.UNAUTHORIZED)
+            self.request._send_json(
+                {"error": "需要已登录的浏览器会话", "auth_required": True}, HTTPStatus.UNAUTHORIZED
+            )
             return None
         return session_id, tokens
 
     def _set_session_cookies(self, session_id: str, tokens: dict[str, Any], origin: str) -> None:
         secure = urlsplit(origin).scheme == "https"
-        timeout = int(self.request.auth.public_settings(authenticated=True)["login_timeout_seconds"])
+        timeout = int(
+            self.request.auth.public_settings(authenticated=True)["login_timeout_seconds"]
+        )
         parts = ["Path=/", "HttpOnly", "SameSite=Strict"]
         event_parts = ["Path=/api/events", "HttpOnly", "SameSite=Strict"]
         if secure:
@@ -98,7 +110,9 @@ class AuthEndpoints:
         if timeout:
             parts.append(f"Max-Age={timeout}")
             event_parts.append(f"Max-Age={timeout}")
-        self.request.send_header("Set-Cookie", f"{SESSION_COOKIE}={session_id}; " + "; ".join(parts))
+        self.request.send_header(
+            "Set-Cookie", f"{SESSION_COOKIE}={session_id}; " + "; ".join(parts)
+        )
         self.request.send_header(
             "Set-Cookie",
             f"mt_helper_event_key={tokens['api_key']}; " + "; ".join(event_parts),
@@ -137,8 +151,7 @@ class AuthEndpoints:
             secure = urlsplit(origin).scheme == "https"
             cookie = (
                 f"{PREAUTH_COOKIE}={preauth_cookie}; Path=/api/auth/passkeys; "
-                "HttpOnly; SameSite=Strict; Max-Age="
-                + ("300" if preauth_cookie else "0")
+                "HttpOnly; SameSite=Strict; Max-Age=" + ("300" if preauth_cookie else "0")
             )
             if secure:
                 cookie += "; Secure"
@@ -176,12 +189,14 @@ class AuthEndpoints:
                 if tokens is None:
                     self.request._send_json({"enabled": True, "authenticated": False})
                     return
-                self.request._send_json({
-                    "enabled": True,
-                    "authenticated": True,
-                    **tokens,
-                    "settings": self.request.auth.public_settings(authenticated=True),
-                })
+                self.request._send_json(
+                    {
+                        "enabled": True,
+                        "authenticated": True,
+                        **tokens,
+                        "settings": self.request.auth.public_settings(authenticated=True),
+                    }
+                )
                 return
             if path == "/api/auth/settings":
                 if self.request.auth.enabled:
@@ -222,7 +237,9 @@ class AuthEndpoints:
             if path == "/api/auth/passkeys/login/options":
                 try:
                     preauth_id, options = self.request.auth.passkey_login_options(
-                        str(payload.get("username", "")), origin, str(self.request.client_address[0])
+                        str(payload.get("username", "")),
+                        origin,
+                        str(self.request.client_address[0]),
                     )
                 except LoginThrottled as exc:
                     self._send_login_throttled(exc)
@@ -250,10 +267,14 @@ class AuthEndpoints:
                         if self._require_session(is_write=True) is None:
                             return
                     elif not self._client_is_loopback():
-                        self.request._send_json({"error": "请从本机管理登录设置"}, HTTPStatus.UNAUTHORIZED)
+                        self.request._send_json(
+                            {"error": "请从本机管理登录设置"}, HTTPStatus.UNAUTHORIZED
+                        )
                         return
                 result = self.request.auth.configure(payload)
-                self._send_auth_json(result, origin=origin, clear_session=not result["settings"]["enabled"])
+                self._send_auth_json(
+                    result, origin=origin, clear_session=not result["settings"]["enabled"]
+                )
                 return
             if path == "/api/auth/logout":
                 session = self._require_session(is_write=True)
@@ -292,4 +313,3 @@ class AuthEndpoints:
             raise WebAppError("接口不存在", 404)
         except Exception as exc:
             self.request._send_exception(exc)
-

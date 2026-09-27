@@ -9,13 +9,12 @@ from contextlib import contextmanager
 from typing import Any
 
 from ..cancellation import BrushStopped, CancellationToken
-from ..settings_schema import is_qbit_configured
+from ..diagnostics import exception_diagnostics
 from ..drivers import MTeamClient, QBitClient
 from ..errors import WebAppError
-from ..diagnostics import exception_diagnostics
-
-
+from ..settings_schema import is_qbit_configured
 from .rss import utc_now
+
 
 class BrushRuntime:
     """Shared cancellation and progress state, independent of scheduling."""
@@ -69,8 +68,6 @@ class BrushRuntime:
         }
         self._next_brush_at: float | None = None
 
-
-
     @contextmanager
     def _http_cancellation_scope(self):
         current = getattr(self._http_cancellation_local, "token", None)
@@ -88,10 +85,8 @@ class BrushRuntime:
             with self._http_cancellation_lock:
                 self._active_http_cancellations.discard(token)
 
-
     def _current_http_cancellation(self) -> CancellationToken | None:
         return getattr(self._http_cancellation_local, "token", None)
-
 
     def _cancel_active_http(self) -> None:
         with self._http_cancellation_lock:
@@ -99,14 +94,11 @@ class BrushRuntime:
         for cancellation in cancellations:
             cancellation.cancel()
 
-
     def _qbit_client(self, values: dict[str, Any]) -> QBitClient:
         return self.qbit_factory(values, self._current_http_cancellation())
 
-
     def _mteam_client(self, values: dict[str, Any]) -> MTeamClient:
         return self.site_factory(values, self._current_http_cancellation())
-
 
     @staticmethod
     def missing_required_configuration(values: dict[str, Any]) -> list[str]:
@@ -120,7 +112,6 @@ class BrushRuntime:
             missing.insert(0, "qBittorrent WebUI 地址")
         return missing
 
-
     def _qbit_connection_failure(self, exc: Exception, context: str) -> WebAppError:
         diagnostic = exception_diagnostics(exc)
         message = (
@@ -133,7 +124,6 @@ class BrushRuntime:
         )
         return WebAppError(message, 502)
 
-
     def _clear_qbit_connection_error(self) -> None:
         with self._status_lock:
             previous = self._status.get("qbit_connection_error", "")
@@ -142,15 +132,16 @@ class BrushRuntime:
                 "qbit_connection_error_at": "",
             }
             if previous and self._status.get("last_error") == previous:
-                updates.update({
-                    "last_error": "",
-                    "last_error_at": "",
-                    "last_trace_id": "",
-                    "last_error_type": "",
-                    "last_traceback": "",
-                })
+                updates.update(
+                    {
+                        "last_error": "",
+                        "last_error_at": "",
+                        "last_trace_id": "",
+                        "last_error_type": "",
+                        "last_traceback": "",
+                    }
+                )
             self._status.update(updates)
-
 
     def status(self) -> dict[str, Any]:
         with self._status_lock:
@@ -166,22 +157,23 @@ class BrushRuntime:
         values = self.settings.load()
         enabled = bool(values.get("brush_enabled", False))
         scheduler_ready = enabled and self._configuration_complete(values)
-        result.update({
-            "enabled": enabled,
-            "interval_seconds": int(values.get("brush_interval_seconds", 120)),
-            "tracked_count": self.state.count(),
-            "scheduler_ready": scheduler_ready,
-            "missing_required_configuration": self.missing_required_configuration(values),
-            "qbit_connection_error": result.get("qbit_connection_error", ""),
-            "qbit_connection_error_at": result.get("qbit_connection_error_at", ""),
-            "next_run_in_seconds": (
-                max(0, int(next_brush_at - time.monotonic()))
-                if next_brush_at is not None and scheduler_ready and not cycle_running
-                else None
-            ),
-        })
+        result.update(
+            {
+                "enabled": enabled,
+                "interval_seconds": int(values.get("brush_interval_seconds", 120)),
+                "tracked_count": self.state.count(),
+                "scheduler_ready": scheduler_ready,
+                "missing_required_configuration": self.missing_required_configuration(values),
+                "qbit_connection_error": result.get("qbit_connection_error", ""),
+                "qbit_connection_error_at": result.get("qbit_connection_error_at", ""),
+                "next_run_in_seconds": (
+                    max(0, int(next_brush_at - time.monotonic()))
+                    if next_brush_at is not None and scheduler_ready and not cycle_running
+                    else None
+                ),
+            }
+        )
         return result
-
 
     def _set_progress(self, percent: float, label: str, activity: str = "cycle") -> None:
         self._set_status(
@@ -190,16 +182,13 @@ class BrushRuntime:
             progress_activity=activity,
         )
 
-
     @staticmethod
     def _configuration_complete(values: dict[str, Any]) -> bool:
         return not BrushRuntime.missing_required_configuration(values)
 
-
     def _set_next_brush_at(self, deadline: float | None) -> None:
         with self._status_lock:
             self._next_brush_at = deadline
-
 
     def _set_activity_active(self, activity: str, active: bool) -> None:
         with self._status_lock:
@@ -207,7 +196,6 @@ class BrushRuntime:
                 self._cycle_active = active
             elif activity == "retention":
                 self._retention_active = active
-
 
     def _record_background_error(
         self,
@@ -251,39 +239,45 @@ class BrushRuntime:
             except Exception:
                 pass  # Keep the scheduler alive even if notification storage is unavailable.
 
-
     def _set_status(self, **updates: Any) -> None:
         with self._status_lock:
             self._status.update(updates)
             activity = updates.get("progress_activity")
             if activity in self._activity_progress and any(
-                key in updates for key in (
-                    "progress_percent", "progress_label", "cycle_eta_seconds", "current_candidate",
+                key in updates
+                for key in (
+                    "progress_percent",
+                    "progress_label",
+                    "cycle_eta_seconds",
+                    "current_candidate",
                     "previous_candidate",
                 )
             ):
-                self._activity_progress[activity].update({
-                    key: updates[key]
-                    for key in (
-                        "progress_percent", "progress_label", "cycle_eta_seconds", "current_candidate",
-                        "previous_candidate",
-                    )
-                    if key in updates
-                })
-
+                self._activity_progress[activity].update(
+                    {
+                        key: updates[key]
+                        for key in (
+                            "progress_percent",
+                            "progress_label",
+                            "cycle_eta_seconds",
+                            "current_candidate",
+                            "previous_candidate",
+                        )
+                        if key in updates
+                    }
+                )
 
     def _check_stopped(self) -> None:
         cancellation = self._current_http_cancellation()
-        if self._stop.is_set() or self._cycle_stop.is_set() or (
-            cancellation is not None and cancellation.cancelled
+        if (
+            self._stop.is_set()
+            or self._cycle_stop.is_set()
+            or (cancellation is not None and cancellation.cancelled)
         ):
             raise BrushStopped()
-
 
     def _delay(self, minimum: float, maximum: float) -> None:
         delay = random.uniform(minimum, maximum)
         if delay > 0:
             if self._cycle_stop.wait(delay):
                 raise BrushStopped()
-
-

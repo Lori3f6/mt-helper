@@ -8,13 +8,17 @@ import time
 from datetime import UTC, datetime
 from typing import Any, Mapping
 
+from ..cancellation import CancellationToken
 from ..diagnostics import exception_diagnostics
 from ..magic_score import number
-
-
-from .constants import DEFAULT_MAGIC_SITE_INTERVAL_SECONDS, DEFAULT_MAGIC_CANDIDATE_INTERVAL_SECONDS, DEFAULT_MAGIC_HISTORY_INTERVAL_SECONDS, DEFAULT_MAGIC_REPLACEMENT_COOLDOWN_HOURS
+from .constants import (
+    DEFAULT_MAGIC_CANDIDATE_INTERVAL_SECONDS,
+    DEFAULT_MAGIC_HISTORY_INTERVAL_SECONDS,
+    DEFAULT_MAGIC_REPLACEMENT_COOLDOWN_HOURS,
+    DEFAULT_MAGIC_SITE_INTERVAL_SECONDS,
+)
 from .exceptions import MagicStopped
-from ..cancellation import CancellationToken
+
 
 class MagicRuntime:
     def __init__(self, settings, state, messages, qbit_factory, site_factory):
@@ -61,8 +65,6 @@ class MagicRuntime:
             "last_candidate_fetch_at": "",
         }
 
-
-
     def note_removed_hash(self, torrent_hash: str, values: Mapping[str, Any] | None = None) -> None:
         """Cool down a replacement candidate after its new task disappears."""
 
@@ -70,10 +72,16 @@ class MagicRuntime:
         if not normalized:
             return
         active_values = values or self.settings.load()
-        cooldown_hours = max(0, int(active_values.get(
-            "magic_replacement_cooldown_hours",
-            DEFAULT_MAGIC_REPLACEMENT_COOLDOWN_HOURS,
-        ) or 0))
+        cooldown_hours = max(
+            0,
+            int(
+                active_values.get(
+                    "magic_replacement_cooldown_hours",
+                    DEFAULT_MAGIC_REPLACEMENT_COOLDOWN_HOURS,
+                )
+                or 0
+            ),
+        )
         if cooldown_hours <= 0:
             return
         for replacement in self.state.replacement_rows(limit=500):
@@ -86,7 +94,6 @@ class MagicRuntime:
                 cooldown_hours,
                 "替换新任务已删除",
             )
-
 
     def _update_controller_state(
         self,
@@ -110,7 +117,6 @@ class MagicRuntime:
             self._controller_state = "HOLD"
         self._set_status(controller_state=self._controller_state)
 
-
     def _cycle_message(
         self,
         snapshot: dict[str, Any] | None,
@@ -131,27 +137,49 @@ class MagicRuntime:
             return "等待 M-Team 更新魔力值"
         return "检查完成，暂无任务变更"
 
-
     def _site_snapshot_due(self, values: dict[str, Any]) -> bool:
-        interval = max(60, int(values.get("magic_snapshot_interval_seconds", DEFAULT_MAGIC_SITE_INTERVAL_SECONDS) or DEFAULT_MAGIC_SITE_INTERVAL_SECONDS))
-        return self._last_site_fetch_monotonic <= 0 or time.monotonic() - self._last_site_fetch_monotonic >= interval
-
+        interval = max(
+            60,
+            int(
+                values.get("magic_snapshot_interval_seconds", DEFAULT_MAGIC_SITE_INTERVAL_SECONDS)
+                or DEFAULT_MAGIC_SITE_INTERVAL_SECONDS
+            ),
+        )
+        return (
+            self._last_site_fetch_monotonic <= 0
+            or time.monotonic() - self._last_site_fetch_monotonic >= interval
+        )
 
     def _candidate_refresh_due(self, values: dict[str, Any]) -> bool:
-        interval = max(60, int(values.get("magic_candidate_refresh_seconds", DEFAULT_MAGIC_CANDIDATE_INTERVAL_SECONDS) or DEFAULT_MAGIC_CANDIDATE_INTERVAL_SECONDS))
-        return self._last_candidate_fetch_monotonic <= 0 or time.monotonic() - self._last_candidate_fetch_monotonic >= interval
-
+        interval = max(
+            60,
+            int(
+                values.get(
+                    "magic_candidate_refresh_seconds", DEFAULT_MAGIC_CANDIDATE_INTERVAL_SECONDS
+                )
+                or DEFAULT_MAGIC_CANDIDATE_INTERVAL_SECONDS
+            ),
+        )
+        return (
+            self._last_candidate_fetch_monotonic <= 0
+            or time.monotonic() - self._last_candidate_fetch_monotonic >= interval
+        )
 
     def _candidate_history_due(self, values: dict[str, Any]) -> bool:
-        interval = max(60, int(values.get(
-            "magic_history_candidate_interval_seconds",
-            DEFAULT_MAGIC_HISTORY_INTERVAL_SECONDS,
-        ) or DEFAULT_MAGIC_HISTORY_INTERVAL_SECONDS))
+        interval = max(
+            60,
+            int(
+                values.get(
+                    "magic_history_candidate_interval_seconds",
+                    DEFAULT_MAGIC_HISTORY_INTERVAL_SECONDS,
+                )
+                or DEFAULT_MAGIC_HISTORY_INTERVAL_SECONDS
+            ),
+        )
         return (
             self._last_candidate_history_monotonic <= 0
             or time.monotonic() - self._last_candidate_history_monotonic >= interval
         )
-
 
     def _next_history_page(self, total_pages: int) -> int:
         available = [page for page in (2, 10, 25, 50) if page <= max(0, total_pages)]
@@ -161,25 +189,49 @@ class MagicRuntime:
         self._candidate_history_index += 1
         return page
 
-
     def _schedule_retry(self, values: dict[str, Any]) -> None:
         retry = max(0, int(values.get("magic_transient_failure_retry_seconds", 300) or 300))
         if retry <= 0:
             return
         self._last_site_fetch_monotonic = time.monotonic() - max(
             0,
-            int(values.get("magic_snapshot_interval_seconds", DEFAULT_MAGIC_SITE_INTERVAL_SECONDS) or DEFAULT_MAGIC_SITE_INTERVAL_SECONDS) - retry,
+            int(
+                values.get("magic_snapshot_interval_seconds", DEFAULT_MAGIC_SITE_INTERVAL_SECONDS)
+                or DEFAULT_MAGIC_SITE_INTERVAL_SECONDS
+            )
+            - retry,
         )
         self._last_candidate_fetch_monotonic = time.monotonic() - max(
             0,
-            int(values.get("magic_candidate_refresh_seconds", DEFAULT_MAGIC_CANDIDATE_INTERVAL_SECONDS) or DEFAULT_MAGIC_CANDIDATE_INTERVAL_SECONDS) - retry,
+            int(
+                values.get(
+                    "magic_candidate_refresh_seconds", DEFAULT_MAGIC_CANDIDATE_INTERVAL_SECONDS
+                )
+                or DEFAULT_MAGIC_CANDIDATE_INTERVAL_SECONDS
+            )
+            - retry,
         )
-
 
     def _api_call(self, values: dict[str, Any], method: Any, *args: Any, **kwargs: Any) -> Any:
         with self._api_lock:
-            minimum = max(0.0, float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0))
-            maximum = max(minimum, float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or minimum))
+            minimum = max(
+                0.0,
+                float(
+                    values.get(
+                        "common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)
+                    )
+                    or 0
+                ),
+            )
+            maximum = max(
+                minimum,
+                float(
+                    values.get(
+                        "common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)
+                    )
+                    or minimum
+                ),
+            )
             if self._last_api_request_at:
                 delay = random.uniform(minimum, maximum)
                 remaining = delay - (time.monotonic() - self._last_api_request_at)
@@ -190,7 +242,6 @@ class MagicRuntime:
             finally:
                 self._last_api_request_at = time.monotonic()
 
-
     def _wait_or_stop(self, seconds: float) -> None:
         end = time.monotonic() + max(0.0, seconds)
         while True:
@@ -200,11 +251,9 @@ class MagicRuntime:
             if self._stop.wait(min(0.5, remaining)):
                 raise MagicStopped()
 
-
     def _check_stopped(self) -> None:
         if self._stop.is_set():
             raise MagicStopped()
-
 
     def _record_error(
         self,
@@ -242,7 +291,6 @@ class MagicRuntime:
             except Exception:
                 pass  # Keep the background scheduler alive if message storage is unavailable.
 
-
     def _set_status(self, **updates: Any) -> None:
         with self._status_lock:
             previous_message = self._status.get("last_message", "")
@@ -259,5 +307,3 @@ class MagicRuntime:
                 )
             except Exception:
                 pass  # Notification storage must not interrupt the automation cycle.
-
-

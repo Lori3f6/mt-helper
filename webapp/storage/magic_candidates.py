@@ -1,14 +1,15 @@
 """Magic candidates persistence."""
+
 from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from typing import Any
 
 from .database import Repository, utc_now
-
 from .values import _json
+
 
 class MagicCandidates(Repository):
     def set_cooldown(
@@ -122,7 +123,9 @@ class MagicCandidates(Repository):
                 ),
             )
 
-    def update_candidate_failure(self, mteam_id: str, reason: str, cooldown_until_unix: float) -> None:
+    def update_candidate_failure(
+        self, mteam_id: str, reason: str, cooldown_until_unix: float
+    ) -> None:
         with self._lock, self._connection() as connection:
             connection.execute(
                 """
@@ -133,7 +136,9 @@ class MagicCandidates(Repository):
                 """,
                 (
                     str(reason),
-                    datetime.fromtimestamp(cooldown_until_unix, tz=UTC).isoformat(timespec="seconds"),
+                    datetime.fromtimestamp(cooldown_until_unix, tz=UTC).isoformat(
+                        timespec="seconds"
+                    ),
                     float(cooldown_until_unix),
                     utc_now(),
                     time.time(),
@@ -170,4 +175,3 @@ class MagicCandidates(Repository):
                 item["raw"] = {}
             result.append(item)
         return result
-

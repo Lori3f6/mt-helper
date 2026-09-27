@@ -1,16 +1,17 @@
 """Magic task ownership and reconciliation, with focused repositories."""
+
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .database import Database, Repository, utc_now
-
-from .magic_replacements import MagicReplacements
 from .magic_candidates import MagicCandidates
 from .magic_history import MagicHistory
+from .magic_replacements import MagicReplacements
+
 
 class MagicStateStore(Repository):
     def __init__(self, path: Path | str | None = None, *, database: Database | None = None) -> None:
@@ -21,7 +22,9 @@ class MagicStateStore(Repository):
 
     def _meta(self, key: str, default: str = "") -> str:
         with self._lock, self._connection() as connection:
-            row = connection.execute("SELECT value FROM magic_meta WHERE key = ?", (key,)).fetchone()
+            row = connection.execute(
+                "SELECT value FROM magic_meta WHERE key = ?", (key,)
+            ).fetchone()
             return str(row[0]) if row else default
 
     def _set_meta(self, key: str, value: Any) -> None:
@@ -36,9 +39,12 @@ class MagicStateStore(Repository):
 
     def rows(self) -> list[dict[str, Any]]:
         with self._lock, self._connection() as connection:
-            return [dict(row) for row in connection.execute(
-                "SELECT * FROM magic_torrents ORDER BY added_at DESC"
-            ).fetchall()]
+            return [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT * FROM magic_torrents ORDER BY added_at DESC"
+                ).fetchall()
+            ]
 
     def count(self) -> int:
         with self._lock, self._connection() as connection:
@@ -100,9 +106,24 @@ class MagicStateStore(Repository):
                     added_snapshot_seq = excluded.added_snapshot_seq
                 """,
                 (
-                    str(mteam_id), str(qbit_hash), name, category, tags, int(size_bytes),
-                    str(discount).upper(), free_end_at, mteam_created_at, seeders, leechers,
-                    candidate_a, density, now, now, now, reason, snapshot_seq,
+                    str(mteam_id),
+                    str(qbit_hash),
+                    name,
+                    category,
+                    tags,
+                    int(size_bytes),
+                    str(discount).upper(),
+                    free_end_at,
+                    mteam_created_at,
+                    seeders,
+                    leechers,
+                    candidate_a,
+                    density,
+                    now,
+                    now,
+                    now,
+                    reason,
+                    snapshot_seq,
                 ),
             )
 
@@ -128,11 +149,14 @@ class MagicStateStore(Repository):
         with self._lock, self._connection() as connection:
             records = connection.execute("SELECT * FROM magic_torrents").fetchall()
             for record in records:
-                task = by_hash.get(str(record["qbit_hash"]).lower()) if record["qbit_hash"] else None
+                task = (
+                    by_hash.get(str(record["qbit_hash"]).lower()) if record["qbit_hash"] else None
+                )
                 if task is None and not record["qbit_hash"] and tasks:
                     prefix = f"[{record['mteam_id']}]"
                     matches = [
-                        item for item in tasks
+                        item
+                        for item in tasks
                         if str(item.get("name", "")).startswith(prefix)
                         and str(item.get("name", "")) == str(record["name"])
                     ]
@@ -143,7 +167,9 @@ class MagicStateStore(Repository):
                     if tasks or empty_confirmed:
                         removed.append(dict(record))
                         if record["qbit_hash"]:
-                            self._mark_replacement_hash_missing(connection, str(record["qbit_hash"]))
+                            self._mark_replacement_hash_missing(
+                                connection, str(record["qbit_hash"])
+                            )
                         connection.execute(
                             "DELETE FROM magic_torrents WHERE mteam_id = ?", (record["mteam_id"],)
                         )
@@ -160,7 +186,11 @@ class MagicStateStore(Repository):
                 new_state = str(task.get("state", record["state"]) or "")
                 pause_source = old_pause_source
                 if self._is_paused_state(new_state):
-                    if old_pause_source not in {"target", "replacement", "manual"} and not self._is_paused_state(old_state):
+                    if old_pause_source not in {
+                        "target",
+                        "replacement",
+                        "manual",
+                    } and not self._is_paused_state(old_state):
                         pause_source = "manual"
                 elif old_pause_source in {"target", "replacement", "manual"}:
                     # qBittorrent 中的恢复动作视为用户确认，后续不自动代替用户暂停。
@@ -306,16 +336,130 @@ class MagicStateStore(Repository):
                     (utc_now(), torrent_hash),
                 )
 
-    def create_replacement(self, *, old_mteam_id: str, new_mteam_id: str, old_hash: str, new_hash: str, old_size_bytes: int, new_size_bytes: int, old_local_a: float, new_local_a: float, delta_a: float, old_density: float, new_density: float, density_gain_ratio: float, site_a_before: float | None, site_final_b_before: float | None, site_count_before: int | None, delta_b_formula: float | None, validate_after_unix: float, validation_min_snapshot_seq: int | None, validation_deadline_unix: float, action_id: str='') -> int:
-        return self.replacements.create_replacement(old_mteam_id=old_mteam_id, new_mteam_id=new_mteam_id, old_hash=old_hash, new_hash=new_hash, old_size_bytes=old_size_bytes, new_size_bytes=new_size_bytes, old_local_a=old_local_a, new_local_a=new_local_a, delta_a=delta_a, old_density=old_density, new_density=new_density, density_gain_ratio=density_gain_ratio, site_a_before=site_a_before, site_final_b_before=site_final_b_before, site_count_before=site_count_before, delta_b_formula=delta_b_formula, validate_after_unix=validate_after_unix, validation_min_snapshot_seq=validation_min_snapshot_seq, validation_deadline_unix=validation_deadline_unix, action_id=action_id)
+    def create_replacement(
+        self,
+        *,
+        old_mteam_id: str,
+        new_mteam_id: str,
+        old_hash: str,
+        new_hash: str,
+        old_size_bytes: int,
+        new_size_bytes: int,
+        old_local_a: float,
+        new_local_a: float,
+        delta_a: float,
+        old_density: float,
+        new_density: float,
+        density_gain_ratio: float,
+        site_a_before: float | None,
+        site_final_b_before: float | None,
+        site_count_before: int | None,
+        delta_b_formula: float | None,
+        validate_after_unix: float,
+        validation_min_snapshot_seq: int | None,
+        validation_deadline_unix: float,
+        action_id: str = "",
+    ) -> int:
+        return self.replacements.create_replacement(
+            old_mteam_id=old_mteam_id,
+            new_mteam_id=new_mteam_id,
+            old_hash=old_hash,
+            new_hash=new_hash,
+            old_size_bytes=old_size_bytes,
+            new_size_bytes=new_size_bytes,
+            old_local_a=old_local_a,
+            new_local_a=new_local_a,
+            delta_a=delta_a,
+            old_density=old_density,
+            new_density=new_density,
+            density_gain_ratio=density_gain_ratio,
+            site_a_before=site_a_before,
+            site_final_b_before=site_final_b_before,
+            site_count_before=site_count_before,
+            delta_b_formula=delta_b_formula,
+            validate_after_unix=validate_after_unix,
+            validation_min_snapshot_seq=validation_min_snapshot_seq,
+            validation_deadline_unix=validation_deadline_unix,
+            action_id=action_id,
+        )
 
-    def record_replacement_start(self, *, old_mteam_id: str, new_mteam_id: str, old_hash: str, new_hash: str, name: str, category: str, tags: str, size_bytes: int, discount: str, free_end_at: str, mteam_created_at: str, seeders: int | None, leechers: int | None, candidate_a: float, density: float, snapshot_seq: int | None, old_size_bytes: int, old_local_a: float, new_local_a: float, delta_a: float, old_density: float, new_density: float, density_gain_ratio: float, site_a_before: float | None, site_final_b_before: float | None, site_count_before: int | None, delta_b_formula: float | None, validate_after_unix: float, validation_min_snapshot_seq: int | None, validation_deadline_unix: float, reason: str, action_message: str) -> tuple[str, int]:
-        return self.replacements.record_replacement_start(old_mteam_id=old_mteam_id, new_mteam_id=new_mteam_id, old_hash=old_hash, new_hash=new_hash, name=name, category=category, tags=tags, size_bytes=size_bytes, discount=discount, free_end_at=free_end_at, mteam_created_at=mteam_created_at, seeders=seeders, leechers=leechers, candidate_a=candidate_a, density=density, snapshot_seq=snapshot_seq, old_size_bytes=old_size_bytes, old_local_a=old_local_a, new_local_a=new_local_a, delta_a=delta_a, old_density=old_density, new_density=new_density, density_gain_ratio=density_gain_ratio, site_a_before=site_a_before, site_final_b_before=site_final_b_before, site_count_before=site_count_before, delta_b_formula=delta_b_formula, validate_after_unix=validate_after_unix, validation_min_snapshot_seq=validation_min_snapshot_seq, validation_deadline_unix=validation_deadline_unix, reason=reason, action_message=action_message)
+    def record_replacement_start(
+        self,
+        *,
+        old_mteam_id: str,
+        new_mteam_id: str,
+        old_hash: str,
+        new_hash: str,
+        name: str,
+        category: str,
+        tags: str,
+        size_bytes: int,
+        discount: str,
+        free_end_at: str,
+        mteam_created_at: str,
+        seeders: int | None,
+        leechers: int | None,
+        candidate_a: float,
+        density: float,
+        snapshot_seq: int | None,
+        old_size_bytes: int,
+        old_local_a: float,
+        new_local_a: float,
+        delta_a: float,
+        old_density: float,
+        new_density: float,
+        density_gain_ratio: float,
+        site_a_before: float | None,
+        site_final_b_before: float | None,
+        site_count_before: int | None,
+        delta_b_formula: float | None,
+        validate_after_unix: float,
+        validation_min_snapshot_seq: int | None,
+        validation_deadline_unix: float,
+        reason: str,
+        action_message: str,
+    ) -> tuple[str, int]:
+        return self.replacements.record_replacement_start(
+            old_mteam_id=old_mteam_id,
+            new_mteam_id=new_mteam_id,
+            old_hash=old_hash,
+            new_hash=new_hash,
+            name=name,
+            category=category,
+            tags=tags,
+            size_bytes=size_bytes,
+            discount=discount,
+            free_end_at=free_end_at,
+            mteam_created_at=mteam_created_at,
+            seeders=seeders,
+            leechers=leechers,
+            candidate_a=candidate_a,
+            density=density,
+            snapshot_seq=snapshot_seq,
+            old_size_bytes=old_size_bytes,
+            old_local_a=old_local_a,
+            new_local_a=new_local_a,
+            delta_a=delta_a,
+            old_density=old_density,
+            new_density=new_density,
+            density_gain_ratio=density_gain_ratio,
+            site_a_before=site_a_before,
+            site_final_b_before=site_final_b_before,
+            site_count_before=site_count_before,
+            delta_b_formula=delta_b_formula,
+            validate_after_unix=validate_after_unix,
+            validation_min_snapshot_seq=validation_min_snapshot_seq,
+            validation_deadline_unix=validation_deadline_unix,
+            reason=reason,
+            action_message=action_message,
+        )
 
-    def replacement_rows(self, *, status: str | None=None, limit: int=100) -> list[dict[str, Any]]:
+    def replacement_rows(
+        self, *, status: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
         return self.replacements.replacement_rows(status=status, limit=limit)
 
-    def pending_replacements(self, limit: int=20) -> list[dict[str, Any]]:
+    def pending_replacements(self, limit: int = 20) -> list[dict[str, Any]]:
         return self.replacements.pending_replacements(limit)
 
     def active_replacement_for_new(self, mteam_id: str) -> dict[str, Any] | None:
@@ -327,31 +471,37 @@ class MagicStateStore(Repository):
     def update_replacement(self, replacement_id: int, **updates: Any) -> None:
         return self.replacements.update_replacement(replacement_id, **updates)
 
-    def _mark_replacement_hash_missing(self, connection: sqlite3.Connection, torrent_hash: str) -> None:
+    def _mark_replacement_hash_missing(
+        self, connection: sqlite3.Connection, torrent_hash: str
+    ) -> None:
         return self.replacements._mark_replacement_hash_missing(connection, torrent_hash)
 
-    def set_cooldown(self, mteam_id: str, cooldown_hours: int, reason: str, now_unix: float | None=None) -> None:
+    def set_cooldown(
+        self, mteam_id: str, cooldown_hours: int, reason: str, now_unix: float | None = None
+    ) -> None:
         return self.candidates.set_cooldown(mteam_id, cooldown_hours, reason, now_unix)
 
-    def is_in_cooldown(self, mteam_id: str, now_unix: float | None=None) -> bool:
+    def is_in_cooldown(self, mteam_id: str, now_unix: float | None = None) -> bool:
         return self.candidates.is_in_cooldown(mteam_id, now_unix)
 
-    def cooldown_map(self, now_unix: float | None=None) -> dict[str, dict[str, Any]]:
+    def cooldown_map(self, now_unix: float | None = None) -> dict[str, dict[str, Any]]:
         return self.candidates.cooldown_map(now_unix)
 
-    def purge_expired_cooldowns(self, now_unix: float | None=None) -> int:
+    def purge_expired_cooldowns(self, now_unix: float | None = None) -> int:
         return self.candidates.purge_expired_cooldowns(now_unix)
 
     def upsert_candidate(self, candidate: dict[str, Any]) -> None:
         return self.candidates.upsert_candidate(candidate)
 
-    def update_candidate_failure(self, mteam_id: str, reason: str, cooldown_until_unix: float) -> None:
+    def update_candidate_failure(
+        self, mteam_id: str, reason: str, cooldown_until_unix: float
+    ) -> None:
         return self.candidates.update_candidate_failure(mteam_id, reason, cooldown_until_unix)
 
-    def candidate_rows(self, limit: int=100) -> list[dict[str, Any]]:
+    def candidate_rows(self, limit: int = 100) -> list[dict[str, Any]]:
         return self.candidates.candidate_rows(limit)
 
-    def purge_history(self, retention_days: int, now_unix: float | None=None) -> dict[str, int]:
+    def purge_history(self, retention_days: int, now_unix: float | None = None) -> dict[str, int]:
         return self.history.purge_history(retention_days, now_unix)
 
     def record_metric(self, task: dict[str, Any], local_a: float | None) -> None:
@@ -363,24 +513,47 @@ class MagicStateStore(Repository):
     def latest_snapshot(self) -> dict[str, Any] | None:
         return self.history.latest_snapshot()
 
-    def snapshots(self, limit: int=20) -> list[dict[str, Any]]:
+    def snapshots(self, limit: int = 20) -> list[dict[str, Any]]:
         return self.history.snapshots(limit)
 
-    def record_action(self, *, action_type: str, snapshot_seq: int | None, qbit_hashes: list[str], estimated_delta_a: float, wait_until_unix: float | None, status: str, reason: str, message: str='') -> str:
-        return self.history.record_action(action_type=action_type, snapshot_seq=snapshot_seq, qbit_hashes=qbit_hashes, estimated_delta_a=estimated_delta_a, wait_until_unix=wait_until_unix, status=status, reason=reason, message=message)
+    def record_action(
+        self,
+        *,
+        action_type: str,
+        snapshot_seq: int | None,
+        qbit_hashes: list[str],
+        estimated_delta_a: float,
+        wait_until_unix: float | None,
+        status: str,
+        reason: str,
+        message: str = "",
+    ) -> str:
+        return self.history.record_action(
+            action_type=action_type,
+            snapshot_seq=snapshot_seq,
+            qbit_hashes=qbit_hashes,
+            estimated_delta_a=estimated_delta_a,
+            wait_until_unix=wait_until_unix,
+            status=status,
+            reason=reason,
+            message=message,
+        )
 
-    def recent_actions(self, limit: int=10) -> list[dict[str, Any]]:
+    def recent_actions(self, limit: int = 10) -> list[dict[str, Any]]:
         return self.history.recent_actions(limit)
 
-    def has_pending_action(self, action_type: str, reason_prefix: str='') -> bool:
+    def has_pending_action(self, action_type: str, reason_prefix: str = "") -> bool:
         return self.history.has_pending_action(action_type, reason_prefix)
 
-    def finish_pending_actions(self, action_type: str, reason_prefix: str='', status: str='observed') -> int:
+    def finish_pending_actions(
+        self, action_type: str, reason_prefix: str = "", status: str = "observed"
+    ) -> int:
         return self.history.finish_pending_actions(action_type, reason_prefix, status)
 
-    def update_action(self, action_id: str, *, status: str, message: str | None=None, reason: str | None=None) -> None:
+    def update_action(
+        self, action_id: str, *, status: str, message: str | None = None, reason: str | None = None
+    ) -> None:
         return self.history.update_action(action_id, status=status, message=message, reason=reason)
 
-    def metrics_for_hash(self, torrent_hash: str, since_unix: float=0) -> list[dict[str, Any]]:
+    def metrics_for_hash(self, torrent_hash: str, since_unix: float = 0) -> list[dict[str, Any]]:
         return self.history.metrics_for_hash(torrent_hash, since_unix)
-

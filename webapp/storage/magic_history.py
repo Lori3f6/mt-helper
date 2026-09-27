@@ -1,16 +1,17 @@
 """Magic history persistence."""
+
 from __future__ import annotations
 
 import json
 import sqlite3
 import time
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 from .database import Repository, utc_now
-
 from .values import _json, _optional_int
+
 
 class MagicHistory(Repository):
     def purge_history(self, retention_days: int, now_unix: float | None = None) -> dict[str, int]:
@@ -60,7 +61,9 @@ class MagicHistory(Repository):
 
     def record_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         with self._lock, self._connection() as connection:
-            row = connection.execute("SELECT COALESCE(MAX(snapshot_seq), 0) FROM magic_snapshots").fetchone()
+            row = connection.execute(
+                "SELECT COALESCE(MAX(snapshot_seq), 0) FROM magic_snapshots"
+            ).fetchone()
             sequence = int(row[0] or 0) + 1
             fetched_unix = float(snapshot.get("fetched_unix", time.time()))
             cursor = connection.execute(
@@ -130,7 +133,11 @@ class MagicHistory(Repository):
     ) -> str:
         action_id = uuid4().hex[:16]
         created_unix = time.time()
-        wait_until = datetime.fromtimestamp(wait_until_unix, tz=UTC).isoformat(timespec="seconds") if wait_until_unix else ""
+        wait_until = (
+            datetime.fromtimestamp(wait_until_unix, tz=UTC).isoformat(timespec="seconds")
+            if wait_until_unix
+            else ""
+        )
         with self._lock, self._connection() as connection:
             connection.execute(
                 """
@@ -251,4 +258,3 @@ class MagicHistory(Repository):
             except json.JSONDecodeError:
                 item[output_key] = {}
         return item
-

@@ -1,9 +1,11 @@
 """Persistent reannounce attempts and pending peer observations."""
+
 from __future__ import annotations
 
 from typing import Any
 
 from .database import Repository, utc_now
+
 
 class ReannounceStateStore(Repository):
     def auto_reannounce_states(self) -> dict[str, dict[str, Any]]:
@@ -36,8 +38,13 @@ class ReannounceStateStore(Repository):
                     updated_at = excluded.updated_at
                 """,
                 (
-                    str(torrent_hash).lower(), float(added_on), baseline_peers,
-                    max(0, int(attempts)), float(next_attempt_at), int(bool(stopped)), utc_now(),
+                    str(torrent_hash).lower(),
+                    float(added_on),
+                    baseline_peers,
+                    max(0, int(attempts)),
+                    float(next_attempt_at),
+                    int(bool(stopped)),
+                    utc_now(),
                 ),
             )
 
@@ -59,8 +66,12 @@ class ReannounceStateStore(Repository):
                 WHERE torrent_hash = ?
                 """,
                 (
-                    peer_count, max(1, int(attempt)), float(pending_since),
-                    str(task_name), utc_now(), str(torrent_hash).lower(),
+                    peer_count,
+                    max(1, int(attempt)),
+                    float(pending_since),
+                    str(task_name),
+                    utc_now(),
+                    str(torrent_hash).lower(),
                 ),
             )
 
@@ -92,4 +103,3 @@ class ReannounceStateStore(Repository):
                 "DELETE FROM brush_auto_reannounce WHERE torrent_hash = ?",
                 ((torrent_hash,) for torrent_hash in stale_hashes),
             )
-

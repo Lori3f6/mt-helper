@@ -1,12 +1,13 @@
 """Notification center repository, independent of brush and magic services."""
+
 from __future__ import annotations
 
 import time
 from typing import Any
 
 from .database import Repository
+from .message_records import _decode_message, _insert_message
 
-from .message_records import _insert_message, _decode_message
 
 class MessageStore(Repository):
     def record_message(
@@ -53,10 +54,12 @@ class MessageStore(Repository):
         where = "" if level == "all" else "WHERE severity = ?"
         params: tuple[Any, ...] = () if level == "all" else (level,)
         with self._lock, self._connection() as connection:
-            total = int(connection.execute(
-                f"SELECT COUNT(*) FROM messages {where}", params
-            ).fetchone()[0])
-            max_id = int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0])
+            total = int(
+                connection.execute(f"SELECT COUNT(*) FROM messages {where}", params).fetchone()[0]
+            )
+            max_id = int(
+                connection.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
+            )
             rows = connection.execute(
                 f"SELECT * FROM messages {where} ORDER BY occurred_unix DESC, id DESC LIMIT ? OFFSET ?",
                 (*params, page_size, (page - 1) * page_size),
@@ -73,7 +76,9 @@ class MessageStore(Repository):
 
     def message(self, message_id: int) -> dict[str, Any] | None:
         with self._lock, self._connection() as connection:
-            row = connection.execute("SELECT * FROM messages WHERE id = ?", (int(message_id),)).fetchone()
+            row = connection.execute(
+                "SELECT * FROM messages WHERE id = ?", (int(message_id),)
+            ).fetchone()
         return _decode_message(row, include_traceback=True) if row else None
 
     def messages_after(self, message_id: int, limit: int = 100) -> list[dict[str, Any]]:
@@ -87,7 +92,9 @@ class MessageStore(Repository):
 
     def latest_message_id(self) -> int:
         with self._lock, self._connection() as connection:
-            return int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0])
+            return int(
+                connection.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
+            )
 
     def purge(self, retention_days: float, now_unix: float | None = None) -> int:
         if retention_days <= 0:

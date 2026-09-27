@@ -2,58 +2,64 @@
 
 from __future__ import annotations
 
-from .settings_schema import resolve_database_path
-
-from .workers import worker_thread
-
-import json
-import os
-import random
-import re
-import sqlite3
 import threading
 import time
-import xml.etree.ElementTree as ET
-from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
-from pathlib import Path
 from typing import Any
 
-from .cancellation import BrushStopped, CancellationToken
-from .settings_schema import DEFAULT_BRUSH_DATABASE_PATH, is_qbit_configured
-from .formatting import format_bytes, format_discount, make_torrent_name
-from .settings import SettingsStore
-from .drivers import MTeamClient, QBitClient, find_added_task
-from .errors import ApiError, WebAppError
-from .brush_score import (
-    efficiency_reference,
-    efficiency_score,
-    rate as rate_torrent,
-    swarm_counts,
-    torrent_efficiency,
+from .brush_score import efficiency_reference as efficiency_reference
+from .brush_score import efficiency_score as efficiency_score
+from .brush_score import swarm_counts as swarm_counts
+from .brush_score import torrent_efficiency as torrent_efficiency
+from .brushing.constants import (
+    AUTO_REANNOUNCE_SCAN_INTERVAL_SECONDS as AUTO_REANNOUNCE_SCAN_INTERVAL_SECONDS,
 )
-from .diagnostics import exception_diagnostics
-
-
-from .storage.brush import BrushStateStore
-from .brushing.constants import (SHANGHAI_TIMEZONE, ID_IN_NAME, SCORE_REASON_PREFIX, NOT_FREE_REASON_PREFIX, FREE_DISCOUNTS, DISCOUNT_REFRESH_INTERVAL_SECONDS, DISCOUNT_REFRESH_BATCH_SIZE, RETENTION_INTERVAL_SECONDS, AUTO_REANNOUNCE_SCAN_INTERVAL_SECONDS, UPLOAD_RATE_WINDOW_SECONDS, EFFICIENCY_MIN_SAMPLE_TASKS, EVICT_REASON_PREFIX, DETAIL_RETRY_COUNT)
-from .brushing.rss import utc_now, parse_datetime, parse_rss_items
-from .brushing.runtime import BrushRuntime
-from .brushing.policy import BrushPolicy
+from .brushing.constants import DETAIL_RETRY_COUNT as DETAIL_RETRY_COUNT
+from .brushing.constants import DISCOUNT_REFRESH_BATCH_SIZE as DISCOUNT_REFRESH_BATCH_SIZE
+from .brushing.constants import DISCOUNT_REFRESH_INTERVAL_SECONDS, RETENTION_INTERVAL_SECONDS
+from .brushing.constants import EFFICIENCY_MIN_SAMPLE_TASKS as EFFICIENCY_MIN_SAMPLE_TASKS
+from .brushing.constants import EVICT_REASON_PREFIX as EVICT_REASON_PREFIX
+from .brushing.constants import FREE_DISCOUNTS as FREE_DISCOUNTS
+from .brushing.constants import ID_IN_NAME as ID_IN_NAME
+from .brushing.constants import NOT_FREE_REASON_PREFIX as NOT_FREE_REASON_PREFIX
+from .brushing.constants import SCORE_REASON_PREFIX as SCORE_REASON_PREFIX
+from .brushing.constants import SHANGHAI_TIMEZONE as SHANGHAI_TIMEZONE
+from .brushing.constants import UPLOAD_RATE_WINDOW_SECONDS as UPLOAD_RATE_WINDOW_SECONDS
 from .brushing.cycle import BrushCycle
-from .brushing.retention import BrushRetention
 from .brushing.discounts import DiscountRefresh
+from .brushing.policy import BrushPolicy
+from .brushing.retention import BrushRetention
+from .brushing.rss import parse_datetime as parse_datetime
+from .brushing.rss import parse_rss_items, utc_now
+from .brushing.runtime import BrushRuntime
+from .cancellation import BrushStopped, CancellationToken
+from .diagnostics import exception_diagnostics
+from .drivers import MTeamClient, QBitClient
+from .drivers import find_added_task as find_added_task
+from .errors import ApiError, WebAppError
+from .formatting import format_bytes as format_bytes
+from .formatting import format_discount as format_discount
+from .formatting import make_torrent_name as make_torrent_name
+from .settings import SettingsStore
+from .settings_schema import DEFAULT_BRUSH_DATABASE_PATH as DEFAULT_BRUSH_DATABASE_PATH
+from .settings_schema import is_qbit_configured, resolve_database_path
+from .storage.brush import BrushStateStore
+from .workers import worker_thread
+
 
 class BrushService:
     """Brush scheduling and service control; workers have explicit dependencies."""
 
     def __init__(self, settings: SettingsStore, *, state: BrushStateStore | None = None) -> None:
         self.settings = settings
-        self.state = state or BrushStateStore(resolve_database_path(getattr(settings, "path", None)))
-        self.runtime = BrushRuntime(settings, self.state,
+        self.state = state or BrushStateStore(
+            resolve_database_path(getattr(settings, "path", None))
+        )
+        self.runtime = BrushRuntime(
+            settings,
+            self.state,
             lambda values, cancellation: QBitClient(values, cancellation=cancellation),
-            lambda values, cancellation: MTeamClient(values, cancellation=cancellation))
+            lambda values, cancellation: MTeamClient(values, cancellation=cancellation),
+        )
         self.retention = BrushRetention(self.runtime)
         self.cycle = BrushCycle(self.runtime, self.retention, lambda xml: parse_rss_items(xml))
         self.discounts = DiscountRefresh(self.runtime)
@@ -72,10 +78,11 @@ class BrushService:
         self._stop.clear()
         self._cycle_stop.clear()
         self._thread = worker_thread("web-brush", self._run_loop, self._stop)
-        self._retention_thread = worker_thread("web-brush-retention", self._retention_loop, self._stop)
+        self._retention_thread = worker_thread(
+            "web-brush-retention", self._retention_loop, self._stop
+        )
         self._thread.start()
         self._retention_thread.start()
-
 
     def stop(self) -> None:
         self._stop.set()
@@ -87,10 +94,8 @@ class BrushService:
             if thread and thread.is_alive():
                 thread.join(timeout=5)
 
-
     def wake(self) -> None:
         self._wake.set()
-
 
     def set_enabled(self, enabled: bool) -> dict[str, Any]:
         was_enabled = bool(self.settings.load().get("brush_enabled", False))
@@ -115,7 +120,6 @@ class BrushService:
         self._wake.set()
         return {"message": "已停止刷流，正在中断当前请求并停止继续处理", "enabled": False}
 
-
     def start_brush(self) -> dict[str, Any]:
         values = self.settings.load()
         missing = self.missing_required_configuration(values)
@@ -134,7 +138,6 @@ class BrushService:
         self._clear_qbit_connection_error()
         return self.set_enabled(True)
 
-
     def logs(
         self,
         since_unix: float,
@@ -144,7 +147,6 @@ class BrushService:
     ) -> dict[str, Any]:
         self.state.purge_logs(retention_days)
         return self.state.logs(since_unix, page, page_size)
-
 
     def trigger(self) -> dict[str, Any]:
         if not self._run_lock.acquire(blocking=False):
@@ -235,7 +237,6 @@ class BrushService:
             self._set_activity_active("cycle", False)
             self._run_lock.release()
 
-
     def migrate_category(self, category: str) -> dict[str, Any]:
         category = category.strip()
         if not category:
@@ -248,20 +249,24 @@ class BrushService:
             qbit.login()
             tasks = qbit.tasks()
             self.state.reconcile(tasks)
-            tracked = {str(row["qbit_hash"]): row for row in self.state.rows() if row.get("qbit_hash")}
+            tracked = {
+                str(row["qbit_hash"]): row for row in self.state.rows() if row.get("qbit_hash")
+            }
             migrated = 0
             for torrent_hash in tracked:
                 qbit.set_category(torrent_hash, category)
                 self.state.update_category(torrent_hash, category)
                 migrated += 1
-            return {"message": f"已迁移 {migrated} 个刷流任务", "category": category, "count": migrated}
+            return {
+                "message": f"已迁移 {migrated} 个刷流任务",
+                "category": category,
+                "count": migrated,
+            }
         finally:
             self._run_lock.release()
 
-
     def tracked_hashes(self, tasks: list[dict[str, Any]]) -> set[str]:
         return self.state.reconcile(tasks)
-
 
     def record_map(self) -> dict[str, dict[str, Any]]:
         """已追踪的刷流任务记录，按 qBittorrent hash（小写）索引。"""
@@ -271,14 +276,11 @@ class BrushService:
             if row.get("qbit_hash")
         }
 
-
     def update_category(self, torrent_hash: str, category: str) -> None:
         self.state.update_category(torrent_hash, category)
 
-
     def remove_hash(self, torrent_hash: str) -> None:
         self.state.remove_hash(torrent_hash)
-
 
     def _run_loop(self) -> None:
         """刷流周期与优惠复查。这两件事都要走 M-Team API，放在同一个线程里。"""
@@ -320,7 +322,6 @@ class BrushService:
             self._wake.wait(wait_seconds)
             self._wake.clear()
 
-
     def _retention_loop(self) -> None:
         """保种检查独立成一个线程。
 
@@ -353,7 +354,6 @@ class BrushService:
             remaining = RETENTION_INTERVAL_SECONDS - (time.monotonic() - last_check_at)
             self._retention_wake.wait(max(1.0, remaining))
             self._retention_wake.clear()
-
 
     def _run_background_cycle(self) -> None:
         if not self._run_lock.acquire(blocking=False):
@@ -418,7 +418,6 @@ class BrushService:
                 self._set_activity_active("cycle", False)
             self._run_lock.release()
 
-
     def _run_background_retention(self, values: dict[str, Any]) -> None:
         if not self._retention_configured(values):
             return
@@ -476,7 +475,6 @@ class BrushService:
                 self._set_activity_active("retention", False)
             self._retention_lock.release()
 
-
     def _http_cancellation_scope(self):
         return self.runtime._http_cancellation_scope()
 
@@ -503,7 +501,7 @@ class BrushService:
     def status(self) -> dict[str, Any]:
         return self.runtime.status()
 
-    def _set_progress(self, percent: float, label: str, activity: str='cycle') -> None:
+    def _set_progress(self, percent: float, label: str, activity: str = "cycle") -> None:
         return self.runtime._set_progress(percent, label, activity)
 
     _configuration_complete = staticmethod(BrushRuntime._configuration_complete)
@@ -514,7 +512,9 @@ class BrushService:
     def _set_activity_active(self, activity: str, active: bool) -> None:
         return self.runtime._set_activity_active(activity, active)
 
-    def _record_background_error(self, exc: Exception, activity: str | None=None, *, record_message: bool=True) -> None:
+    def _record_background_error(
+        self, exc: Exception, activity: str | None = None, *, record_message: bool = True
+    ) -> None:
         return self.runtime._record_background_error(exc, activity, record_message=record_message)
 
     def _set_status(self, **updates: Any) -> None:
@@ -532,8 +532,19 @@ class BrushService:
     def _check_retention_inner(self, values: dict[str, Any]) -> dict[str, Any]:
         return self.retention._check_retention_inner(values)
 
-    def _evict_for_space(self, qbit: QBitClient, tasks: list[dict[str, Any]], brush_hashes: set[str], tracked_rows: dict[str, dict[str, Any]], brush_size: int, available: int, values: dict[str, Any]) -> tuple[int, int]:
-        return self.retention._evict_for_space(qbit, tasks, brush_hashes, tracked_rows, brush_size, available, values)
+    def _evict_for_space(
+        self,
+        qbit: QBitClient,
+        tasks: list[dict[str, Any]],
+        brush_hashes: set[str],
+        tracked_rows: dict[str, dict[str, Any]],
+        brush_size: int,
+        available: int,
+        values: dict[str, Any],
+    ) -> tuple[int, int]:
+        return self.retention._evict_for_space(
+            qbit, tasks, brush_hashes, tracked_rows, brush_size, available, values
+        )
 
     def _sync_only(self) -> None:
         return self.retention._sync_only()

@@ -1,5 +1,7 @@
 """Version 1 schema for brush tables; existing columns are preserved."""
+
 from .schema_utils import ensure_columns
+
 
 def initialize(connection):
     connection.execute(
@@ -176,4 +178,3 @@ def initialize(connection):
         ON brush_logs (occurred_unix, id)
         """
     )
-

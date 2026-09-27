@@ -1,9 +1,12 @@
 """Cancellation adapters for urllib connections and response streams."""
+
 from __future__ import annotations
+
 import http.client
 import socket
 import urllib.request
 from typing import Any
+
 from ..cancellation import CancellationToken
 
 
@@ -95,5 +98,6 @@ class _CancellableHTTPSHandler(urllib.request.HTTPSHandler):
         self.cancellation = cancellation
 
     def https_open(self, request: urllib.request.Request) -> Any:
-        return _CancellableHTTPHandler._open(self, request, http.client.HTTPSConnection, context=self._context)
-
+        return _CancellableHTTPHandler._open(
+            self, request, http.client.HTTPSConnection, context=self._context
+        )

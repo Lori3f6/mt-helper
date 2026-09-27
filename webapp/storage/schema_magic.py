@@ -1,5 +1,7 @@
 """Version 1 schema for magic tables; existing columns are preserved."""
+
 from .schema_utils import ensure_columns
+
 
 def initialize(connection):
     connection.execute(

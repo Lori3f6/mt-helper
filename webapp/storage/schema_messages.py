@@ -1,5 +1,6 @@
 """Notification center schema, shared by all application features."""
 
+
 def initialize(connection):
     connection.execute(
         """

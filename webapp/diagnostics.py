@@ -12,7 +12,10 @@ from uuid import uuid4
 def redact_diagnostics(value: str) -> str:
     """Remove credentials and signed RSS query values from diagnostics."""
     patterns = (
-        (r"(?i)(password|passwd|api[-_]?key|token|authorization)\s*[:=]\s*([^\s,;&]+)", r"\1=[REDACTED]"),
+        (
+            r"(?i)(password|passwd|api[-_]?key|token|authorization)\s*[:=]\s*([^\s,;&]+)",
+            r"\1=[REDACTED]",
+        ),
         (r"(?i)(sign|tkeys|uid)=[^&\s]+", r"\1=[REDACTED]"),
     )
     result = value

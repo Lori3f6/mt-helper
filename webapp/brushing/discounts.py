@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-from ..drivers.http_audit import request_scope
-
-
 from ..cancellation import BrushStopped
+from ..drivers.http_audit import request_scope
 from ..errors import ApiError
-
-
 from .constants import DISCOUNT_REFRESH_BATCH_SIZE
 from .rss import parse_datetime
 from .runtime import BrushRuntime
+
 
 class DiscountRefresh:
     def __init__(self, runtime: BrushRuntime):
@@ -22,7 +19,6 @@ class DiscountRefresh:
     def _run_discount_refresh(self) -> None:
         with self.runtime._http_cancellation_scope():
             self._run_discount_refresh_inner()
-
 
     @request_scope("brush.discount_refresh")
     def _run_discount_refresh_inner(self) -> None:
@@ -37,8 +33,14 @@ class DiscountRefresh:
             return
         values = self.settings.load()
         mt = self.runtime._mteam_client(values)
-        delay_min = float(values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3)) or 0)
-        delay_max = float(values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5)) or delay_min)
+        delay_min = float(
+            values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3))
+            or 0
+        )
+        delay_max = float(
+            values.get("common_api_delay_max_seconds", values.get("brush_api_request_delay_max", 5))
+            or delay_min
+        )
         for row in rows:
             mteam_id = str(row.get("mteam_id", "")).strip()
             if not mteam_id:
@@ -66,12 +68,10 @@ class DiscountRefresh:
                 else:
                     self.runtime._record_background_error(exc, activity="discount")
 
-
     @staticmethod
     def _is_torrent_not_found_error(exc: ApiError) -> bool:
         message = str(getattr(exc, "message", exc)).replace("種", "种")
         return "种子未找到" in message
-
 
     def _record_discount_warning(self, mteam_id: str, exc: ApiError) -> None:
         try:
@@ -86,5 +86,3 @@ class DiscountRefresh:
             )
         except Exception:
             pass  # Warnings must not interrupt the background refresh loop.
-
-

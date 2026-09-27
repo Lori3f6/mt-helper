@@ -1,9 +1,9 @@
 """SQLite value encoding."""
+
 from __future__ import annotations
 
 import json
 from typing import Any
-
 
 
 def _json(value: Any) -> str:
@@ -12,6 +12,7 @@ def _json(value: Any) -> str:
     except (TypeError, ValueError):
         return "{}"
 
+
 def _optional_int(value: Any) -> int | None:
     if value is None:
         return None
@@ -19,4 +20,3 @@ def _optional_int(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
-
