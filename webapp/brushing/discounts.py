@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..drivers.http_audit import request_scope
+
 
 from ..cancellation import BrushStopped
 from ..errors import ApiError
@@ -22,6 +24,7 @@ class DiscountRefresh:
             self._run_discount_refresh_inner()
 
 
+    @request_scope("brush.discount_refresh")
     def _run_discount_refresh_inner(self) -> None:
         """分批刷新刷流任务的优惠状态。
 

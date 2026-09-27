@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..drivers.http_audit import request_scope
+
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -18,6 +20,7 @@ class MagicSite:
         self.settings = runtime.settings
         self.state = runtime.state
 
+    @request_scope("magic.site_snapshot")
     def _fetch_site_snapshot(self, values: dict[str, Any]) -> dict[str, Any]:
         mt = self.runtime.site_factory(values)
         bonus_response = self.runtime._api_call(values, mt.get_magic_bonus)

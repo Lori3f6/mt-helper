@@ -199,7 +199,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             return self.session.request(
                 "GET",
                 url.strip(),
-                operation=f"mteam:{endpoint}",
+                operation="mteam:rss",
                 headers={
                     "x-api-key": self.api_key,
                     "Origin": self.web_origin,

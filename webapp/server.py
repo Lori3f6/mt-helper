@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import ipaddress
 import mimetypes
 import os
@@ -379,6 +380,7 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def main(argv=None) -> None:
     args = parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     if not 1 <= args.port <= 65535:
         raise SystemExit("端口必须在 1-65535 范围内")
     settings = SettingsStore()

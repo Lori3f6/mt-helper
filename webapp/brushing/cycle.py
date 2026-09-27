@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..drivers.http_audit import request_scope
+
 import json
 import os
 import re
@@ -37,6 +39,7 @@ class BrushCycle:
             return self._execute_cycle_inner()
 
 
+    @request_scope("brush.cycle")
     def _execute_cycle_inner(self) -> dict[str, Any]:
         values = self.settings.load()
         self.state.purge_logs(BrushPolicy._log_retention_days(values))

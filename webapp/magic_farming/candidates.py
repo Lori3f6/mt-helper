@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..drivers.http_audit import request_scope
+
 import math
 import time
 from datetime import UTC, datetime
@@ -24,6 +26,7 @@ class MagicCandidates:
         self.state = runtime.state
         self.budget = budget
 
+    @request_scope("magic.candidates")
     def _discover_candidates(self, values: dict[str, Any]) -> list[dict[str, Any]]:
         mt = self.runtime.site_factory(values)
         discounts = ["FREE"]
