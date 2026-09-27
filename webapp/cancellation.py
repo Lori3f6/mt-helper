@@ -7,8 +7,12 @@ from collections.abc import Callable
 from typing import Any
 
 
-class BrushStopped(Exception):
-    """The current brush operation was stopped by the user or service."""
+class OperationCancelled(Exception):
+    """An operation was stopped by the user or application lifecycle."""
+
+
+# Compatibility for existing integrations. All services use the same signal.
+BrushStopped = OperationCancelled
 
 
 class CancellationToken:

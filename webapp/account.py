@@ -5,16 +5,18 @@ import threading
 import time
 from typing import Any
 
+from .cancellation import CancellationToken, OperationCancelled
 from .errors import WebAppError
 from .settings_schema import is_mt_configured
 
 from .settings_schema import ACCOUNT_CACHE_INTERVAL_SECONDS, ACCOUNT_INFO_RETRY_COUNT, ACCOUNT_INFO_RETRY_DELAY_SECONDS
 
-class AccountRefreshStopped(Exception):
+class AccountRefreshStopped(OperationCancelled):
     pass
 
 class AccountService:
     def __init__(self, settings, site_driver, record_message, guard, notifier, snapshot_provider):
+        self.cancellation = CancellationToken()
         self.settings = settings
         self._site_driver = site_driver
         self.record_message = record_message
@@ -36,6 +38,7 @@ class AccountService:
     def start(self) -> None:
         if self._account_refresh_thread and self._account_refresh_thread.is_alive():
             return
+        self.cancellation = CancellationToken()
         self._account_refresh_stop.clear()
         self._account_refresh_thread = threading.Thread(
             target=self._refresh_account_info_loop,
@@ -47,6 +50,7 @@ class AccountService:
 
     def stop(self) -> None:
         self._account_refresh_stop.set()
+        self.cancellation.cancel()
         if self._account_refresh_thread and self._account_refresh_thread.is_alive():
             self._account_refresh_thread.join(timeout=2)
 
@@ -75,7 +79,7 @@ class AccountService:
         while not self._account_refresh_stop.is_set():
             try:
                 self._fetch_account_info()
-            except AccountRefreshStopped:
+            except OperationCancelled:
                 return
             except Exception as exc:
                 self._record_account_refresh_error(exc)
@@ -127,9 +131,11 @@ class AccountService:
                 for attempt in range(ACCOUNT_INFO_RETRY_COUNT + 1):
                     try:
                         if site is None:
-                            site = self._site_driver(values)
+                            site = self._site_driver(values, cancellation=self.cancellation)
                         result = site.get_account_status()
                         break
+                    except OperationCancelled:
+                        raise
                     except Exception:
                         if attempt >= ACCOUNT_INFO_RETRY_COUNT:
                             raise
@@ -190,7 +196,7 @@ class AccountService:
         values = self.settings.load()
         if not is_mt_configured(values):
             return {"items": []}
-        return {"items": self._site_driver(values).get_active_examinations()}
+        return {"items": self._site_driver(values, cancellation=self.cancellation).get_active_examinations()}
 
 
     def settings_changed(self, values, payload):

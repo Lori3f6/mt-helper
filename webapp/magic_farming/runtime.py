@@ -14,9 +14,11 @@ from ..magic_score import number
 
 from .constants import DEFAULT_MAGIC_SITE_INTERVAL_SECONDS, DEFAULT_MAGIC_CANDIDATE_INTERVAL_SECONDS, DEFAULT_MAGIC_HISTORY_INTERVAL_SECONDS, DEFAULT_MAGIC_REPLACEMENT_COOLDOWN_HOURS
 from .exceptions import MagicStopped
+from ..cancellation import CancellationToken
 
 class MagicRuntime:
     def __init__(self, settings, state, messages, qbit_factory, site_factory):
+        self.cancellation = CancellationToken()
         self.settings = settings
         self.state = state
         self.message_store = messages

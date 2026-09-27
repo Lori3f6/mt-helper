@@ -7,6 +7,8 @@ import json
 import ipaddress
 import mimetypes
 import os
+import signal
+import threading
 import time
 from http.cookies import SimpleCookie
 from http import HTTPStatus
@@ -16,6 +18,8 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .backend import WebAppError, WebBackend
+from .settings import SettingsStore
+from .process_lock import ProcessLease
 from .auth import (
     AuthManager,
     AuthenticationFailed,
@@ -721,32 +725,43 @@ class WebServer(ThreadingHTTPServer):
         return False
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="M-Team/qBittorrent 本地网页管理服务")
     parser.add_argument("--host", default=None, help="覆盖连接设置中的网页监听地址")
     parser.add_argument("--port", type=int, default=int(os.environ.get("WEB_PORT", "8765")))
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
-def main() -> None:
-    args = parse_args()
+def main(argv=None) -> None:
+    args = parse_args(argv)
     if not 1 <= args.port <= 65535:
         raise SystemExit("端口必须在 1-65535 范围内")
-    backend = WebBackend()
-    backend.start()
-    server: WebServer | None = None
-    try:
-        configured_host = str(backend.settings.load().get("web_host", "0.0.0.0")).strip() or "0.0.0.0"
-        host = args.host if args.host is not None else configured_host
-        server = WebServer((host, args.port), backend)
-        print(f"M-Team 网页管理服务已启动：http://{host}:{args.port}")
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\n网页管理服务已停止")
-    finally:
-        if server is not None:
-            server.server_close()
-        backend.stop()
+    settings = SettingsStore()
+    database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH") or settings.path.parent / "brush_state.sqlite3"
+    with ProcessLease(database_path):
+        backend = WebBackend(settings)
+        server = None
+        previous_sigterm = None
+        try:
+            configured_host = str(settings.load().get("web_host", "0.0.0.0")).strip() or "0.0.0.0"
+            host = args.host if args.host is not None else configured_host
+            # Bind before starting workers: a failed bind must never launch automation.
+            server = WebServer((host, args.port), backend)
+            if threading.current_thread() is threading.main_thread():
+                previous_sigterm = signal.getsignal(signal.SIGTERM)
+                signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())
+            backend.start()
+            print(f"M-Team 网页管理服务已启动：http://{host}:{args.port}", flush=True)
+            server.serve_forever(poll_interval=0.2)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            backend.stop()
+            if server is not None:
+                server.server_close()
+            if previous_sigterm is not None:
+                signal.signal(signal.SIGTERM, previous_sigterm)
+
 
 
 if __name__ == "__main__":

@@ -9,6 +9,10 @@ from pathlib import Path
 from typing import Any
 
 from .errors import WebAppError
+from .files import atomic_write_json
+
+_LOCKS_GUARD = threading.Lock()
+_LOCKS: dict[Path, Any] = {}
 from .settings_schema import (
     DEFAULT_SETTINGS_PATH, DEFAULT_SETTINGS, SECRET_KEYS, BOOLEAN_SETTINGS,
     INTEGER_SETTINGS, FLOAT_SETTINGS, COMMON_LEGACY_KEYS,
@@ -20,24 +24,34 @@ class SettingsStore:
     def __init__(self, path: Path | None = None) -> None:
         configured_path = os.environ.get("WEB_SETTINGS_PATH")
         self.path = Path(configured_path).expanduser() if configured_path else (path or DEFAULT_SETTINGS_PATH)
-        self._lock = threading.RLock()
+        with _LOCKS_GUARD:
+            self._lock = _LOCKS.setdefault(self.path.resolve(), threading.RLock())
+        self._cached = None
+        self._signature = None
 
     def load(self) -> dict[str, Any]:
         with self._lock:
+            try:
+                stat = self.path.stat()
+                signature = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+            except FileNotFoundError:
+                signature = None
+            if self._cached is not None and signature == self._signature:
+                return dict(self._cached)
             values = dict(DEFAULT_SETTINGS)
-            loaded: dict[str, Any] = {}
-            if self.path.exists():
+            loaded = {}
+            if signature is not None:
                 try:
-                    parsed = json.loads(self.path.read_text(encoding="utf-8"))
-                    loaded = parsed if isinstance(parsed, dict) else {}
-                    if isinstance(loaded, dict):
-                        values.update({key: value for key, value in loaded.items() if key in DEFAULT_SETTINGS})
-                except (OSError, json.JSONDecodeError):
-                    # Keep the service usable with defaults; the next save will
-                    # replace an invalid settings file.
-                    pass
+                    loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    raise WebAppError("设置文件无法读取，已保留原文件，请从备份恢复", 500) from exc
+                if not isinstance(loaded, dict):
+                    raise WebAppError("设置文件必须是 JSON 对象，已保留原文件", 500)
+                values.update({key: value for key, value in loaded.items() if key in DEFAULT_SETTINGS})
             self._apply_legacy_common_values(values, loaded)
-            return values
+            self._cached = values
+            self._signature = signature
+            return dict(values)
 
     @staticmethod
     def _apply_legacy_common_values(values: dict[str, Any], loaded: dict[str, Any]) -> None:
@@ -71,6 +85,10 @@ class SettingsStore:
         return values
 
     def update(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            return self._update_locked(payload)
+
+    def _update_locked(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise WebAppError("设置内容必须是 JSON 对象")
         values = self.load()
@@ -164,18 +182,5 @@ class SettingsStore:
 
     def _save(self, values: dict[str, Any]) -> None:
         with self._lock:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            temporary_path = self.path.with_name(f".{self.path.name}.tmp")
-            temporary_path.write_text(
-                json.dumps(values, ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
-            )
-            try:
-                temporary_path.chmod(0o600)
-                os.replace(temporary_path, self.path)
-                self.path.chmod(0o600)
-            finally:
-                if temporary_path.exists():
-                    temporary_path.unlink()
-
-
+            atomic_write_json(self.path, values)
+            self._cached = None

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Type
 
 from ..errors import WebAppError
+from ..cancellation import CancellationToken
 from .base import BTClient, MagicDriver, SiteDriver
 from .mteams import MTeamsDriver
 from .qbittorrent import QBittorrentDriver
@@ -23,11 +24,11 @@ class ClientFactory:
         cls._drivers[key] = driver
 
     @classmethod
-    def create(cls, settings: dict[str, Any], name: str = "qbittorrent") -> BTClient:
+    def create(cls, settings: dict[str, Any], name: str = "qbittorrent", *, cancellation: CancellationToken | None = None) -> BTClient:
         driver = cls._drivers.get(str(name).strip().lower())
         if driver is None:
             raise WebAppError(f"不支持的 BT 客户端：{name}")
-        return driver(settings)
+        return driver(settings, cancellation=cancellation) if cancellation is not None else driver(settings)
 
 
 class SiteFactory:
@@ -46,11 +47,11 @@ class SiteFactory:
         cls._drivers[key] = driver
 
     @classmethod
-    def create(cls, settings: dict[str, Any], name: str = "mteams") -> SiteDriver:
+    def create(cls, settings: dict[str, Any], name: str = "mteams", *, cancellation: CancellationToken | None = None) -> SiteDriver:
         driver = cls._drivers.get(str(name).strip().lower())
         if driver is None:
             raise WebAppError(f"不支持的站点驱动：{name}")
-        return driver(settings)
+        return driver(settings, cancellation=cancellation) if cancellation is not None else driver(settings)
 
 
 class MagicDriverFactory:
@@ -69,8 +70,8 @@ class MagicDriverFactory:
         cls._drivers[key] = driver
 
     @classmethod
-    def create(cls, settings: dict[str, Any], name: str = "mteams") -> MagicDriver:
+    def create(cls, settings: dict[str, Any], name: str = "mteams", *, cancellation: CancellationToken | None = None) -> MagicDriver:
         driver = cls._drivers.get(str(name).strip().lower())
         if driver is None:
             raise WebAppError(f"不支持的刷魔站点驱动：{name}")
-        return driver(settings)
+        return driver(settings, cancellation=cancellation) if cancellation is not None else driver(settings)

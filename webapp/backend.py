@@ -111,12 +111,12 @@ class WebBackend:
         return {"name": name, "value": str(self.settings.load().get(name, "") or "")}
 
 
-    def _bt_client(self, values: dict[str, Any] | None = None):
-        return ClientFactory.create(values or self.settings.load(), "qbittorrent")
+    def _bt_client(self, values: dict[str, Any] | None = None, *, cancellation=None):
+        return ClientFactory.create(values or self.settings.load(), "qbittorrent", cancellation=cancellation)
 
 
-    def _site_driver(self, values: dict[str, Any] | None = None):
-        return SiteFactory.create(values or self.settings.load(), "mteams")
+    def _site_driver(self, values: dict[str, Any] | None = None, *, cancellation=None):
+        return SiteFactory.create(values or self.settings.load(), "mteams", cancellation=cancellation)
 
 
     def brush_status(self) -> dict[str, Any]:

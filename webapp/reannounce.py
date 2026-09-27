@@ -4,12 +4,14 @@ import threading
 import time
 import random
 from typing import Any
+from .cancellation import CancellationToken, OperationCancelled
 from .settings_schema import is_qbit_configured
 
 AUTO_REANNOUNCE_SCAN_INTERVAL_SECONDS = 15
 
 class ReannounceService:
     def __init__(self, settings, state, messages, client_factory):
+        self.cancellation = CancellationToken()
         self.settings = settings
         self.state = state
         self.messages = messages
@@ -23,12 +25,14 @@ class ReannounceService:
     def start(self):
         if self._thread and self._thread.is_alive():
             return
+        self.cancellation = CancellationToken()
         self._stop.clear()
         self._thread = threading.Thread(target=self._auto_reannounce_loop, name="auto-reannounce", daemon=True)
         self._thread.start()
 
     def stop(self):
         self._stop.set()
+        self.cancellation.cancel()
         self.wake()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=5)
@@ -45,6 +49,8 @@ class ReannounceService:
                     self._run_auto_reannounce_scan(values)
                     self._reannounce_error_signature = ""
                     wait_seconds = AUTO_REANNOUNCE_SCAN_INTERVAL_SECONDS
+                except OperationCancelled:
+                    return
                 except Exception as exc:  # noqa: BLE001 - this worker must keep running
                     self._record_auto_reannounce_error(exc)
                     wait_seconds = 60
@@ -68,7 +74,7 @@ class ReannounceService:
         min_interval = max(15, int(values.get("common_auto_reannounce_interval_min_seconds", 90) or 90))
         max_interval = max(min_interval, int(values.get("common_auto_reannounce_interval_max_seconds", 150) or 150))
 
-        qbit = self.client_factory(values)
+        qbit = self.client_factory(values, cancellation=self.cancellation)
         qbit.login()
         tasks = qbit.tasks()
         active_hashes = {

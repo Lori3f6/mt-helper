@@ -1,4 +1,4 @@
 """Cancellation of a magic farming operation."""
+from ..cancellation import OperationCancelled as MagicStopped
 
-class MagicStopped(Exception):
-    pass
+__all__ = ["MagicStopped"]

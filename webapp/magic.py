@@ -37,6 +37,7 @@ from .magic_state import MagicStateStore
 
 from .magic_farming.constants import (ELIGIBLE_DISCOUNTS, TWO_X_DISCOUNTS, MAGIC_SYNC_INTERVAL_SECONDS, DEFAULT_MAGIC_SITE_INTERVAL_SECONDS, DEFAULT_MAGIC_CANDIDATE_INTERVAL_SECONDS, DEFAULT_MAGIC_CANDIDATE_CACHE_SECONDS, DEFAULT_MAGIC_HISTORY_INTERVAL_SECONDS, DEFAULT_MAX_TOTAL_TASKS, DEFAULT_MAGIC_MAX_SPACE_GB, DEFAULT_MAGIC_MIN_FREE_SPACE_GB, DEFAULT_MAGIC_MAX_DELETE_PER_CYCLE, DEFAULT_MAGIC_REPLACEMENT_RESERVE_GB, DEFAULT_MAGIC_REPLACEMENT_MIN_DELTA_B, DEFAULT_MAGIC_REPLACEMENT_MIN_DENSITY_GAIN, DEFAULT_MAGIC_REPLACEMENT_MAX_SIZE_DELTA_GB, DEFAULT_MAGIC_REPLACEMENT_MAX_SIZE_GROWTH_RATIO, DEFAULT_MAGIC_REPLACEMENT_COOLDOWN_HOURS, DEFAULT_MAGIC_REPLACEMENT_VERIFY_SNAPSHOTS, DEFAULT_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS, MAX_PUBLIC_MAGIC_CANDIDATES, MAX_USER_TORRENT_PAGES)
 from .magic_farming.exceptions import MagicStopped
+from .cancellation import CancellationToken
 from .magic_farming.data import MagicData
 from .magic_farming.policy import MagicPolicy
 from .magic_farming.budget import MagicBudget
@@ -60,8 +61,8 @@ class MagicService:
         self._thread = None
         self._run_lock = threading.Lock()
         self.runtime = MagicRuntime(settings, self.state, message_store,
-            lambda values: QBitClient(values),
-            lambda values: MagicDriverFactory.create(values, "mteams"))
+            lambda values: QBitClient(values, cancellation=self.runtime.cancellation),
+            lambda values: MagicDriverFactory.create(values, "mteams", cancellation=self.runtime.cancellation))
         self.budget = MagicBudget(self.runtime)
         self.site = MagicSite(self.runtime)
         self.candidates = MagicCandidates(self.runtime, self.budget)
@@ -73,6 +74,7 @@ class MagicService:
         with self.runtime._status_lock:
             if self._thread and self._thread.is_alive():
                 return
+            self.runtime.cancellation = CancellationToken()
             self.runtime._stop.clear()
             self.runtime._wake.clear()
             self._thread = threading.Thread(target=self._run_loop, name="web-magic", daemon=True)
@@ -82,6 +84,7 @@ class MagicService:
     def stop(self) -> None:
         thread = self._thread
         self.runtime._stop.set()
+        self.runtime.cancellation.cancel()
         self.runtime._wake.set()
         if thread and thread.is_alive():
             thread.join(timeout=8)
