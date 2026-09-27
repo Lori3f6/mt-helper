@@ -66,10 +66,10 @@ export function taskRow(task, table = "brush") {
     const score = isMagic ? task.local_a ?? task.magic_a_estimate : task.score;
     const scoreTitle = isMagic ? "按本地公式估算的单任务 A 贡献" : "与保种清理判定同一套算法，可据此设置最低收益分";
     const trafficCells = table === "brush"
-      ? `<td class="task-traffic"><strong>${escapeHtml(formatSpeed(task.upspeed))}</strong><small>${escapeHtml(formatBytes(task.uploaded))}</small></td>
-      <td class="task-traffic"><strong>${escapeHtml(formatSpeed(task.dlspeed))}</strong><small>${escapeHtml(formatBytes(task.downloaded))}</small></td>`
-      : `<td>${escapeHtml(formatSpeed(task.upspeed))}</td>
-      <td>${escapeHtml(formatSpeed(task.dlspeed))}</td>
+      ? `<td class="task-traffic"><strong><span class="speed-arrow up" aria-hidden="true">↑</span>${escapeHtml(formatSpeed(task.upspeed))}</strong><small>${escapeHtml(formatBytes(task.uploaded))}</small></td>
+      <td class="task-traffic"><strong><span class="speed-arrow down" aria-hidden="true">↓</span>${escapeHtml(formatSpeed(task.dlspeed))}</strong><small>${escapeHtml(formatBytes(task.downloaded))}</small></td>`
+      : `<td><span class="speed-arrow up" aria-hidden="true">↑</span>${escapeHtml(formatSpeed(task.upspeed))}</td>
+      <td><span class="speed-arrow down" aria-hidden="true">↓</span>${escapeHtml(formatSpeed(task.dlspeed))}</td>
       <td>${escapeHtml(formatBytes(task.uploaded))}</td>
       <td>${escapeHtml(formatBytes(task.downloaded))}</td>`;
     const selectionCell = table === "brush"
