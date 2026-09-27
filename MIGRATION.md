@@ -1,10 +1,12 @@
 # 升级到 0.4.0
 
+可直接执行的安装与升级步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
+
 ## 入口
 
 网页继续使用 `./start_web.sh`，统一入口是 `python -m webapp serve`。安装源码或 wheel 后可用 `mt-helper serve`。Python 最低版本为 3.11。
 
-`start_brush.sh`、`loop_brush.sh` 已停用，运行时提示迁移并退出（状态码 2）；重复的 `mteam/brush.py` 已移除。升级前请停止旧脚本，并删除相应 cron/systemd 定时项。0.4.0 的进程锁无法约束旧版本已经启动的进程。
+`start_brush.sh`、`loop_brush.sh` 已移除；重复的 `mteam/brush.py` 已移除。升级前请停止旧脚本，并删除相应 cron/systemd 定时项。0.4.0 的进程锁无法约束旧版本已经启动的进程。
 
 服务启动后使用网页或 CLI 控制刷流：
 
@@ -49,6 +51,10 @@ python -m webapp --data-dir /path/to/data backup --destination /path/to/new-back
 
 远程部署需要显式设置 `REMOTE_HOST`、`REMOTE_DIR`，并事先停止原服务。脚本通过新版本的备份代码生成数据库副本、保留数据目录，再安装文件；原 `webapp/` 保存在带时间戳的目录中。它不会重启服务。使用自定义数据路径的实例应自行备份、部署，脚本只管理目标目录的 `data/`。
 
-## 保留的独立工具
+升级时，目标目录残留的旧刷流入口、旧刷流/清理/reannounce 实现及已归档独立工具会移入 `retired_code_<时间>/`，不再保留在原入口位置。数据文件不受影响。
 
-`telegram/`、`mteam/rss_monitor.py`、`qbittorrent/` 与根目录 `reannounce.py` 仍是独立工具，不进入网页包，也不被网页服务导入。旧 cron 可以继续使用这些入口，但涉及相同下载任务的清理和 reannounce 应只选择一个执行者，避免规则冲突。
+## 旧工具归档
+
+新版已实现的旧任务清理和 reannounce 脚本已删除。Telegram Bot、RSS/新闻通知、限速、错误任务恢复和主机磁盘高级回收代码移入 `archive/legacy/`，不参与运行或发布。请移除指向旧路径的 cron/systemd 项。
+
+归档仅供后续迁移参考，计划见 [MILESTONES.md](MILESTONES.md)。

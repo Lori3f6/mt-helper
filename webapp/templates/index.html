@@ -400,7 +400,7 @@
         <fieldset>
           <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">目前支持 Seedbox 检测和账号信息读取失败推送；其他推送项尚未完成。</span></span></legend>
           <label class="check"><input name="bark_enabled" type="checkbox"> 启用 Bark 推送</label>
-          <label><span class="label-with-help">Bark API Key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改或清空 Key 后保存即可更新。</span></span></span>
+          <label><span class="label-with-help">Bark API Key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改或清空后，离开输入框即自动保存。</span></span></span>
             <span class="secret-control"><input name="bark_api_key" data-secret-name="bark_api_key" type="password" autocomplete="new-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
             <small class="field-help field-help-inline" id="bark-api-key-status">API Key 尚未设置</small>
           </label>
@@ -439,8 +439,8 @@
         </fieldset>
 
         <div class="form-actions">
-          <button class="button primary" type="submit">保存通用设置</button>
-          <span id="settings-status-common" class="settings-status test-result"></span>
+          <span id="settings-status-common" class="settings-status test-result" data-autosave-status role="status" aria-live="polite">更改后自动保存</span>
+          <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
     </section>
@@ -453,7 +453,7 @@
           </div>
         </div>
         <fieldset>
-          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址修改后需重启服务。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
+          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址和网段离开输入框后自动保存，监听地址需重启服务生效。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
           <label>监听地址<input name="web_host" type="text" form="connection-settings-form" placeholder="0.0.0.0"></label>
           <label>允许访问网段（CIDR）<input name="web_allowed_subnets" type="text" form="connection-settings-form"></label>
           <div class="auth-security-block">
@@ -472,8 +472,8 @@
                   <button class="button secondary small" id="auth-api-key-copy" type="button">复制</button>
                 </div>
                 <div class="test-line">
-                  <button class="button primary" type="submit">保存登录设置</button>
-                  <span id="auth-settings-status" class="test-result"></span>
+                  <span id="auth-settings-status" class="settings-status test-result" data-autosave-status role="status" aria-live="polite">更改后自动保存</span>
+                  <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
                 </div>
               </fieldset>
             </form>
@@ -511,7 +511,7 @@
         </fieldset>
 
         <fieldset>
-          <legend>M-Team <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">API key 显示为掩码；点眼睛查看或编辑，清空后保存会删除。</span></span></legend>
+          <legend>M-Team <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">API key 显示为掩码；点眼睛查看或编辑，清空后离开输入框会自动删除。</span></span></legend>
           <div class="grid two">
             <label>API 地址<input name="mt_host" type="url" placeholder="https://api.m-team.cc"></label>
             <label>API key<span class="secret-control"><input name="mt_api_key" data-secret-name="mt_api_key" type="password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
@@ -528,8 +528,8 @@
         </fieldset>
 
         <div class="form-actions">
-          <button class="button primary" type="submit">保存连接设置</button>
-          <span id="settings-status-connection" class="settings-status test-result"></span>
+          <span id="settings-status-connection" class="settings-status test-result" data-autosave-status role="status" aria-live="polite">更改后自动保存</span>
+          <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
 
@@ -587,8 +587,8 @@
         </fieldset>
 
         <div class="form-actions">
-          <button class="button primary" type="submit">保存刷流设置</button>
-          <span id="settings-status-brush" class="settings-status test-result"></span>
+          <span id="settings-status-brush" class="settings-status test-result" data-autosave-status role="status" aria-live="polite">更改后自动保存</span>
+          <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
     </section>
@@ -664,8 +664,8 @@
         </fieldset>
 
         <div class="form-actions">
-          <button class="button primary" type="submit">保存刷魔设置</button>
-          <span id="settings-status-magic" class="settings-status test-result"></span>
+          <span id="settings-status-magic" class="settings-status test-result" data-autosave-status role="status" aria-live="polite">更改后自动保存</span>
+          <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
     </section>

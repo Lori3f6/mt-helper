@@ -62,6 +62,23 @@ with ProcessLease(os.environ["WEB_BRUSH_DATABASE_PATH"]):
         (target / "webapp").rename(previous)
     shutil.copytree(release / "webapp", target / "webapp",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    # Remove retired entry points left by upgrades from older archives. Preserve
+    # the exact files for rollback without leaving runnable scripts at old paths.
+    retired = target / f"retired_code_{stamp}"
+    for relative in ("start_brush.sh", "loop_brush.sh", "mteam/brush.py",
+                     "telegram/mt_helper_bak.py", "reannounce.py",
+                     "qbittorrent/tasks_cleanup.py", "qbittorrent/run_tasks_cleanup.sh",
+                     "telegram/mt_helper.py", "telegram/daily_news_dayu.py",
+                     "mteam/rss_monitor.py", "qbittorrent/speeds_set_download.py",
+                     "qbittorrent/speeds_set_upload.py", "qbittorrent/speeds_set_manual.py",
+                     "qbittorrent/qbit_error_autostart.py",
+                     "qbittorrent/qbittorrent_space_reclaimer.py", "requirements.txt"):
+        source = target / relative
+        if source.is_file() and source.resolve().is_relative_to(target):
+            retired.mkdir(mode=0o700, exist_ok=True)
+            destination = retired / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(destination)
     (target / "start_web.sh").chmod(0o755)
 PY
 REMOTE

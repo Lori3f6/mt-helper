@@ -51,7 +51,7 @@ flowchart TD
 
 服务通过构造参数接收存储、驱动工厂或回调；业务模块不导入 `backend.py` 或 HTTP 路由。调度器组合工作对象，不使用继承或动态属性转发拼接功能。`BrushRuntime`、`MagicRuntime` 只共享所属功能的状态、取消、进度和驱动依赖，不反向引用调度器。
 
-`backend.py`、`brush.py`、`magic.py` 和 `magic_state.py` 保留部分旧名称与显式转发方法，减少现有调用方的迁移成本。新增代码应直接导入实际负责该功能的模块。
+`backend.py`、`brush.py` 和 `magic.py` 保留部分旧名称与显式转发方法，减少现有调用方的迁移成本。新增代码应直接导入实际负责该功能的模块。
 
 ## 状态与并发
 
@@ -59,7 +59,7 @@ flowchart TD
 - 通知中心使用独立 `MessageStore`；刷魔不再依赖刷流状态对象。
 - 网页读取任务不会对账、认领或删除任务。所属调度器负责改变其管理的任务状态。
 - 同一数据库使用文件锁限制一个服务进程。CLI 通过 HTTP 操作现有服务，不再启动另一套循环。
-- 设置按文件状态缓存，同路径的更新共享锁，并采用临时文件、fsync 和原子替换，减少重复读取和部分写入。
+- 设置按文件状态缓存，同路径的更新共享锁，并采用临时文件、fsync 和原子替换；仅值实际变化时写盘，后台仅应用相关变更，避免自动保存反复触发启停。
 - qBittorrent 任务查询有 2 秒缓存，并发读取复用同一轮请求；用户操作后失效，返回副本避免调用方修改缓存。
 - 关闭服务会发送取消信号、唤醒等待并等待工作线程退出；取消可中断已连接的 urllib 读操作。系统 DNS 解析等底层阻塞仍受操作系统行为限制。
 
@@ -69,21 +69,15 @@ flowchart TD
 
 `state.js` 保存共享页面状态；`api.js` 只处理请求，通过回调通知认证过期及错误，不反向导入 UI 功能。事件绑定集中在 `events.js`，纯格式化在 `format.js`，排序函数继续由 `task-sort.js` 提供。模块依赖应保持无环。样式位于 `static/app.css`。
 
+`autosave.js` 统一管理设置草稿、输入防抖、串行保存和失败重试；`settings.js` 提交变更字段，`auth.js` 负责登录设置的整组校验及会话衔接。仅清除服务器已确认的输入版本，防止较早响应覆盖连续编辑；凭据、监听地址及网段离开输入框后提交，草稿仅保存在当前页面内存中。
+
 ## 分发与可选工具
 
 `pyproject.toml` 只发布 `webapp` 包及网页资源，Python 要求 3.11+；`requirements-web.txt` 与包元数据固定同一 WebAuthn 版本。`build_web_release.sh` 提供无需安装包的 tar 分发。两种方式都使用 `VERSION` / 安装包元数据读取版本。
 
-以下工具保留原路径，避免破坏现有 cron，但不进入网页包、发布包或网页运行依赖：
+未迁移功能的参考实现统一放在 `archive/legacy/`，包括 Telegram Bot、RSS/新闻通知、限速、错误任务恢复和主机磁盘高级回收。归档保留原依赖清单和空间回收用例，不被网页包、发布包或当前测试目录引用。
 
-| 路径 | 独立用途 |
-| --- | --- |
-| `telegram/mt_helper.py` | Telegram Bot。 |
-| `telegram/daily_news_dayu.py` | 新闻推送。 |
-| `mteam/rss_monitor.py` | RSS 通知。 |
-| `qbittorrent/` | 清理、空间回收、限速及错误任务恢复。 |
-| 根目录 `reannounce.py` | 独立 reannounce 脚本。 |
-
-这些工具使用根目录 `requirements.txt`。网页服务不依赖或导入它们；新功能应在网页应用的服务与驱动中实现，避免继续复制一套刷流引擎。旧入口及数据迁移见 [MIGRATION.md](MIGRATION.md)。
+旧的任务清理循环和根目录 reannounce 脚本已删除，对应能力由刷流/刷魔保种模块与自动 reannounce 服务负责。旧规则并不与新版逐项相同，后续以新版任务归属和设置为准。归档索引见 [archive/README.md](archive/README.md)，迁移计划见 [MILESTONES.md](MILESTONES.md)。
 
 
 ## 开发约定

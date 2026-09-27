@@ -7,7 +7,7 @@ import { $ } from "./modules/dom.js";
 import { bindEvents } from "./modules/events.js";
 import { loadMagicStatus } from "./modules/magic.js";
 import { notifyErrorToast, showErrorToast } from "./modules/messages.js";
-import { fillSettings } from "./modules/settings.js";
+import { loadSettings } from "./modules/settings.js";
 import { appAccessGranted, state } from "./modules/state.js";
 import { connectStatusEvents, disconnectStatusEvents } from "./modules/streams.js";
 import { loadQbitFreeSpace, loadTasks } from "./modules/tasks.js";
@@ -19,8 +19,7 @@ export async function ensureAppStarted() {
   connectStatusEvents();
   window.setInterval(renderBrushCountdown, 1000);
   try {
-    state.settings = await requestJson("/api/settings");
-    fillSettings(state.settings);
+    await loadSettings();
   } catch (error) {
     notifyErrorToast(error);
   }

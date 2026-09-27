@@ -1,10 +1,8 @@
 import { requestJson } from "./api.js";
-import { loadBrushStatus } from "./brush.js";
-import { loadCategories } from "./catalog.js";
-import { $, setTestResult, showToast } from "./dom.js";
-import { loadMagicStatus } from "./magic.js";
+import { autoSaveFor, bindAutoSave } from "./autosave.js";
+import { $, setTestResult } from "./dom.js";
 import { errorText, notifyErrorToast } from "./messages.js";
-import { state } from "./state.js";
+import { appAccessGranted, state } from "./state.js";
 
 export const CONNECTION_SETTING_FIELDS = [
   "web_host", "web_allowed_subnets", "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
@@ -58,6 +56,21 @@ export const PERCENT_SETTING_FIELDS = new Set([
   "magic_replacement_max_size_growth_ratio",
 ]);
 
+const SETTINGS_FORMS = ["connection-settings-form", "common-settings-form", "brush-settings-form", "magic-settings-form"];
+let settingsLoad = null;
+
+export async function loadSettings() {
+  if (settingsLoad) return settingsLoad;
+  settingsLoad = requestJson("/api/settings", { notifyErrors: false }).then((data) => {
+    state.settings = data;
+    fillSettings(data);
+  }).catch((error) => {
+    for (const id of SETTINGS_FORMS) autoSaveFor($(`#${id}`))?.loadFailed(error.message);
+    throw error;
+  }).finally(() => { settingsLoad = null; });
+  return settingsLoad;
+}
+
 export function readSettingsForm(formId) {
   const form = $(`#${formId}`);
   const fields = formId === "connection-settings-form"
@@ -70,7 +83,7 @@ export function readSettingsForm(formId) {
   const values = {};
   for (const name of fields) {
     const field = form.elements.namedItem(name);
-    if (field.dataset.secretName && field.dataset.secretTouched !== "true") continue;
+    if (!field || field.disabled || (field.dataset.secretName && field.dataset.secretTouched !== "true")) continue;
     if (field.type === "checkbox") values[name] = field.checked;
     else if (PERCENT_SETTING_FIELDS.has(name)) values[name] = Number(field.value) / 100;
     else values[name] = field.type === "password" ? field.value : field.value.trim();
@@ -92,22 +105,14 @@ export function fillSettings(data) {
     if (!form) continue;
     for (const name of fields) {
       const field = form.elements.namedItem(name);
-      if (!field) continue;
+      if (!field || autoSaveFor(form)?.isDirty(name)) continue;
       if (data[name] === undefined) continue;
       if (field.type === "checkbox") field.checked = data[name] === true;
       else if (PERCENT_SETTING_FIELDS.has(name)) field.value = Number(data[name] ?? 0) * 100;
       else field.value = data[name] ?? "";
     }
   }
-  connectionForm.elements.namedItem("qbit_verify_cert").checked = data.qbit_verify_cert !== false;
-  connectionForm.elements.namedItem("use_ipv6_download").checked = data.use_ipv6_download === true;
-  brushForm.elements.namedItem("brush_enabled").checked = data.brush_enabled === true;
-  if (commonForm) {
-    commonForm.elements.namedItem("common_incomplete_timeout_same_as_free_time").checked = data.common_incomplete_timeout_same_as_free_time !== false;
-    commonForm.elements.namedItem("common_delete_unfinished_not_free").checked = data.common_delete_unfinished_not_free !== false;
-  }
   if (magicForm) {
-    magicForm.elements.namedItem("magic_enabled").checked = data.magic_enabled === true;
     const target = magicForm.elements.namedItem("magic_target_bonus");
     const output = $("#magic-target-output");
     if (target && output) output.textContent = target.value;
@@ -119,10 +124,11 @@ export function fillSettings(data) {
       const configured = status[field.dataset.secretName] === true;
       field.dataset.hasSavedSecret = String(configured);
       field.placeholder = configured ? "********" : "未设置";
-      field.dataset.secretTouched = "false";
+      if (!autoSaveFor(form)?.isDirty(field.name)) field.dataset.secretTouched = "false";
     });
   }
   $("#bark-api-key-status").textContent = status.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
+  for (const form of [connectionForm, commonForm, brushForm, magicForm]) autoSaveFor(form)?.initialize();
 }
 
 export function syncIncompleteTimeoutField() {
@@ -142,7 +148,7 @@ export async function toggleSecretField(button) {
       try {
         const query = new URLSearchParams({ name: input.dataset.secretName });
         const result = await requestJson(`/api/settings/secrets?${query}`);
-        input.value = result.value || "";
+        if (input.dataset.secretTouched !== "true") input.value = result.value || "";
       } catch (error) {
         notifyErrorToast(error);
         return;
@@ -170,34 +176,52 @@ export function hideSecretField(input) {
   }
 }
 
-export async function saveSettings(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const status = form.querySelector(".settings-status");
-  status.textContent = "正在保存…";
-  status.className = "settings-status test-result";
-  try {
-    state.settings = await requestJson("/api/settings", {
-      method: "POST",
-      body: JSON.stringify(readSettingsForm(form.id)),
+export function bindSettingsAutoSave() {
+  for (const id of SETTINGS_FORMS) {
+    const form = $(`#${id}`);
+    bindAutoSave(form, {
+      ready: appAccessGranted,
+      load: loadSettings,
+      blurFields: ["web_host", "web_allowed_subnets"],
+      read: () => readSettingsForm(id),
+      validate: validateSettings,
+      save: (payload) => requestJson("/api/settings", {
+        method: "POST", body: JSON.stringify(payload), notifyErrors: false,
+      }),
+      onSaved(data, { submitted, isCurrent }) {
+        state.settings = data;
+        for (const name of Object.keys(submitted)) {
+          const field = form.elements.namedItem(name);
+          if (!field || !isCurrent(name)) continue;
+          if (field.dataset.secretName) {
+            const configured = data.secret_status?.[name] === true;
+            field.dataset.hasSavedSecret = String(configured);
+            field.dataset.secretTouched = "false";
+            field.placeholder = configured ? "********" : "未设置";
+          } else if (field.type === "checkbox") field.checked = data[name] === true;
+          else if (PERCENT_SETTING_FIELDS.has(name)) field.value = Number(data[name] ?? 0) * 100;
+          else if (data[name] !== undefined) field.value = data[name];
+        }
+        $("#bark-api-key-status").textContent = data.secret_status?.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
+        syncIncompleteTimeoutField();
+      },
     });
-    fillSettings(state.settings);
-    status.textContent = "设置已保存";
-    status.className = "settings-status test-result success";
-    const toastMessage = {
-      "connection-settings-form": "连接设置已保存",
-      "common-settings-form": "通用设置已保存",
-      "brush-settings-form": "刷流设置已保存",
-      "magic-settings-form": "刷魔设置已保存",
-    }[form.id] || "设置已保存";
-    showToast(toastMessage);
-    await loadCategories();
-    await loadBrushStatus();
-    await loadMagicStatus();
-  } catch (error) {
-    status.textContent = errorText(error);
-    status.className = "settings-status test-result error";
   }
+}
+
+export function validateSettings(values) {
+  for (const [low, high, label] of [
+    ["common_api_delay_min_seconds", "common_api_delay_max_seconds", "API 请求间隔"],
+    ["common_auto_reannounce_interval_min_seconds", "common_auto_reannounce_interval_max_seconds", "reannounce 间隔"],
+    ["brush_min_torrent_size_gb", "brush_max_torrent_size_gb", "刷流种子大小"],
+    ["magic_min_torrent_size_gb", "magic_max_torrent_size_gb", "刷魔种子大小"],
+  ]) {
+    if (values[low] !== undefined && Number(values[low]) > Number(values[high])) {
+      return `${label}的最小值不能大于最大值`;
+    }
+  }
+  if (values.web_host !== undefined && !values.web_host.trim()) return "请填写网页监听地址";
+  return "";
 }
 
 export async function testService(service) {

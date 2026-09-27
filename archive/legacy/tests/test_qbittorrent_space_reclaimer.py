@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
-from qbittorrent import qbittorrent_space_reclaimer as reclaimer
+from archive.legacy.qbittorrent import qbittorrent_space_reclaimer as reclaimer
 
 
 class SpaceReclaimerTests(unittest.TestCase):

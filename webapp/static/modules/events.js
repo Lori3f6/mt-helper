@@ -1,12 +1,12 @@
 import { loadAccountInfo } from "./account.js";
-import { copyServiceApiKey, loadAuthSettings, logout, registerPasskey, removePasskey, rotateServiceApiKey, saveAuthSettings, submitPasskeyLogin, submitPasswordLogin } from "./auth.js";
+import { bindAuthAutoSave, copyServiceApiKey, loadAuthSettings, logout, registerPasskey, removePasskey, rotateServiceApiKey, submitPasskeyLogin, submitPasswordLogin } from "./auth.js";
 import { closeBrushCandidateDialog, migrateBrushCategory, openBrushCandidateDialog, toggleBrush } from "./brush.js";
 import { addSearchResult, loadCategories, loadSearch } from "./catalog.js";
 import { $, alignHelpTip, showToast } from "./dom.js";
 import { refreshMagic, renderMagicCandidatePage, toggleMagic } from "./magic.js";
 import { addManualMagic, closeManualPreview, submitManualMagic } from "./manual.js";
 import { closeMessageDetail, copyMessageStack, loadMessages, notifyErrorToast, openMessageDetail, setMessagePanelOpen, updateRelativeMessageTimes } from "./messages.js";
-import { saveSettings, syncIncompleteTimeoutField, testService, toggleSecretField } from "./settings.js";
+import { bindSettingsAutoSave, syncIncompleteTimeoutField, testService, toggleSecretField } from "./settings.js";
 import { updateSortIndicators } from "./sorting.js";
 import { state } from "./state.js";
 import { deleteTask, loadQbitFreeSpace, loadTasks, reannounceTasks, refreshTaskGroup, updateBrushTaskSelectionUi } from "./tasks.js";
@@ -230,11 +230,8 @@ export function bindEvents() {
     state.searchPage = 1;
     if (state.searchKeyword) loadSearch(1);
   });
-  $("#connection-settings-form").addEventListener("submit", saveSettings);
-  $("#common-settings-form").addEventListener("submit", saveSettings);
-  $("#brush-settings-form").addEventListener("submit", saveSettings);
-  $("#magic-settings-form").addEventListener("submit", saveSettings);
-  $("#auth-settings-form").addEventListener("submit", saveAuthSettings);
+  bindSettingsAutoSave();
+  bindAuthAutoSave();
   $("#auth-login-form").addEventListener("submit", submitPasswordLogin);
   $("#auth-passkey-login").addEventListener("click", submitPasskeyLogin);
   $("#logout-button").addEventListener("click", logout);

@@ -4,6 +4,8 @@
 
 ## 启动
 
+首次部署先创建 Python 虚拟环境并安装 `requirements-web.txt`。新安装、旧版升级、Docker 和 systemd 的完整步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
+
 Linux 或 macOS 在发布版目录执行：
 
 ```bash
@@ -26,7 +28,7 @@ Docker 镜像会自动安装该依赖。需要 Python 3.11 或更高版本。
 
 ## 首次设置
 
-打开右上角的“连接设置”，填写 qBittorrent 和 M-Team 的连接信息，保存后分别执行连接测试。通用设置保存 qBittorrent 任务总数、物理剩余空间下限、保存目录、种子文件目录和 M-Team 请求间隔，也可配置 Seedbox 自动暂停和 Bark 通知。Bark 支持 Seedbox 检测与账号信息读取失败推送，可在设置中测试推送；账号信息请求最多静默重试 3 次后才记录失败通知。刷流设置和刷魔设置分别保存各自的任务规则。
+打开右上角的“连接设置”，填写 qBittorrent 和 M-Team 的连接信息，看到“已自动保存”后分别执行连接测试。所有设置变更均自动保存：开关立即保存，普通输入停止约 0.7 秒后保存，凭据、监听地址及网段离开输入框后保存。保存失败会保留输入，网络或服务器故障最多自动重试 3 次，也可点击“重试保存”。通用设置包含 qBittorrent 任务总数、物理剩余空间下限、保存目录、种子文件目录和 M-Team 请求间隔，也可配置 Seedbox 自动暂停和 Bark 通知。Bark 支持 Seedbox 检测与账号信息读取失败推送，可在设置中测试推送；账号信息请求最多静默重试 3 次后才记录失败通知。刷流设置和刷魔设置分别配置各自的任务规则。
 
 刷魔当前只支持 M-Team。刷魔默认目标为网站返回的每小时最终魔力值 42，网站魔力快照和候选默认每 300 秒读取一次，刷魔任务逻辑空间默认上限为 150 GB。首页单独显示刷魔任务、网站值、本地公式估算值和两者差异。刷魔任务由 SQLite 记录后才会进入自动暂停、恢复、删除和对账范围，用户手动添加的任务只计入 qBittorrent 总任务数以及 M-Team 返回的实际账号数据。
 
@@ -55,6 +57,6 @@ Docker 镜像会自动安装该依赖。需要 Python 3.11 或更高版本。
 
 ## 升级与维护
 
-0.4.0 将刷流、刷魔、账号、通知、存储和浏览器功能拆分为独立模块。原 `loop_brush.sh`、`start_brush.sh` 已停用；使用网页或 `python -m webapp brush start/stop/status/run` 控制现有服务。一个数据库只允许一个服务进程。
+0.4.0 将刷流、刷魔、账号、通知、存储和浏览器功能拆分为独立模块。原 `loop_brush.sh`、`start_brush.sh` 已移除；使用网页或 `python -m webapp brush start/stop/status/run` 控制现有服务。一个数据库只允许一个服务进程。
 
 使用 `python -m webapp backup --destination /path/to/new-backup` 生成包含 WAL 数据的 SQLite 副本及设置备份。旧 JSON 状态不会自动导入，需要时在停服后运行 `import-legacy`。完整步骤和回退说明见 [MIGRATION.md](MIGRATION.md)，模块职责见 [PROJECT_COMPONENTS.md](PROJECT_COMPONENTS.md)。

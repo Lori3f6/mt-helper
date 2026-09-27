@@ -100,6 +100,11 @@ class BrushService:
     def set_enabled(self, enabled: bool) -> dict[str, Any]:
         was_enabled = bool(self.settings.load().get("brush_enabled", False))
         self.settings.update({"brush_enabled": bool(enabled)})
+        return self.apply_enabled(enabled, was_enabled=was_enabled)
+
+    def apply_enabled(self, enabled: bool, *, was_enabled: bool) -> dict[str, Any]:
+        """Apply a persisted switch without writing the settings file again."""
+        enabled = bool(enabled)
         if was_enabled != bool(enabled):
             try:
                 self.state.record_message(

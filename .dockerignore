@@ -9,3 +9,5 @@ build
 **/*.egg-info
 *.log
 .env*
+
+archive
