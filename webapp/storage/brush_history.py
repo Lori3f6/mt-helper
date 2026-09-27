@@ -119,6 +119,7 @@ class BrushHistory(Repository):
         discount: str = "",
         reason: str = "",
         message: str = "",
+        task_snapshot: dict[str, Any] | None = None,
         occurred_unix: float | None = None,
     ) -> None:
         if occurred_unix is None:
@@ -159,7 +160,10 @@ class BrushHistory(Repository):
                 "SELECT * FROM brush_logs WHERE id = ?", (int(cursor.lastrowid),)
             ).fetchone()
             if row:
-                _mirror_brush_log(connection, dict(row))
+                payload = dict(row)
+                if task_snapshot is not None:
+                    payload["task_snapshot"] = task_snapshot
+                _mirror_brush_log(connection, payload)
 
     def logs(self, since_unix: float, page: int = 1, page_size: int = 20) -> dict[str, Any]:
         page = max(1, int(page))

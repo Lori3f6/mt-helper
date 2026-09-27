@@ -1,5 +1,6 @@
 import { requestJson } from "./api.js";
 import { renderCycleReport } from "./cycle-report.js";
+import { renderDeletionReport } from "./deletion-report.js";
 import { $, showToast } from "./dom.js";
 import { escapeHtml } from "./format.js";
 import { state } from "./state.js";
@@ -112,12 +113,15 @@ export function renderMessages(data) {
     const validDate = !Number.isNaN(date.getTime());
     const fullTime = formatMessageTime(item.occurred_at);
     const relativeTime = formatRelativeMessageTime(item.occurred_at);
+    const taskName = item.event_type === "deleted" ? String(item.payload?.name || "") : "";
+    const text = String(item.message || "");
+    const summary = taskName && !text.startsWith(`${taskName}：`) ? `${taskName}：${text}` : text;
     const timeAttributes = validDate
       ? `datetime="${escapeHtml(date.toISOString())}" data-message-time="${date.getTime()}"`
       : "";
     return `<button class="message-item ${severity}" type="button" data-message-id="${Number(item.id) || 0}">
       <div class="message-item-heading"><strong><span class="message-level ${severity}">${severityLabel}</span>${escapeHtml(item.title || "消息")}</strong><time ${timeAttributes} title="${escapeHtml(fullTime)}">${escapeHtml(relativeTime)}</time></div>
-      <p>${escapeHtml(item.message || "")}</p>
+      <p>${escapeHtml(summary)}</p>
       <div class="message-item-meta">${escapeHtml(item.source || "系统")}${item.error_type ? ` · ${escapeHtml(item.error_type)}` : ""}${item.trace_id ? ` · 追踪 ${escapeHtml(item.trace_id)}` : ""}</div>
     </button>`;
   }).join("");
@@ -215,10 +219,15 @@ export async function openMessageDetail(messageId) {
     delete payload.trace_id;
     delete payload.error_type;
     const isCycle = message.event_type === "cycle" || Boolean(payload.cycle_report);
+    const isDeletion = message.event_type === "deleted" && !isCycle
+      && (Boolean(payload.task_snapshot) || ["保种检查", "磁盘超限"].includes(message.source));
     const report = $("#message-cycle-report");
     report.hidden = !isCycle;
     if (isCycle) renderCycleReport(report, payload.cycle_report, { historical: true });
-    const extra = isCycle ? "" : message.details || (Object.keys(payload).length ? JSON.stringify(payload, null, 2) : "");
+    const deletion = $("#message-deletion-report");
+    deletion.hidden = !isDeletion;
+    if (isDeletion) renderDeletionReport(deletion, message);
+    const extra = isCycle || isDeletion ? "" : message.details || (Object.keys(payload).length ? JSON.stringify(payload, null, 2) : "");
     const extraElement = $("#message-detail-extra");
     extraElement.textContent = extra;
     extraElement.hidden = !extra;

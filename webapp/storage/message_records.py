@@ -85,7 +85,8 @@ def _mirror_brush_log(connection: sqlite3.Connection, row: dict[str, Any]) -> in
         message = message or f"已添加种子：{name or row.get('mteam_id', '未知任务')}"
     elif event_type == "deleted":
         title = f"{source}：删除任务"
-        message = str(row.get("reason", "") or message or "已删除任务")
+        reason = str(row.get("reason", "") or message or "已删除任务")
+        message = f"{name or row.get('mteam_id') or '未知任务'}：{reason}"
     else:
         title = f"{source}：{event_type or '消息'}"
         message = message or title
@@ -132,6 +133,7 @@ def _decode_message(
     if not include_traceback and isinstance(payload, dict):
         payload.pop("traceback", None)
         payload.pop("cycle_report", None)
+        payload.pop("task_snapshot", None)
     result["payload"] = payload
     if not include_traceback:
         result.pop("traceback", None)

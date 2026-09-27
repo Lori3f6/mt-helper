@@ -180,7 +180,10 @@ class BrushPolicy:
                 seeders, leechers = counts
                 ratio = leechers / max(seeders, 1)
                 if ratio < ratio_limit:
-                    return f"下载人数/做种人数为 {ratio:.2f}，低于 {ratio_limit:.2f}"
+                    return (
+                        f"Tracker 下载 {leechers} 人 / 做种 {seeders} 人，"
+                        f"比值 {ratio:.2f}，低于 {ratio_limit:.2f}"
+                    )
 
         # 设置项的单位是 MB，这里统一换算成字节再比较，避免再引入一层浮点单位。
         upload_limit = float(values.get("brush_retention_upload_mb_per_hour", 0) or 0) * 1024**2

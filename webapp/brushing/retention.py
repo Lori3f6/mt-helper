@@ -10,6 +10,7 @@ from ..drivers import QBitClient
 from ..errors import WebAppError
 from ..settings_schema import is_qbit_configured
 from .constants import EFFICIENCY_MIN_SAMPLE_TASKS, EVICT_REASON_PREFIX, SCORE_REASON_PREFIX
+from .deletion_report import deletion_snapshot
 from .policy import BrushPolicy
 from .runtime import BrushRuntime
 
@@ -89,6 +90,7 @@ class BrushRetention:
 
         reference = efficiency_reference(efficiencies, EFFICIENCY_MIN_SAMPLE_TASKS)
 
+        scores: dict[str, float | None] = {}
         for index, torrent_hash in enumerate(tracked_hashes):
             self.runtime._check_stopped()
             self.runtime._set_progress(
@@ -101,6 +103,7 @@ class BrushRetention:
                 continue
             record = tracked_rows.get(torrent_hash)
             score = BrushPolicy._task_score(task, record, upload_rates.get(torrent_hash), reference)
+            scores[torrent_hash] = score
             self.state.record_metric(task, record, score)
 
         # 低分淘汰单独限流：swarm 数据来自 tracker announce，通常 30-60 分钟才刷新一次，
@@ -142,9 +145,18 @@ class BrushRetention:
                     continue
                 score_deleted += 1
             self.runtime._check_stopped()
+            delete_files = reason != "Tracker 报告 Not registered"
+            snapshot = deletion_snapshot(
+                task,
+                record,
+                observed_unix=now,
+                delete_files=delete_files,
+                score=scores.get(torrent_hash),
+                upload_bytes_per_hour=upload_rates.get(torrent_hash),
+            )
             qbit.delete(
                 str(task.get("hash", "")),
-                delete_files=reason != "Tracker 报告 Not registered",
+                delete_files=delete_files,
             )
             self.state.record_log_event(
                 "deleted",
@@ -161,7 +173,7 @@ class BrushRetention:
                     if reason == "Tracker 报告 Not registered"
                     else "删除刷流任务"
                 ),
-                occurred_unix=now,
+                task_snapshot=snapshot,
             )
             # 两种自动删除都要写冷却，否则同一个种子下一轮会被 RSS 重新收录进来，
             # 形成「加进来-分太低-删掉-再加进来」的空转。
@@ -244,6 +256,9 @@ class BrushRetention:
             record = tracked_rows.get(torrent_hash.lower(), {})
             size = int(task.get("size") or 0)
             reason = f"{EVICT_REASON_PREFIX}(收益分 {score:.1f})"
+            snapshot = deletion_snapshot(
+                task, record, observed_unix=now, delete_files=True, score=score
+            )
             qbit.delete(torrent_hash, delete_files=True)
             self.state.record_log_event(
                 "deleted",
@@ -256,6 +271,7 @@ class BrushRetention:
                 discount=str(record.get("discount", "")),
                 reason=reason,
                 message="磁盘占用超过保留空间，按收益分淘汰",
+                task_snapshot=snapshot,
             )
             # 和另外两种自动删除一样写冷却，否则下一轮 RSS 又会把它加回来。
             self.state.record_deletion_cooldown(
