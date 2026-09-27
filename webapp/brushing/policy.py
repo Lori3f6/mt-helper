@@ -375,9 +375,9 @@ class BrushPolicy:
         if size <= 0:
             return f"种子大小无效（{format_bytes(size)}）"
         if size < minimum:
-            return f"种子大小超出限制（{format_bytes(size)} < {format_bytes(minimum)}）"
+            return f"种子大小低于最低限制（{format_bytes(size)} < {format_bytes(minimum)}）"
         if size > maximum:
-            return f"种子大小超出限制（{format_bytes(size)} > {format_bytes(maximum)}）"
+            return f"种子大小超过最大限制（{format_bytes(size)} > {format_bytes(maximum)}）"
         return ""
 
     @staticmethod

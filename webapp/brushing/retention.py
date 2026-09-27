@@ -9,6 +9,7 @@ from ..brush_score import efficiency_reference, torrent_efficiency
 from ..drivers import QBitClient
 from ..errors import WebAppError
 from ..settings_schema import is_qbit_configured
+from ..storage.brush import TRACKER_UNREGISTERED_REASON
 from .constants import EFFICIENCY_MIN_SAMPLE_TASKS, EVICT_REASON_PREFIX, SCORE_REASON_PREFIX
 from .deletion_report import deletion_snapshot
 from .policy import BrushPolicy
@@ -191,10 +192,10 @@ class BrushRetention:
                     "score",
                     now,
                 )
-            elif reason == "Tracker 报告 Not registered":
+            elif reason == TRACKER_UNREGISTERED_REASON:
                 self.state.cache_rejection(
                     str(record.get("mteam_id", "")),
-                    reason,
+                    TRACKER_UNREGISTERED_REASON,
                     int(values.get("brush_candidate_reject_cache_minutes", 480) or 0),
                     now,
                 )

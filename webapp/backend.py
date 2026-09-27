@@ -50,6 +50,23 @@ from .storage.messages import MessageStore
 from .storage.reannounce import ReannounceStateStore
 from .tasks import TaskService
 
+RSS_CACHE_POLICY_SETTINGS = frozenset(
+    {
+        "brush_rss_cache_enabled",
+        "brush_rss_cache_free_status_enabled",
+        "brush_rss_cache_download_ratio_enabled",
+        "brush_rss_cache_free_time_enabled",
+        "brush_rss_cache_size_enabled",
+        "brush_rss_cache_publish_time_enabled",
+        "brush_candidate_reject_cache_minutes",
+        "brush_seed_publish_before_hours",
+        "brush_downloaders_to_seeders_ratio",
+        "brush_min_torrent_size_gb",
+        "brush_max_torrent_size_gb",
+        "common_free_remaining_hours",
+    }
+)
+
 
 class WebBackend:
     """Composition root and compatibility facade for HTTP and local commands."""
@@ -130,6 +147,8 @@ class WebBackend:
             changed = {key: value for key, value in values.items() if previous.get(key) != value}
             if not changed:
                 return result
+            if changed.keys() & RSS_CACHE_POLICY_SETTINGS:
+                self.brush.state.clear_filter_rejections()
             self.account.settings_changed(values, changed)
             if "brush_enabled" in changed:
                 self.brush.apply_enabled(

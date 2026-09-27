@@ -59,6 +59,12 @@ BOOLEAN_SETTINGS = frozenset(
         "brush_incomplete_timeout_same_as_free_time",
         "brush_delete_unfinished_not_free",
         "brush_check_tracker_status",
+        "brush_rss_cache_enabled",
+        "brush_rss_cache_free_status_enabled",
+        "brush_rss_cache_download_ratio_enabled",
+        "brush_rss_cache_free_time_enabled",
+        "brush_rss_cache_size_enabled",
+        "brush_rss_cache_publish_time_enabled",
         "brush_rss_cache_reset_daily",
         "brush_rss_cache_reset_on_start",
     }
@@ -218,6 +224,28 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "brush_candidate_reject_cache_minutes": int(
         os.environ.get("WEB_BRUSH_CANDIDATE_REJECT_CACHE_MINUTES", "480")
     ),
+    "brush_rss_cache_enabled": os.environ.get("WEB_BRUSH_RSS_CACHE_ENABLED", "true").lower()
+    != "false",
+    "brush_rss_cache_free_status_enabled": os.environ.get(
+        "WEB_BRUSH_RSS_CACHE_FREE_STATUS", "true"
+    ).lower()
+    != "false",
+    "brush_rss_cache_download_ratio_enabled": os.environ.get(
+        "WEB_BRUSH_RSS_CACHE_DOWNLOAD_RATIO", "false"
+    ).lower()
+    == "true",
+    "brush_rss_cache_free_time_enabled": os.environ.get(
+        "WEB_BRUSH_RSS_CACHE_FREE_TIME", "true"
+    ).lower()
+    != "false",
+    "brush_rss_cache_size_enabled": os.environ.get(
+        "WEB_BRUSH_RSS_CACHE_SIZE", "true"
+    ).lower()
+    != "false",
+    "brush_rss_cache_publish_time_enabled": os.environ.get(
+        "WEB_BRUSH_RSS_CACHE_PUBLISH_TIME", "false"
+    ).lower()
+    == "true",
     "brush_rss_cache_reset_daily": os.environ.get("WEB_BRUSH_RSS_CACHE_RESET_DAILY", "true").lower()
     != "false",
     "brush_rss_cache_reset_on_start": os.environ.get(

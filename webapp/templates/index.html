@@ -585,7 +585,19 @@
             <label>发布时间范围（小时）<input name="brush_seed_publish_before_hours" type="number" min="1" step="1" value="24"></label>
             <label><span class="label-with-help">下载者/做种者最低比例 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">下载人数 ÷ 做种人数不得低于此值；做种人数为 0 时跳过比例检查。</span></span></span><input name="brush_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="1"></label>
             <label>刷流未完成任务数上限<input name="brush_max_unfinished_downloads" type="number" min="0" step="1" value="500"></label>
-            <label>不符合候选缓存时间（分钟）<input name="brush_candidate_reject_cache_minutes" type="number" min="0" max="525600" step="1" value="480"></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">只缓存已启用的拒绝条件；关闭总开关后不读取或写入筛选缓存。空间不足等动态条件不缓存。</span></span></legend>
+          <label class="check"><input name="brush_rss_cache_enabled" type="checkbox" checked> 启用 RSS 拒绝缓存</label>
+          <div class="settings-suboptions">
+            <label>缓存时间（分钟，0 表示不保留）<input name="brush_candidate_reject_cache_minutes" type="number" min="0" max="525600" step="1" value="480"></label>
+            <label class="check"><input name="brush_rss_cache_free_status_enabled" type="checkbox" checked> 缓存免费/非免费状态判定 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">候选当前非免费或非 2x 时，缓存该优惠状态判定。</span></span></label>
+            <label class="check"><input name="brush_rss_cache_download_ratio_enabled" type="checkbox"> 缓存下载比例不足 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">下载人数 ÷ 做种人数低于设定值时缓存；下载人数为 0 时比例视为无穷大，不按此条件拒绝或缓存。</span></span></label>
+            <label class="check"><input name="brush_rss_cache_free_time_enabled" type="checkbox" checked> 缓存免费时间不足</label>
+            <label class="check"><input name="brush_rss_cache_size_enabled" type="checkbox" checked> 缓存种子大小超出限制 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">仅包括低于最小种子大小（种子大小 &lt; 最小值）或超过最大种子大小（种子大小 &gt; 最大值）；种子大小发布后通常不变。</span></span></label>
+            <label class="check"><input name="brush_rss_cache_publish_time_enabled" type="checkbox"> 缓存发布时间超出限制</label>
           </div>
           <label class="check"><input name="brush_rss_cache_reset_daily" type="checkbox" checked> 每日重置 RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">GMT+8 每天 0 点后首次请求时清空全部 RSS 判定缓存；关闭后不按日期重置。</span></span></label>
           <label class="check"><input name="brush_rss_cache_reset_on_start" type="checkbox" checked> 启动网页服务时清空 RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">每次启动或重启网页服务时清空 RSS 判定缓存，下一轮重新筛选。修改后在下次启动时生效。</span></span></label>
