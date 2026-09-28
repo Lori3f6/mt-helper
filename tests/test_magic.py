@@ -22,7 +22,7 @@ from webapp.magic_score import (
     target_a_for_final_bonus,
     time_factor,
 )
-from webapp.magic_state import MagicStateStore
+from webapp.storage.magic import MagicStateStore
 from webapp.drivers.base import TorrentCandidate
 
 

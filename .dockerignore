@@ -1,0 +1,16 @@
+.git
+.venv
+.venv.backup-*
+.bootstrap-cache
+.bootstrap.lock
+node_modules
+data
+dist
+build
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+*.log
+.env*
+
+archive

@@ -36,7 +36,9 @@ class QBittorrentDriver(BTClient):
         self.username = str(settings.get("qbit_username", "")).strip()
         self.password = str(settings.get("qbit_password", "")).strip()
         self.api_key = str(settings.get("qbit_api_key", "")).strip()
-        user_agent = str(settings.get("common_user_agent") or settings.get("user_agent") or "").strip()
+        user_agent = str(
+            settings.get("common_user_agent") or settings.get("user_agent") or ""
+        ).strip()
         self.session = UrlSession(
             bool(settings.get("qbit_verify_cert", True)),
             cookies=True,
@@ -110,13 +112,17 @@ class QBittorrentDriver(BTClient):
             raise ApiError("qBittorrent 返回的任务列表格式无效")
         return [item for item in data if isinstance(item, dict)]
 
+    def transfer_info(self) -> dict[str, Any]:
+        data = self._json(self._request("GET", "transfer/info"))
+        if not isinstance(data, dict):
+            raise ApiError("qBittorrent 返回的全局传输状态格式无效")
+        return data
+
     def list_tasks(self) -> list[dict[str, Any]]:
         return self.tasks()
 
     def torrent_trackers(self, torrent_hash: str) -> list[dict[str, Any]]:
-        data = self._json(
-            self._request("GET", "torrents/trackers", query={"hash": torrent_hash})
-        )
+        data = self._json(self._request("GET", "torrents/trackers", query={"hash": torrent_hash}))
         if not isinstance(data, list):
             raise ApiError("qBittorrent 返回的 tracker 列表格式无效")
         return [item for item in data if isinstance(item, dict)]
@@ -146,8 +152,7 @@ class QBittorrentDriver(BTClient):
                 return exact[0]
             if not exact and expected_prefix:
                 prefixed = [
-                    task for task in tasks
-                    if str(task.get("name", "")).startswith(expected_prefix)
+                    task for task in tasks if str(task.get("name", "")).startswith(expected_prefix)
                 ]
                 if len(prefixed) == 1:
                     return prefixed[0]
@@ -230,12 +235,14 @@ class QBittorrentDriver(BTClient):
         chunks: list[bytes] = []
 
         def add_field(name: str, value: str) -> None:
-            chunks.extend([
-                b"--" + boundary + b"\r\n",
-                f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8"),
-                value.encode("utf-8"),
-                b"\r\n",
-            ])
+            chunks.extend(
+                [
+                    b"--" + boundary + b"\r\n",
+                    f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8"),
+                    value.encode("utf-8"),
+                    b"\r\n",
+                ]
+            )
 
         add_field("category", category)
         add_field("tags", tags)
@@ -246,13 +253,17 @@ class QBittorrentDriver(BTClient):
         add_field("sequentialDownload", "true")
         add_field("firstLastPiecePrio", "true")
         filename = path.name.replace('"', "_")
-        chunks.extend([
-            b"--" + boundary + b"\r\n",
-            f'Content-Disposition: form-data; name="torrents"; filename="{filename}"\r\n'.encode("utf-8"),
-            b"Content-Type: application/x-bittorrent\r\n\r\n",
-            torrent_bytes,
-            b"\r\n--" + boundary + b"--\r\n",
-        ])
+        chunks.extend(
+            [
+                b"--" + boundary + b"\r\n",
+                f'Content-Disposition: form-data; name="torrents"; filename="{filename}"\r\n'.encode(
+                    "utf-8"
+                ),
+                b"Content-Type: application/x-bittorrent\r\n\r\n",
+                torrent_bytes,
+                b"\r\n--" + boundary + b"--\r\n",
+            ]
+        )
         _status, response = self.session.request_bytes(
             "POST",
             self._url("torrents/add"),
@@ -288,6 +299,22 @@ class QBittorrentDriver(BTClient):
     def resume_torrents(self, torrent_hashes: list[str]) -> None:
         if torrent_hashes:
             self._request("POST", "torrents/resume", form={"hashes": "|".join(torrent_hashes)})
+
+    def reannounce_torrent(self, torrent_hash: str) -> None:
+        torrent_hash = str(torrent_hash).strip()
+        if torrent_hash:
+            self.reannounce_torrents([torrent_hash])
+
+    def reannounce_torrents(self, torrent_hashes: list[str]) -> None:
+        hashes = list(
+            dict.fromkeys(str(value).strip() for value in torrent_hashes if str(value).strip())
+        )
+        if hashes:
+            self._request(
+                "POST",
+                "torrents/reannounce",
+                form={"hashes": "|".join(hashes)},
+            )
 
     @staticmethod
     def normalize_task(task: dict[str, Any]) -> TorrentTask:
@@ -350,10 +377,7 @@ def find_added_task(
     if len(exact) == 1:
         return exact[0]
     if not exact and prefix:
-        prefixed = [
-            task for task in tasks
-            if str(task.get("name", "")).startswith(str(prefix))
-        ]
+        prefixed = [task for task in tasks if str(task.get("name", "")).startswith(str(prefix))]
         if len(prefixed) == 1:
             return prefixed[0]
     return None

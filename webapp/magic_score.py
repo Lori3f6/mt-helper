@@ -8,9 +8,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Mapping
 
-
 SECONDS_PER_WEEK = 7 * 24 * 60 * 60
-BYTES_PER_GIB = 1024 ** 3
+BYTES_PER_GIB = 1024**3
 DEFAULT_T0 = 4.0
 DEFAULT_N0 = 7.0
 DEFAULT_B0 = 50.0
@@ -28,7 +27,7 @@ class MagicFormulaParameters:
     t0: float = DEFAULT_T0
     n0: float = DEFAULT_N0
     b0: float = DEFAULT_B0
-    l: float = DEFAULT_L
+    l: float = DEFAULT_L  # noqa: E741 - name used by the site formula and saved parameters
     per_seeding_bonus: float = DEFAULT_PER_SEEDING_BONUS
     seeding_count_cap: int = DEFAULT_SEEDING_COUNT_CAP
 
@@ -122,15 +121,15 @@ def parse_size_bytes(value: Any) -> int | None:
     multipliers = {
         "b": 1,
         "kb": 1000,
-        "mb": 1000 ** 2,
-        "gb": 1000 ** 3,
-        "tb": 1000 ** 4,
-        "pb": 1000 ** 5,
+        "mb": 1000**2,
+        "gb": 1000**3,
+        "tb": 1000**4,
+        "pb": 1000**5,
         "kib": 1024,
-        "mib": 1024 ** 2,
-        "gib": 1024 ** 3,
-        "tib": 1024 ** 4,
-        "pib": 1024 ** 5,
+        "mib": 1024**2,
+        "gib": 1024**3,
+        "tib": 1024**4,
+        "pib": 1024**5,
     }
     multiplier = multipliers.get(unit)
     if multiplier is None or not math.isfinite(amount):

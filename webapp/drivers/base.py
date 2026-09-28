@@ -106,6 +106,13 @@ class BTClient:
     def resume_torrents(self, torrent_hashes: list[str]) -> None:
         raise NotImplementedError
 
+    def reannounce_torrent(self, torrent_hash: str) -> None:
+        raise NotImplementedError
+
+    def reannounce_torrents(self, torrent_hashes: list[str]) -> None:
+        for torrent_hash in torrent_hashes:
+            self.reannounce_torrent(torrent_hash)
+
     @staticmethod
     def normalize_task(task: dict[str, Any]) -> TorrentTask:
         raise NotImplementedError

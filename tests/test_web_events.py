@@ -50,7 +50,7 @@ class _DisconnectingWriter:
 class WebEventTests(unittest.TestCase):
     def test_sse_sends_initial_status_and_exits_when_client_disconnects(self) -> None:
         handler = object.__new__(WebRequestHandler)
-        handler.server = SimpleNamespace(backend=_StatusBackend())
+        handler.server = SimpleNamespace(backend=_StatusBackend(), auth=SimpleNamespace(enabled=False))
         handler.headers = {}
         handler.wfile = _DisconnectingWriter()
         headers = {}
@@ -76,7 +76,7 @@ class WebEventTests(unittest.TestCase):
     def test_sse_reconnect_replays_messages_after_last_event_id(self) -> None:
         backend = _StatusBackend()
         handler = object.__new__(WebRequestHandler)
-        handler.server = SimpleNamespace(backend=backend)
+        handler.server = SimpleNamespace(backend=backend, auth=SimpleNamespace(enabled=False))
         handler.headers = {"Last-Event-ID": "2"}
         handler.wfile = _DisconnectingWriter()
         handler.send_response = lambda _status: None
@@ -90,7 +90,7 @@ class WebEventTests(unittest.TestCase):
     def test_http_errors_are_persisted_with_their_stack_and_message_id(self) -> None:
         backend = _StatusBackend()
         handler = object.__new__(WebRequestHandler)
-        handler.server = SimpleNamespace(backend=backend)
+        handler.server = SimpleNamespace(backend=backend, auth=SimpleNamespace(enabled=False))
         handler.path = "/api/tasks"
         handler.command = "GET"
         response = {}
@@ -107,7 +107,7 @@ class WebEventTests(unittest.TestCase):
     def test_brush_run_errors_are_not_recorded_twice_even_with_query_parameters(self) -> None:
         backend = _StatusBackend()
         handler = object.__new__(WebRequestHandler)
-        handler.server = SimpleNamespace(backend=backend)
+        handler.server = SimpleNamespace(backend=backend, auth=SimpleNamespace(enabled=False))
         handler.path = "/api/brush/run?source=button"
         handler.command = "POST"
         handler.log_error = lambda *_args: None
