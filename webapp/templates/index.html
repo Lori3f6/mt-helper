@@ -55,25 +55,25 @@
       <div class="notice" id="tasks-notice" hidden></div>
 
       <div class="status-summary-grid">
-        <details class="status-card panel brush-dashboard" id="brush-status" open>
-          <summary class="status-card-header brush-dashboard-summary">
-            <div class="status-title-group">
+        <section class="status-card panel brush-dashboard" id="brush-status">
+          <button type="button" class="status-card-header brush-dashboard-summary" id="brush-details-toggle" aria-expanded="false" aria-controls="brush-site-list brush-total-metrics" aria-label="刷流服务：展开所有站点详情">
+            <span class="status-title-group">
               <strong>刷流服务</strong>
               <span id="brush-status-text" class="task-meta">正在读取站点状态…</span>
-            </div>
+            </span>
             <span id="brush-count" class="task-meta"></span>
-          </summary>
+          </button>
           <div class="brush-dashboard-details">
             <div id="brush-site-list" class="brush-site-list" aria-label="各站点刷流进度">
               <p class="task-meta">正在读取站点…</p>
             </div>
-            <div class="status-metrics-grid brush-total-metrics">
+            <div class="status-metrics-grid brush-total-metrics" id="brush-total-metrics" hidden>
               <div><span>全部站点任务</span><strong id="brush-count-val">0 个</strong></div>
-              <div><span>总磁盘占用</span><strong id="brush-disk-stats">0 B / 0 B</strong></div>
+              <div title="所有站点刷流任务的估算已下载大小 / 任务完整大小；按大小 × 进度估算，不代表磁盘容量或真实物理占用。"><span>总磁盘占用（估算已下载 / 完整大小）</span><strong id="brush-disk-stats">0 B / 0 B</strong></div>
               <div><span>总实时带宽</span><strong id="brush-speed-stats"><span class="speed-arrow up">↑</span>0 B/s <span class="speed-arrow down">↓</span>0 B/s</strong></div>
             </div>
           </div>
-        </details>
+        </section>
 
         <div class="status-card panel" id="magic-dashboard">
           <div class="status-card-header">

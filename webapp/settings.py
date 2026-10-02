@@ -155,6 +155,26 @@ class SettingsStore:
         with self._lock:
             return self._update_locked(payload)
 
+    def set_brush_enabled(
+        self, enabled: bool, *, site_ids: tuple[str, ...] = ("mteam-default",)
+    ) -> dict[str, bool]:
+        """Persist service switches together without validating unrelated settings."""
+        with self._lock:
+            values = self.load()
+            previous = {}
+            for site_id in site_ids:
+                site = values["site_configs"].get(site_id)
+                if site is None:
+                    raise WebAppError("站点不存在", 404)
+                key = "enabled" if site["adapter_type"] == "generic" else "brush_enabled"
+                previous[site_id] = bool(site["settings"].get(key, False))
+                site["settings"][key] = bool(enabled)
+                if site_id == "mteam-default":
+                    values["brush_enabled"] = bool(enabled)
+            if any(value != bool(enabled) for value in previous.values()) or not self.path.is_file():
+                self._save(values)
+            return previous
+
     def _update_locked(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise WebAppError("设置内容必须是 JSON 对象")

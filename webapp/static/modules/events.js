@@ -1,6 +1,6 @@
 import { loadAccountInfo } from "./account.js";
 import { bindAuthAutoSave, copyServiceApiKey, loadAuthSettings, logout, registerPasskey, removePasskey, rotateServiceApiKey, submitPasskeyLogin, submitPasswordLogin } from "./auth.js";
-import { closeBrushCandidateDialog, loadBrushStatus, migrateBrushCategory, openBrushCandidateDialog, renderBrushToggles, toggleAllBrush, toggleBrush } from "./brush.js";
+import { bindBrushDashboard, closeBrushCandidateDialog, loadBrushStatus, migrateBrushCategory, openBrushCandidateDialog, renderBrushToggles, toggleAllBrush, toggleBrush } from "./brush.js";
 import { brushTasksForSite } from "./brush-sites.js";
 import { addSearchResult, loadCategories, loadSearch } from "./catalog.js";
 import { bindTaskTabs } from "./dashboard.js";
@@ -50,6 +50,7 @@ export function bindSortHandlers() {
 }
 
 export function bindEvents() {
+  bindBrushDashboard();
   try {
     state.brushTaskSiteId = window.localStorage.getItem("brush-task-site") || state.brushTaskSiteId;
   } catch (_error) { /* Optional preference. */ }

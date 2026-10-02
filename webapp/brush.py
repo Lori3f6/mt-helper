@@ -125,8 +125,8 @@ class BrushService:
         self._wake.set()
 
     def set_enabled(self, enabled: bool) -> dict[str, Any]:
-        was_enabled = bool(self.settings.load().get("brush_enabled", False))
-        self.settings.update({"brush_enabled": bool(enabled)})
+        previous = self.settings.set_brush_enabled(enabled)
+        was_enabled = previous[self.site_policy.site_id]
         return self.apply_enabled(enabled, was_enabled=was_enabled)
 
     def apply_enabled(self, enabled: bool, *, was_enabled: bool) -> dict[str, Any]:
@@ -329,7 +329,9 @@ class BrushService:
             config_complete = self._configuration_complete(values)
 
             if not bool(values.get("brush_enabled", False)) or not config_complete:
-                self._cycle_stop.set()
+                # Only explicit controls own cancellation. A Start request may
+                # have arrived after this settings snapshot was read; setting
+                # the flag here would cancel every newly requested cycle.
                 next_brush_at = 0.0
                 self._set_next_brush_at(None)
                 last_discount_refresh_at = time.monotonic()

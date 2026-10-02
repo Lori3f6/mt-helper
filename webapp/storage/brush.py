@@ -567,6 +567,9 @@ class BrushStateStore(Repository):
     def start_brush_run(self, now_unix: float | None = None) -> int:
         return self.history.start_brush_run(now_unix)
 
+    def latest_brush_cycle_times(self) -> dict[str, str]:
+        return self.history.latest_cycle_times()
+
     def finish_brush_run(
         self,
         run_id: int,

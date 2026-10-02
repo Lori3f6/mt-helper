@@ -15,6 +15,21 @@ class BrushHistory(Repository):
         super().__init__(database)
         self.site_id = site_id
 
+    def latest_cycle_times(self) -> dict[str, str]:
+        with self._lock, self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT occurred_at, finished_at FROM brush_logs
+                WHERE event_type = 'cycle' AND site_id = ?
+                ORDER BY occurred_unix DESC, id DESC LIMIT 1
+                """,
+                (self.site_id,),
+            ).fetchone()
+        return {
+            "last_cycle_started": str(row["occurred_at"] or "") if row else "",
+            "last_cycle_finished": str(row["finished_at"] or "") if row else "",
+        }
+
     def purge_logs(self, retention_days: int | float, now_unix: float | None = None) -> int:
         try:
             days = max(0.0, float(retention_days))

@@ -59,3 +59,6 @@ class SiteSettingsView:
         }
         patch = {aliases[key]: value for key, value in payload.items() if key in aliases}
         return self.parent.update_site(self.site_id, {"settings": patch})
+
+    def set_brush_enabled(self, enabled: bool) -> dict[str, bool]:
+        return self.parent.set_brush_enabled(enabled, site_ids=(self.site_id,))

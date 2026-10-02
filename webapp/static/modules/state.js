@@ -8,6 +8,8 @@ export const state = {
   brushTaskViews: new Map(),
   brushCandidateSiteId: "mteam-default",
   brushSiteTogglePending: new Map(),
+  brushSiteExpanded: new Map(),
+  brushControlVersion: 0,
   brushGlobalEnabled: undefined,
   brushGlobalTogglePending: "",
   categories: [],

@@ -560,8 +560,9 @@ class WebBackend:
                 try:
                     service.start_brush()
                     started.append(service.site_policy.label)
-                except WebAppError as exc:
-                    errors.append(f"{service.site_policy.label}：{exc.message}")
+                except Exception as exc:
+                    message = exc.message if isinstance(exc, WebAppError) else str(exc)
+                    errors.append(f"{service.site_policy.label}：{message}")
             if not started:
                 raise WebAppError("没有可启动的刷流站点；" + "；".join(errors))
             message = f"已开始 {len(started)} 个站点刷流，立即执行一轮"
@@ -574,9 +575,20 @@ class WebBackend:
             if site_id is not None:
                 return self._brush_service(site_id).set_enabled(False)
             with self._site_registry_lock:
-                services = [self.brush, *self.site_brushes.values()]
-            for service in services:
-                service.set_enabled(False)
+                services = {MTEAM_SITE.site_id: self.brush, **self.site_brushes}
+            previous = {}
+            try:
+                previous = self.settings.set_brush_enabled(False, site_ids=tuple(services))
+            except Exception as exc:
+                raise WebAppError(
+                    "所有站点的当前刷流请求已中断，但停止状态保存失败，重启后可能恢复刷流：" + str(exc),
+                    500,
+                ) from exc
+            finally:
+                # Cancelling active work must not depend on a writable settings
+                # file, or on validation of an unrelated site's parameters.
+                for current_site_id, service in services.items():
+                    service.apply_enabled(False, was_enabled=previous.get(current_site_id, False))
             return {"message": "已停止所有站点刷流，并中断当前刷流请求", "enabled": False}
 
     def trigger_brush(self) -> dict[str, Any]:

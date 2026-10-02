@@ -16,11 +16,41 @@ from webapp.brushing.policy import BrushPolicy
 from webapp.settings import SettingsStore
 from webapp.sites import MTEAM_SITE, SiteRegistry
 from webapp.storage import schema_brush, schema_magic, schema_messages
+from webapp.storage.brush import BrushStateStore
 from webapp.storage.database import Database
 from webapp.storage.messages import MessageStore
 
 
 class SiteFoundationTests(unittest.TestCase):
+    def test_last_cycle_times_restore_per_site_after_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings = SettingsStore(Path(directory) / "settings.json")
+            backend = WebBackend(settings)
+            other = backend.create_site({"adapter_type": "generic", "name": "Other PT"})
+            for state, started, finished in (
+                (backend.brush.state, 1000, 1030),
+                (backend.site_brushes[other["site_id"]].state, 2000, 2040),
+            ):
+                run_id = state.start_brush_run(now_unix=started)
+                state.finish_brush_run(run_id, status="success", message="done", now_unix=finished)
+                state.record_log_event("retention", occurred_unix=finished + 100)
+                state.record_log_event("sync", occurred_unix=finished + 200)
+            # A foreign site's later cycle must not be attributed to M-Team.
+            foreign = BrushStateStore(database=backend.database, site_id="foreign-site")
+            foreign_run = foreign.start_brush_run(now_unix=3000)
+            foreign.finish_brush_run(foreign_run, status="success", message="foreign", now_unix=3050)
+            restarted = WebBackend(SettingsStore(settings.path))
+            sites = restarted.brush_status()["sites"]
+            self.assertEqual([site["last_cycle_started"] for site in sites], [
+                datetime.fromtimestamp(value, timezone.utc).isoformat(timespec="seconds")
+                for value in (1000, 2000)
+            ])
+            self.assertEqual([site["last_cycle_finished"] for site in sites], [
+                datetime.fromtimestamp(value, timezone.utc).isoformat(timespec="seconds")
+                for value in (1030, 2040)
+            ])
+            self.assertTrue(all(not site["running"] for site in sites))
+
     def test_dashboard_status_includes_each_site_without_connection_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             backend = WebBackend(SettingsStore(Path(directory) / "settings.json"))
@@ -104,6 +134,68 @@ class SiteFoundationTests(unittest.TestCase):
             self.assertFalse(backend.brush.status()["enabled"])
             self.assertEqual(result["sites"], ["Other PT"])
             self.assertEqual(len(result["errors"]), 1)
+
+    def test_global_start_continues_after_an_unexpected_site_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            backend = WebBackend(SettingsStore(Path(directory) / "settings.json"))
+            other = backend.create_site({
+                "adapter_type": "generic", "name": "Other PT",
+                "settings": {"rss_url": "https://example.test/rss"},
+            })
+            service = backend.site_brushes[other["site_id"]]
+            backend.brush.set_enabled(False)
+            with patch.object(backend.brush, "start_brush", side_effect=OSError("site storage unavailable")), \
+                    patch.object(service, "_qbit_client", return_value=Mock()):
+                result = backend.start_brush()
+            self.assertTrue(service.status()["enabled"])
+            self.assertTrue(service._run_requested.is_set())
+            self.assertEqual(result["sites"], ["Other PT"])
+            self.assertEqual(result["errors"], ["M-Team：site storage unavailable"])
+            self.assertIn("未启动：M-Team", result["message"])
+
+    def test_global_stop_persists_every_switch_once_despite_invalid_site_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings = SettingsStore(Path(directory) / "settings.json")
+            backend = WebBackend(settings)
+            other = backend.create_site({
+                "adapter_type": "generic", "name": "Other PT",
+                "settings": {"rss_url": "https://example.test/rss", "enabled": True},
+            })
+            extra = backend.create_site({"adapter_type": "mteams", "name": "Second M-Team"})
+            backend.site_brushes[extra["site_id"]].set_enabled(True)
+            # Imported or manually edited configurations can predate validation.
+            values = settings.load()
+            values["site_configs"]["mteam-default"]["settings"]["brush_min_torrent_size_gb"] = 999999
+            values["site_configs"][other["site_id"]]["settings"]["rss_url"] = "invalid://rss"
+            settings._save(values)
+            with patch.object(settings, "_save", wraps=settings._save) as save:
+                result = backend.stop_brush()
+            self.assertFalse(result["enabled"])
+            self.assertEqual(save.call_count, 1)
+            reloaded = SettingsStore(settings.path).load()
+            self.assertFalse(reloaded["brush_enabled"])
+            self.assertFalse(reloaded["site_configs"][other["site_id"]]["settings"]["enabled"])
+            self.assertFalse(reloaded["site_configs"][extra["site_id"]]["settings"]["brush_enabled"])
+            self.assertTrue(all(service._cycle_stop.is_set() for service in [backend.brush, *backend.site_brushes.values()]))
+
+    def test_global_stop_cancels_every_request_when_settings_cannot_be_saved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            backend = WebBackend(SettingsStore(Path(directory) / "settings.json"))
+            other = backend.create_site({
+                "adapter_type": "generic", "name": "Other PT",
+                "settings": {"rss_url": "https://example.test/rss", "enabled": True},
+            })
+            service = backend.site_brushes[other["site_id"]]
+            with backend.brush._http_cancellation_scope() as first, service._http_cancellation_scope() as second, \
+                    patch.object(backend.settings, "_save", side_effect=OSError("read-only settings file")):
+                with self.assertRaises(WebAppError) as raised:
+                    backend.stop_brush()
+                self.assertEqual(raised.exception.status, 500)
+                self.assertIn("停止状态保存失败", raised.exception.message)
+                self.assertTrue(first.cancelled)
+                self.assertTrue(second.cancelled)
+            self.assertTrue(backend.brush._cycle_stop.is_set())
+            self.assertTrue(service._cycle_stop.is_set())
 
     def test_global_stop_ends_running_cycles_for_all_sites(self):
         with tempfile.TemporaryDirectory() as directory:

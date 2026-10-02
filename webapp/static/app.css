@@ -225,23 +225,37 @@ tr:last-child td { border-bottom: 0; }
 .brush-cycle-next + .brush-cycle-next { margin-top: 4px; }
 .brush-cycle-next strong { color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
 .brush-dashboard { display: block; grid-column: 1 / -1; }
-.brush-dashboard-summary { cursor: pointer; list-style: none; margin-bottom: 0; }
-.brush-dashboard-summary::-webkit-details-marker { display: none; }
+.brush-dashboard-summary { cursor: pointer; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 .brush-dashboard-summary::after { content: "⌄"; color: var(--muted); transition: transform 180ms ease; }
-.brush-dashboard[open] > .brush-dashboard-summary::after { transform: rotate(180deg); }
+.brush-dashboard-summary[aria-expanded="true"]::after { transform: rotate(180deg); }
 .brush-dashboard-summary #brush-count { margin-left: auto; }
 .brush-dashboard-details { margin-top: 12px; }
-.brush-site-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
-.brush-site-card { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 6px; }
+.brush-site-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.brush-site-card { min-width: 0; border: 1px solid var(--border); border-radius: 6px; }
+.brush-site-summary { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(145px, 1.2fr) minmax(115px, 1fr) minmax(170px, 1.4fr) 14px; align-items: center; gap: 16px; padding: 14px 12px; cursor: pointer; list-style: none; }
+.brush-site-summary::-webkit-details-marker { display: none; }
+.brush-site-summary::after { content: "⌄"; color: var(--muted); justify-self: end; transition: transform 180ms ease; }
+.brush-site-card[open] > .brush-site-summary::after { transform: rotate(180deg); }
+.brush-site-summary:hover { background: var(--surface-hover); }
+.brush-site-summary:focus-visible, .brush-dashboard-summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.brush-site-status, .brush-site-last-run { font-size: 12px; overflow-wrap: anywhere; }
+.brush-site-status { color: var(--primary); font-weight: 600; }
+.brush-site-card[data-activity="stopped"] .brush-site-status, .brush-site-last-run { color: var(--muted); }
+.brush-site-card[data-activity="running"] .brush-site-status { color: var(--success-text); }
+.brush-site-disk { min-width: 0; }
+.brush-site-disk > span { display: block; color: var(--muted); font-size: 11px; }
+.brush-site-disk > strong { display: block; margin-top: 3px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.brush-site-details { padding: 12px; border-top: 1px solid var(--border); }
 .brush-site-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .brush-site-name { display: block; font-size: 14px; overflow-wrap: anywhere; }
-.brush-site-heading .task-meta { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.brush-site-heading .task-meta { margin: 0; align-self: center; overflow-wrap: anywhere; }
 .brush-site-heading .service-toggle { flex: 0 0 auto; }
 .brush-site-card .brush-cycle-progress { margin-bottom: 8px; }
-.brush-site-card .status-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.brush-site-card .status-metrics-grid { grid-template-columns: minmax(0, 1fr); }
 .brush-site-card .status-metrics-grid strong, .brush-total-metrics strong { white-space: normal; overflow-wrap: anywhere; }
 .brush-site-transfer { display: inline-block; white-space: nowrap; margin-right: 4px; }
 .brush-total-metrics { margin-top: 12px; }
+.brush-total-metrics[hidden] { display: none; }
 .brush-task-site-tabs { margin-bottom: 12px; padding: 0 4px; gap: 8px; }
 .brush-task-site-tabs .task-tab { display: flex; align-items: center; gap: 8px; padding: 9px 14px; font-size: 13px; }
 .brush-site-tab-count { padding: 1px 6px; border-radius: 99px; background: var(--surface-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -646,6 +660,12 @@ dialog.delete-task-dialog { width: min(520px, calc(100vw - 32px)); }
 }
 
 @media (max-width: 720px) {
+  .brush-site-summary { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 14px; gap: 10px; }
+  .brush-site-summary::after { grid-column: 3; grid-row: 1 / 3; }
+  .brush-site-last-run { grid-column: 1; grid-row: 2; }
+  .brush-site-disk { grid-column: 2; grid-row: 2; }
+  .brush-dashboard-summary #brush-count { display: none; }
+  .brush-total-metrics { grid-template-columns: 1fr; }
   .status-summary-grid { grid-template-columns: 1fr; }
   .qbit-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .topbar { align-items: flex-start; flex-direction: column; gap: 8px; padding: 16px; }

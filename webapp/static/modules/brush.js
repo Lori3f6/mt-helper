@@ -9,16 +9,27 @@ import { errorText, notifyErrorToast } from "./messages.js";
 import { state } from "./state.js";
 import { loadTasks, refreshTaskGroup, renderBrushSiteTabs } from "./tasks.js";
 
-export async function loadBrushStatus() {
-  if (state.brushStatusLoading) return;
+let statusSequence = 0;
+let statusPromise = null;
+
+export function loadBrushStatus({ force = false } = {}) {
+  if (state.brushStatusLoading && !force) return statusPromise || Promise.resolve();
+  const sequence = ++statusSequence;
+  const controlVersion = state.brushControlVersion;
   state.brushStatusLoading = true;
-  try {
-    renderBrushStatus(await requestJson("/api/brush/status"));
-  } catch (_error) {
-    $("#brush-status-text").textContent = "状态读取失败，请查看通知中心。";
-  } finally {
-    state.brushStatusLoading = false;
-  }
+  statusPromise = (async () => {
+    try {
+      const data = await requestJson("/api/brush/status");
+      if (sequence === statusSequence && controlVersion === state.brushControlVersion) {
+        renderBrushStatus(data, { afterControl: force });
+      }
+    } catch (_error) {
+      if (sequence === statusSequence) $("#brush-status-text").textContent = "状态读取失败，请查看通知中心。";
+    } finally {
+      if (sequence === statusSequence) state.brushStatusLoading = false;
+    }
+  })();
+  return statusPromise;
 }
 
 export function brushStatusText(site) {
@@ -33,9 +44,16 @@ export function brushStatusText(site) {
 function siteCard(site) {
   const id = escapeHtml(site.site_id);
   const name = escapeHtml(site.site_name);
-  return `<section class="brush-site-card" data-brush-site-card="${id}" aria-label="${name} 刷流服务">
+  return `<details class="brush-site-card" data-brush-site-card="${id}" aria-label="${name} 刷流服务"${state.brushSiteExpanded.get(site.site_id) ? " open" : ""}>
+    <summary class="brush-site-summary" data-brush-site-summary="${id}">
+      <strong class="brush-site-name">${name}</strong>
+      <span class="brush-site-status" data-site-status></span>
+      <span class="brush-site-last-run" data-site-last-run>尚未刷流</span>
+      <span class="brush-site-disk" title="估算已下载大小 / 任务完整大小。已下载大小按大小 × 进度计算，不代表真实物理占用。"><span>磁盘（估算已下载 / 完整）</span><strong data-site-disk>—</strong></span>
+    </summary>
+    <div class="brush-site-details">
     <div class="brush-site-heading">
-      <div><strong class="brush-site-name">${name}</strong><span class="task-meta" data-site-status></span></div>
+      <p class="task-meta" data-site-detail-status></p>
       <button class="button small service-toggle" type="button" data-brush-site-toggle="${id}">开始刷流</button>
     </div>
     <button class="brush-cycle-progress brush-candidate-trigger" type="button" data-brush-candidate-site="${id}" aria-label="查看 ${name} 本轮 RSS 候选" aria-haspopup="dialog" aria-controls="brush-candidate-dialog">
@@ -46,13 +64,14 @@ function siteCard(site) {
     </button>
     <p class="task-meta" data-site-task-count>已追踪 0 个任务</p>
     <div class="status-metrics-grid">
-      <div><span>磁盘占用</span><strong data-site-disk>—</strong></div>
       <div><span>实时带宽</span><strong data-site-speed>—</strong></div>
     </div>
-  </section>`;
+    </div>
+  </details>`;
 }
 
-export function renderBrushStatus(data) {
+export function renderBrushStatus(data, { afterControl = false } = {}) {
+  if (state.brushGlobalTogglePending && !afterControl) return;
   state.brushSites = Array.isArray(data.sites) ? data.sites : [{
     ...data, site_id: data.site_id || "mteam-default", site_name: data.site_name || "M-Team",
   }];
@@ -87,17 +106,22 @@ export function renderBrushStatus(data) {
       const focused = list.contains(document.activeElement) ? document.activeElement : null;
       const toggleId = focused?.dataset.brushSiteToggle;
       const candidateId = focused?.dataset.brushCandidateSite;
+      const summaryId = focused?.dataset.brushSiteSummary;
+      for (const card of list.querySelectorAll("[data-brush-site-card]")) {
+        state.brushSiteExpanded.set(card.dataset.brushSiteCard, card.open);
+      }
       list.innerHTML = sites.map(siteCard).join("");
       list.dataset.signature = signature;
-      if (toggleId || candidateId) [...list.querySelectorAll("button")]
+      if (toggleId || candidateId || summaryId) [...list.querySelectorAll("button, summary")]
         .find((button) => toggleId ? button.dataset.brushSiteToggle === toggleId
-          : button.dataset.brushCandidateSite === candidateId)?.focus();
+          : candidateId ? button.dataset.brushCandidateSite === candidateId
+            : button.dataset.brushSiteSummary === summaryId)?.focus();
     }
     for (const card of list.querySelectorAll("[data-brush-site-card]")) {
       const site = sites.find((item) => item.site_id === card.dataset.brushSiteCard);
       const progress = Math.max(0, Math.min(100, Number(site.progress_percent) || 0));
       const detail = !site.running && site.last_message ? `；${site.last_message}` : "";
-      card.querySelector("[data-site-status]").textContent = `${brushStatusText(site)}${detail}`;
+      card.querySelector("[data-site-detail-status]").textContent = `${brushStatusText(site)}${detail}`;
       card.querySelector("[data-site-task-count]").textContent = `已追踪 ${Number(site.tracked_count) || 0} 个任务`;
       const label = card.querySelector("[data-site-progress-label]");
       const current = site.current_candidate;
@@ -122,6 +146,7 @@ export function renderBrushStatus(data) {
   refreshTaskGroup("brush");
   renderBrushSiteMetrics();
   renderBrushCountdown();
+  renderBrushDetailsToggle();
   renderBrushToggles();
   renderBrushCandidateDialog();
 }
@@ -131,7 +156,7 @@ export function renderBrushToggles() {
   const top = $("#toggle-brush");
   if (top) {
     renderServiceToggle(top, "刷流", Boolean(state.brushGlobalEnabled), false, state.brushGlobalTogglePending);
-    top.disabled ||= state.brushGlobalEnabled === undefined;
+    top.disabled ||= state.brushGlobalEnabled === undefined || state.brushSiteTogglePending.size > 0;
     top.setAttribute("aria-label", `${top.textContent}（所有站点）`);
   }
   for (const button of document.querySelectorAll("#brush-site-list [data-brush-site-toggle]")) {
@@ -165,8 +190,77 @@ export function renderBrushCountdown() {
   const elapsed = Math.floor((Date.now() - state.brushSitesReceivedAt) / 1000);
   for (const card of document.querySelectorAll("[data-brush-site-card]")) {
     const site = brushSites().find((item) => item.site_id === card.dataset.brushSiteCard);
-    if (site) card.querySelector("[data-site-next-run]").textContent = brushNextRunText(site, elapsed);
+    if (!site) continue;
+    card.querySelector("[data-site-next-run]").textContent = brushNextRunText(site, elapsed);
+    card.querySelector("[data-site-status]").textContent = brushSummaryStatus(site, elapsed);
+    card.querySelector("[data-site-last-run]").textContent = brushLastRunText(site);
+    card.dataset.activity = site.running ? "running" : !site.enabled ? "stopped" : "waiting";
   }
+}
+
+export function brushSummaryStatus(site, elapsed = 0) {
+  if (site.enabled === undefined) return "正在读取状态…";
+  if (site.running) return !site.enabled ? "正在停止刷流"
+    : site.progress_activity === "retention" ? "正在保种检查" : "正在刷流";
+  if (!site.enabled) return "刷流已停止";
+  if (!site.scheduler_ready) return "等待配置";
+  if (site.next_run_in_seconds == null || !Number.isFinite(Number(site.next_run_in_seconds))) return "等待刷流（即将开始）";
+  const seconds = Math.max(0, Math.ceil(Number(site.next_run_in_seconds) - elapsed));
+  return seconds ? `等待刷流（${seconds}秒后）` : "等待刷流（即将开始）";
+}
+
+export function brushLastRunText(site, now = Date.now()) {
+  const timestamp = site.last_cycle_finished || site.last_cycle_started;
+  if (!timestamp) return "尚未刷流";
+  const date = new Date(timestamp).getTime();
+  if (!Number.isFinite(date)) return "尚未刷流";
+  const seconds = Math.max(0, Math.floor((now - date) / 1000));
+  const age = seconds < 60 ? `${seconds}秒` : seconds < 3600 ? `${Math.floor(seconds / 60)}分钟`
+    : seconds < 86400 ? `${Math.floor(seconds / 3600)}小时` : `${Math.floor(seconds / 86400)}天`;
+  const firstCycleRunning = !site.last_cycle_finished && (site.cycle_running ?? (site.running && site.progress_activity === "cycle"));
+  return `${firstCycleRunning ? "本轮开始" : "上次刷流"}：${age}前`;
+}
+
+function saveBrushExpansion() {
+  try { window.localStorage.setItem("brush-site-expanded", JSON.stringify([...state.brushSiteExpanded])); }
+  catch (_error) { /* Expanding a site remains usable without browser storage. */ }
+}
+
+export function renderBrushDetailsToggle() {
+  const expanded = [...document.querySelectorAll("[data-brush-site-card]")].some((card) => card.open);
+  const button = $("#brush-details-toggle");
+  button?.setAttribute("aria-expanded", String(expanded));
+  button?.setAttribute("aria-label", `刷流服务：${expanded ? "收起" : "展开"}所有站点详情`);
+  const metrics = $("#brush-total-metrics");
+  if (metrics) metrics.hidden = !expanded;
+}
+
+export function toggleBrushDetails() {
+  const cards = [...document.querySelectorAll("[data-brush-site-card]")];
+  const expand = !cards.some((card) => card.open);
+  for (const card of cards) {
+    card.open = expand;
+    state.brushSiteExpanded.set(card.dataset.brushSiteCard, expand);
+  }
+  saveBrushExpansion();
+  renderBrushDetailsToggle();
+}
+
+export function bindBrushDashboard() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem("brush-site-expanded") || "[]");
+    if (Array.isArray(saved)) state.brushSiteExpanded = new Map(saved.filter((entry) => (
+      Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "boolean"
+    )));
+  } catch (_error) { /* Start with compact site rows when storage is unavailable. */ }
+  $("#brush-details-toggle").addEventListener("click", toggleBrushDetails);
+  $("#brush-site-list").addEventListener("toggle", (event) => {
+    const card = event.target;
+    if (!card.matches("[data-brush-site-card]")) return;
+    state.brushSiteExpanded.set(card.dataset.brushSiteCard, card.open);
+    saveBrushExpansion();
+    renderBrushDetailsToggle();
+  }, true);
 }
 
 export function renderBrushEta() {
@@ -205,9 +299,10 @@ export function closeBrushCandidateDialog() {
 }
 
 export async function toggleAllBrush() {
-  if (state.brushGlobalEnabled === undefined || state.brushGlobalTogglePending) return;
+  if (state.brushGlobalEnabled === undefined || state.brushGlobalTogglePending || state.brushSiteTogglePending.size) return;
   const action = state.brushGlobalEnabled ? "stop" : "start";
   state.brushGlobalTogglePending = action;
+  state.brushControlVersion += 1;
   renderBrushToggles();
   try {
     const data = await requestJson(`/api/brush/${action}`, { method: "POST", body: "{}" });
@@ -216,8 +311,8 @@ export async function toggleAllBrush() {
   } catch (error) {
     notifyErrorToast(error);
   } finally {
+    await loadBrushStatus({ force: true });
     state.brushGlobalTogglePending = "";
-    await loadBrushStatus();
     renderBrushToggles();
   }
 }
@@ -229,6 +324,7 @@ export async function toggleBrush(siteId) {
   const action = nextServiceToggleAction(site.enabled, site.running, state.brushSiteTogglePending.get(siteId));
   if (!action) return;
   state.brushSiteTogglePending.set(siteId, action);
+  state.brushControlVersion += 1;
   renderBrushToggles();
   try {
     const data = await requestJson(`/api/brush/${action}`, {
@@ -240,9 +336,9 @@ export async function toggleBrush(siteId) {
   } catch (error) {
     notifyErrorToast(error);
   } finally {
+    await loadBrushStatus({ force: true });
     state.brushSiteTogglePending.delete(siteId);
     renderBrushToggles();
-    await loadBrushStatus();
   }
 }
 

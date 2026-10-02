@@ -44,6 +44,8 @@ class BrushRuntime:
             "running": False,
             "last_started": "",
             "last_finished": "",
+            "last_cycle_started": "",
+            "last_cycle_finished": "",
             "last_added": 0,
             "last_message": "",
             "progress_percent": 0,
@@ -61,6 +63,7 @@ class BrushRuntime:
             "qbit_connection_error": "",
             "qbit_connection_error_at": "",
         }
+        self._status.update(self.state.latest_brush_cycle_times())
         self._cycle_active = False
         self._retention_active = False
         self._activity_progress: dict[str, dict[str, Any]] = {
@@ -158,6 +161,8 @@ class BrushRuntime:
                 result.update(self._activity_progress[active_activity])
                 result["progress_activity"] = active_activity
             result["running"] = cycle_running or retention_running
+            result["cycle_running"] = cycle_running
+            result["retention_running"] = retention_running
         values = self.settings.load()
         enabled = bool(values.get("brush_enabled", False))
         scheduler_ready = enabled and self._configuration_complete(values)
@@ -199,6 +204,7 @@ class BrushRuntime:
         with self._status_lock:
             if activity == "cycle":
                 self._cycle_active = active
+                self._status["last_cycle_started" if active else "last_cycle_finished"] = utc_now()
             elif activity == "retention":
                 self._retention_active = active
 

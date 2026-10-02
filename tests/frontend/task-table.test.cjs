@@ -90,6 +90,9 @@ async function createApp(fetch = undefined) {
     ["#other-tasks-body", otherBody],
     ["#brush-task-count", brushCount],
     ["#other-task-count", otherCount],
+    ["#brush-status-text", new FakeElement("span")],
+    ["#brush-count", new FakeElement("span")],
+    ["#brush-count-val", new FakeElement("span")],
   ]);
 
   const document = {
@@ -121,6 +124,12 @@ async function createApp(fetch = undefined) {
     updateBrushTaskSelectionUi: namespace("tasks").updateBrushTaskSelectionUi,
     brushTasksForSite: namespace("brush-sites").brushTasksForSite,
     brushNextRunText: namespace("brush").brushNextRunText,
+    brushSummaryStatus: namespace("brush").brushSummaryStatus,
+    brushLastRunText: namespace("brush").brushLastRunText,
+    brushTaskMetrics: namespace("brush-sites").brushTaskMetrics,
+    renderBrushStatus: namespace("brush").renderBrushStatus,
+    loadBrushStatus: namespace("brush").loadBrushStatus,
+    toggleBrushDetails: namespace("brush").toggleBrushDetails,
     renderBrushToggles: namespace("brush").renderBrushToggles,
     toggleAllBrush: namespace("brush").toggleAllBrush,
     registry,
@@ -196,6 +205,11 @@ test("顶部刷流请求控制所有站点且待处理时阻止重复提交", as
   let finishRequest;
   const { app } = await createApp(async (url, options) => {
     calls.push({ url, options });
+    if (url === "/api/brush/status") return {
+      ok: true, json: async () => ({ global_enabled: false, sites: [
+        { site_id: "mteam-default", enabled: false }, { site_id: "other", enabled: false },
+      ] }),
+    };
     await new Promise((resolve) => { finishRequest = resolve; });
     return { ok: true, json: async () => ({ enabled: false, message: "已停止所有站点" }) };
   });
@@ -215,6 +229,93 @@ test("顶部刷流请求控制所有站点且待处理时阻止重复提交", as
   await pending;
   assert.equal(top.textContent, "开始刷流");
   assert.equal(top.disabled, false);
+  assert.equal(calls[1].url, "/api/brush/status", "全局操作结束后必须重新读取全部站点，即使此前有状态请求在途");
+  assert.ok(app.state.brushSites.every((site) => !site.enabled));
+});
+
+test("全局操作前发出的旧状态响应不能覆盖操作后的站点状态", async () => {
+  let finishOld;
+  let statusReads = 0;
+  const snapshot = (enabled) => ({ global_enabled: enabled, sites: [
+    { site_id: "mteam-default", enabled }, { site_id: "other", enabled },
+  ] });
+  const { app } = await createApp(async (url) => {
+    if (url === "/api/brush/status" && ++statusReads === 1) {
+      await new Promise((resolve) => { finishOld = resolve; });
+      return { ok: true, json: async () => snapshot(true) };
+    }
+    return { ok: true, json: async () => url === "/api/brush/status" ? snapshot(false) : { enabled: false } };
+  });
+  app.registry.set("#toggle-brush", new FakeElement("button"));
+  app.registry.set("#toast", new FakeElement("div"));
+  app.state.brushGlobalEnabled = true;
+  const oldRead = app.loadBrushStatus();
+  await app.toggleAllBrush();
+  assert.equal(app.state.brushGlobalEnabled, false);
+  finishOld(); await oldRead;
+  assert.equal(app.state.brushGlobalEnabled, false);
+  assert.ok(app.state.brushSites.every((site) => !site.enabled));
+});
+
+test("全局操作期间忽略 SSE 的中间状态，单站请求未完成时不能发起全局操作", async () => {
+  const { app } = await createApp(() => { throw new Error("unexpected request"); });
+  const top = new FakeElement("button");
+  app.registry.set("#toggle-brush", top);
+  app.state.brushGlobalEnabled = false;
+  app.state.brushGlobalTogglePending = "start";
+  app.renderBrushStatus({ global_enabled: true, sites: [{ site_id: "other", enabled: true }] });
+  assert.equal(app.state.brushGlobalEnabled, false);
+  app.state.brushGlobalTogglePending = "";
+  app.state.brushSiteTogglePending.set("other", "start");
+  app.renderBrushToggles();
+  assert.equal(top.disabled, true);
+  await app.toggleAllBrush();
+  assert.equal(app.state.brushGlobalTogglePending, "");
+});
+
+test("刷流菜单统一展开和收起全部站点，保留各站点行", async () => {
+  const { app } = await createApp();
+  const cards = [new FakeElement("details", { brushSiteCard: "mteam-default" }), new FakeElement("details", { brushSiteCard: "other" })];
+  const toggle = new FakeElement("button");
+  const totals = new FakeElement("div");
+  app.registry.set("[data-brush-site-card]", cards);
+  app.registry.set("#brush-details-toggle", toggle);
+  app.registry.set("#brush-total-metrics", totals);
+  app.toggleBrushDetails();
+  assert.ok(cards.every((card) => card.open));
+  assert.equal(toggle.attributes["aria-expanded"], "true");
+  assert.equal(totals.hidden, false);
+  app.toggleBrushDetails();
+  assert.ok(cards.every((card) => !card.open && !card.hidden));
+  assert.equal(toggle.attributes["aria-expanded"], "false");
+  assert.equal(totals.hidden, true);
+  assert.equal(app.state.brushSiteExpanded.get("other"), false);
+});
+
+test("折叠摘要分别显示等待倒计时、运行和停止状态，使用刷流专用时间", async () => {
+  const { app } = await createApp();
+  assert.equal(app.brushSummaryStatus({ enabled: true, scheduler_ready: true, next_run_in_seconds: 75 }, 5), "等待刷流（70秒后）");
+  assert.equal(app.brushSummaryStatus({ enabled: true, running: true, progress_activity: "cycle" }), "正在刷流");
+  assert.equal(app.brushSummaryStatus({ enabled: false, running: false }), "刷流已停止");
+  assert.equal(app.brushSummaryStatus({ enabled: true, scheduler_ready: false }), "等待配置");
+  const now = Date.parse("2026-10-02T12:00:00Z");
+  assert.equal(app.brushLastRunText({ last_cycle_finished: "2026-10-02T11:55:00Z", last_finished: "2026-10-02T11:59:59Z" }, now), "上次刷流：5分钟前");
+  assert.equal(app.brushLastRunText({ last_finished: "2026-10-02T11:59:59Z" }, now), "尚未刷流");
+  assert.equal(app.brushLastRunText({ last_cycle_started: "2026-10-02T11:55:00Z", cycle_running: false }, now), "上次刷流：5分钟前");
+});
+
+test("磁盘数字统计估算已下载大小和完整大小，按站点隔离且不使用累计下载流量", async () => {
+  const { app } = await createApp();
+  app.state.taskItems.brush = [
+    task({ site_id: "mteam-default", size: 100, progress: 25, downloaded: 900 }),
+    task({ site_id: "other", size: 200, progress: 100, downloaded: 600 }),
+  ];
+  const site = app.brushTaskMetrics(app.brushTasksForSite("mteam-default"));
+  const all = app.brushTaskMetrics(app.state.taskItems.brush);
+  assert.equal(site.downloadedSize, 25);
+  assert.equal(site.size, 100);
+  assert.equal(all.downloadedSize, 225);
+  assert.equal(all.size, 300);
 });
 
 test("刷流站点筛选隔离任务、分页与批量选择，刷新后保持所选站点", async () => {
