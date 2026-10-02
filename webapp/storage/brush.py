@@ -21,8 +21,12 @@ TRACKER_UNREGISTERED_REASON = "Tracker 报告 Not registered"
 
 
 class BrushStateStore(Repository):
-    def __init__(self, path: Path | str | None = None, *, database: Database | None = None) -> None:
+    def __init__(
+        self, path: Path | str | None = None, *, database: Database | None = None,
+        site_id: str = "mteam-default",
+    ) -> None:
         super().__init__(database or Database(path))
+        self.site_id = site_id
         self.message_store = MessageStore(self.database)
         self.history = BrushHistory(self.database)
         self.reannounce = ReannounceStateStore(self.database)
@@ -535,6 +539,7 @@ class BrushStateStore(Repository):
             traceback_text=traceback_text,
             payload=payload,
             occurred_unix=occurred_unix,
+            site_id=self.site_id,
         )
 
     def messages(self, page: int = 1, page_size: int = 20, severity: str = "all") -> dict[str, Any]:

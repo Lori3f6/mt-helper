@@ -90,7 +90,7 @@ def _mirror_brush_log(connection: sqlite3.Connection, row: dict[str, Any]) -> in
     else:
         title = f"{source}：{event_type or '消息'}"
         message = message or title
-    return _insert_message(
+    message_id = _insert_message(
         connection,
         source=source,
         event_type=event_type,
@@ -105,6 +105,11 @@ def _mirror_brush_log(connection: sqlite3.Connection, row: dict[str, Any]) -> in
         traceback_text=str(row.get("traceback", "") or ""),
         payload=row,
     )
+    if row.get("site_id"):
+        connection.execute(
+            "UPDATE messages SET site_id = ? WHERE id = ?", (str(row["site_id"]), message_id)
+        )
+    return message_id
 
 
 def _backfill_message_history(connection: sqlite3.Connection) -> None:

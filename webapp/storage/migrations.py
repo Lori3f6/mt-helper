@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import schema_brush, schema_magic, schema_messages
 from .message_records import _backfill_message_history
+from .schema_utils import ensure_columns
 
 
 def _initial_schema(connection):
@@ -19,7 +20,60 @@ def _initial_schema(connection):
     _backfill_message_history(connection)
 
 
-MIGRATIONS = ((_initial_schema, "adopt brush, magic and notification schemas"),)
+def _add_site_identity(connection):
+    """Mark existing tracker records as the original M-Team instance."""
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS site_instances (
+            site_id TEXT PRIMARY KEY,
+            adapter_type TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    connection.execute(
+        """
+        INSERT OR IGNORE INTO site_instances (site_id, adapter_type, display_name)
+        VALUES ('mteam-default', 'mteams', 'M-Team')
+        """
+    )
+    scoped_tables = (
+        "brush_torrents", "brush_torrent_metrics", "brush_torrent_cooldowns",
+        "brush_rss_rejections", "brush_auto_reannounce", "brush_logs",
+        "magic_torrents", "magic_snapshots", "magic_actions", "magic_candidates",
+        "magic_metrics", "magic_cooldowns", "magic_replacements",
+    )
+    for table in scoped_tables:
+        ensure_columns(
+            connection, table, (("site_id", "TEXT NOT NULL DEFAULT 'mteam-default'"),)
+        )
+    ensure_columns(connection, "messages", (("site_id", "TEXT NOT NULL DEFAULT ''"),))
+    connection.execute(
+        """
+        UPDATE messages SET site_id = 'mteam-default'
+        WHERE site_id = '' AND source IN ('刷流', '刷魔', 'M-Team 账号信息')
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_brush_site_torrents ON brush_torrents (site_id, mteam_id)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_brush_site_rejections ON brush_rss_rejections (site_id, mteam_id)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_magic_site_torrents ON magic_torrents (site_id, mteam_id)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_messages_site_time ON messages (site_id, occurred_unix)"
+    )
+
+
+MIGRATIONS = (
+    (_initial_schema, "adopt brush, magic and notification schemas"),
+    (_add_site_identity, "identify the original M-Team site instance"),
+)
 
 
 def migrate(connection: sqlite3.Connection, path: Path) -> None:
