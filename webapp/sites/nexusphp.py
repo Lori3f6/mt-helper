@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from bs4 import BeautifulSoup, NavigableString, Tag
 
 from ..cancellation import CancellationToken
+from ..diagnostics import fact_diagnostics
 from ..drivers.base import SiteDriver, TorrentCandidate
 from ..drivers.browser import BrowserResponse, HeadlessBrowser
 from ..drivers.torrent_metadata import torrent_info_hashes
@@ -367,6 +368,22 @@ class NexusPHPDriver(SiteDriver):
         seeders = re.search(r"([\d,]+)\s*(?:个做种者|個做種者|seeders?\b)", peer_text, re.I)
         leechers = re.search(r"([\d,]+)\s*(?:个下载者|個下載者|leechers?\b)", peer_text, re.I)
         discount, down, up, end, end_status = _promotion(heading, self.zone)
+        raw = {}
+        if down is None:
+            classes = sorted({name.lower() for node in heading.find_all(True)
+                              for name in node.get('class', []) if name.lower() in _PROMOTIONS})
+            raw['promotion_diagnostics'] = fact_diagnostics(
+                '缺少免费信息，无法确认种子免费', 'UnknownPromotion', {
+                    'adapter': type(self).__name__, 'torrent_id': torrent_id,
+                    'detail_path': urlsplit(response.url).path, 'http_status': response.status,
+                    'session_verified': self._session_verified,
+                    'promotion_scope': 'h1#top', 'recognized_marker_classes': classes,
+                    'heading_child_tags': [node.name for node in heading.find_all(True)][:30],
+                    'cause': 'conflicting_promotion_markers' if classes else 'no_recognized_promotion_marker',
+                    'explanation': ('标题内优惠标记互相冲突，不能确认优惠。' if classes else
+                                    '种子标题没有已识别的优惠标记；未将无标记种子推定为普通或免费。'),
+                },
+            )
         published = self._items.get(torrent_id, {}).get("publish_time")
         if not published:
             row = download.find_parent("tr")
@@ -379,6 +396,7 @@ class NexusPHPDriver(SiteDriver):
             leechers=int(leechers[1].replace(",", "")) if leechers else None,
             published_at=published.isoformat() if published else "",
             discount_end_at=end, discount_end_status=end_status,
+            raw=raw,
         )
 
     def fetch_torrent(self, candidate: TorrentCandidate) -> bytes:

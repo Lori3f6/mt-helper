@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ..cancellation import BrushStopped
-from ..diagnostics import exception_diagnostics
+from ..diagnostics import exception_diagnostics, fact_diagnostics, redact_diagnostics
 from ..drivers import find_added_task
 from ..drivers.http_audit import request_scope
 from ..drivers.base import TorrentCandidate
@@ -29,6 +30,8 @@ from .runtime import BrushRuntime
 from .rss import parse_datetime
 from .task_details import task_brief
 
+LOGGER = logging.getLogger(__name__)
+
 
 class BrushCycle:
     def __init__(self, runtime: BrushRuntime, retention: BrushRetention):
@@ -36,6 +39,36 @@ class BrushCycle:
         self.state = runtime.state
         self.settings = runtime.settings
         self.retention = retention
+
+    def _log_diagnostic(self, diagnostic, torrent_id=""):
+        log = LOGGER.warning if diagnostic['error_type'] == 'UnknownPromotion' else LOGGER.error
+        log(
+            "site=%s adapter=%s torrent_id=%s trace_id=%s %s: %s\nevidence=%s\n%s",
+            self.runtime.site_policy.site_id, self.runtime.site_policy.adapter_type,
+            torrent_id, diagnostic['trace_id'], diagnostic['error_type'], diagnostic['message'],
+            redact_diagnostics(json.dumps(diagnostic.get('evidence', {}), ensure_ascii=False)),
+            diagnostic['traceback'],
+        )
+
+    def _record_unknown_promotion(self, candidate):
+        diagnostic = candidate.raw.get('promotion_diagnostics') or fact_diagnostics(
+            '缺少免费信息，无法确认种子免费', 'UnknownPromotion', {
+                'adapter': self.runtime.site_policy.adapter_type, 'torrent_id': candidate.torrent_id,
+                'discount': candidate.discount, 'download_multiplier': candidate.download_multiplier,
+                'cause': 'adapter_did_not_supply_promotion', 'session_verified': None,
+            },
+        )
+        self._log_diagnostic(diagnostic, candidate.torrent_id)
+        self.state.record_message(
+            source=f'{self.runtime.site_policy.label} 刷流', event_type='candidate_promotion_unknown',
+            severity='warning', title=f'种子免费状态无法确认（ID {candidate.torrent_id}）',
+            message=diagnostic['message'],
+            details=redact_diagnostics(json.dumps(diagnostic['evidence'], ensure_ascii=False, indent=2)),
+            trace_id=diagnostic['trace_id'], error_type=diagnostic['error_type'],
+            traceback_text=diagnostic['traceback'],
+            payload={'torrent_id': candidate.torrent_id, 'diagnostic': diagnostic},
+        )
+        return diagnostic
 
     def _execute_cycle(self) -> dict[str, Any]:
         with self.runtime._http_cancellation_scope():
@@ -60,6 +93,7 @@ class BrushCycle:
             raise
         except Exception as exc:
             diagnostic = exception_diagnostics(exc)
+            self._log_diagnostic(diagnostic)
             message_id = self.state.finish_brush_run(
                 run_id,
                 status="error",
@@ -544,6 +578,7 @@ class BrushCycle:
                 diagnostic = exception_diagnostics(
                     last_detail_error or RuntimeError("获取种子详情失败")
                 )
+                self._log_diagnostic(diagnostic, torrent_id)
                 failed_seeds.append(
                     {
                         "id": torrent_id,
@@ -575,6 +610,10 @@ class BrushCycle:
 
             if decision.reasons:
                 reason_text = "、".join(decision.reasons)
+                diagnostic = None
+                if candidate.download_multiplier is None and values.get('brush_free_only', True):
+                    diagnostic = self._record_unknown_promotion(candidate)
+                    reason_text += f'；诊断编号：{diagnostic["trace_id"]}'
                 cache_candidate_rejection(torrent_id, list(decision.cacheable_reasons))
                 set_candidate_progress(
                     item_index,
@@ -583,6 +622,8 @@ class BrushCycle:
                     result="not_qualified",
                     reason=reason_text,
                 )
+                if diagnostic:
+                    report.update(item_index, diagnostic=diagnostic)
                 continue
 
             self.state.cache_rejection(torrent_id, "", 0)

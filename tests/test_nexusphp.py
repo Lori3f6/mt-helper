@@ -100,6 +100,27 @@ class NexusPHPTests(unittest.TestCase):
         self.assertIsNone(candidate.download_multiplier)
         self.assertIsNone(candidate.upload_multiplier)
         self.assertEqual(candidate.discount_end_status, "unknown")
+        diagnostic = candidate.raw['promotion_diagnostics']
+        self.assertEqual(diagnostic['evidence']['cause'], 'no_recognized_promotion_marker')
+        self.assertEqual(diagnostic['evidence']['http_status'], 200)
+        self.assertIn('get_torrent', diagnostic['traceback'])
+        self.assertEqual(diagnostic['error_type'], 'UnknownPromotion')
+
+    def test_promotion_diagnostic_distinguishes_authenticated_missing_and_conflicting_badges(self):
+        for badge, cause in [('unknown-decoration', 'no_recognized_promotion_marker'),
+                             ('free halfdown', 'conflicting_promotion_markers')]:
+            with self.subTest(cause=cause):
+                driver = self.driver(nexusphp_cookie='session=private-session')
+                html = fixture('details.html').replace('class="free"', f'class="{badge}"')
+                html += '<div id="info_block"><a href="userdetails.php?id=42">fixture</a></div>'
+                self.mock_page(driver, html, url='https://tracker.invalid/details.php?id=701&token=private-token')
+                candidate = driver.get_torrent('701')
+                diagnostic = candidate.raw['promotion_diagnostics']
+                self.assertTrue(diagnostic['evidence']['session_verified'])
+                self.assertEqual(diagnostic['evidence']['cause'], cause)
+                self.assertEqual(diagnostic['evidence']['detail_path'], '/details.php')
+                self.assertNotIn('private-token', str(diagnostic))
+                self.assertNotIn('private-session', str(diagnostic))
 
     def test_verified_free_without_deadline_is_not_assumed_permanent(self):
         driver = self.driver()
