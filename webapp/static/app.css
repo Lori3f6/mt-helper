@@ -248,10 +248,10 @@ tr:last-child td { border-bottom: 0; }
 .task-path-separator { color: var(--muted); }
 .status-metrics-grid { display: grid; grid-template-columns: 0.7fr 1.1fr 1.4fr; gap: 8px; }
 #magic-dashboard .status-metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.qbit-metrics-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.qbit-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .qbit-traffic { min-width: 0; white-space: nowrap; }
 .qbit-traffic strong, .qbit-traffic small { display: block; }
-.qbit-traffic small { margin-top: 2px; color: var(--muted); font-size: 11px; }
+.qbit-traffic small { margin-top: 2px; color: var(--muted); font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
 .status-metrics-grid > div { padding: 9px 10px; background: var(--surface-muted); border: 1px solid var(--metric-border); border-radius: 5px; min-width: 0; }
 .status-metrics-grid > div > span:first-child { display: block; color: var(--muted); font-size: 12px; }
 .status-metrics-grid strong { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 700; color: var(--text); white-space: nowrap; letter-spacing: -0.2px; }

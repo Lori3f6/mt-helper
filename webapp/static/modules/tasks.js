@@ -406,7 +406,7 @@ export function renderQbitStatus(data) {
     const downloaded = values["#qbit-downloaded"];
     const seeds = values["#qbit-seeds"];
     const peers = values["#qbit-peers"];
-    summary.textContent = `${compactConnection} · ↑ ${uploadSpeed} (${uploaded}) · ↓ ${downloadSpeed} (${downloaded}) · Seeds ${seeds} / Peers ${peers}`;
+    summary.textContent = `${compactConnection} · ↑ ${uploadSpeed} · ${uploaded}（${peers} Peers） · ↓ ${downloadSpeed} · ${downloaded}（${seeds} Seeds）`;
   }
 }
 
