@@ -533,7 +533,8 @@ class BrushService:
     def _set_progress(self, percent: float, label: str, activity: str = "cycle") -> None:
         return self.runtime._set_progress(percent, label, activity)
 
-    _configuration_complete = staticmethod(BrushRuntime._configuration_complete)
+    def _configuration_complete(self, values: dict[str, Any]) -> bool:
+        return self.runtime._configuration_complete(values)
 
     def _set_next_brush_at(self, deadline: float | None) -> None:
         return self.runtime._set_next_brush_at(deadline)
