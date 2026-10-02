@@ -82,7 +82,6 @@ class WebBackend:
         self.settings = settings or SettingsStore()
         self.site_policy = SiteRegistry.get(MTEAM_SITE.site_id)
         self._settings_update_lock = threading.RLock()
-        self._site_cycle_lock = threading.Lock()
         self._site_registry_lock = threading.RLock()
         self._startup_cache_prepared = False
         self.database = database or Database(resolve_database_path(self.settings.path))
@@ -91,7 +90,6 @@ class WebBackend:
             self.settings,
             state=BrushStateStore(database=self.database, site_id=self.site_policy.site_id),
             site_policy=self.site_policy,
-            cycle_lock=self._site_cycle_lock,
         )
         self.magic = MagicService(
             self.settings,
@@ -158,7 +156,6 @@ class WebBackend:
         service = BrushService(
             view, state=BrushStateStore(database=database, site_id=site_id),
             site_policy=policy, site_client_factory=factory,
-            cycle_lock=self._site_cycle_lock,
         )
         service.runtime.global_hash_provider = self._all_brush_hashes
         with self._site_registry_lock:

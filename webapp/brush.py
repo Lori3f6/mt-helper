@@ -58,7 +58,6 @@ class BrushService:
         state: BrushStateStore | None = None,
         site_policy: SitePolicy = MTEAM_SITE,
         site_client_factory=None,
-        cycle_lock=None,
     ) -> None:
         self.settings = settings
         self.site_policy = site_policy
@@ -84,7 +83,7 @@ class BrushService:
         self.retention = BrushRetention(self.runtime)
         self.cycle = BrushCycle(self.runtime, self.retention, site_policy.parse_brush_rss)
         self.discounts = site_policy.create_discount_refresh(self.runtime)
-        self._run_lock = cycle_lock or threading.Lock()
+        self._run_lock = threading.Lock()
         self._retention_lock = threading.Lock()
         self._stop = self.runtime._stop
         self._cycle_stop = self.runtime._cycle_stop
