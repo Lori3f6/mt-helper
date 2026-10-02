@@ -16,6 +16,7 @@ from typing import Any
 
 from .errors import WebAppError
 from .files import atomic_write_json
+from .torrent_directory import TorrentDirectory
 from .settings_schema import (
     BOOLEAN_SETTINGS,
     BARK_NOTIFICATION_LEVELS,
@@ -48,6 +49,7 @@ class SettingsStore:
             self._lock = _LOCKS.setdefault(self.path.resolve(), threading.RLock())
         self._cached = None
         self._signature = None
+        self.torrent_directory = TorrentDirectory()
 
     def load(self) -> dict[str, Any]:
         with self._lock:
@@ -133,6 +135,9 @@ class SettingsStore:
         result["secret_status"] = {
             key: bool(str(values.get(key, "")).strip()) for key in sorted(SECRET_KEYS)
         }
+        result["torrent_directory_status"] = self.torrent_directory.status(
+            str(values.get("common_torrent_dir", values.get("brush_torrent_dir", "")))
+        )
         return result
 
     def resolve_request(self, payload: dict[str, Any] | None) -> dict[str, Any]:

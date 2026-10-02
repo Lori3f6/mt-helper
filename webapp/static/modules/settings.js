@@ -1,7 +1,7 @@
 import { requestJson } from "./api.js";
 import { loadBrushStatus } from "./brush.js";
 import { autoSaveFor, bindAutoSave } from "./autosave.js";
-import { $, setTestResult } from "./dom.js";
+import { $, setTestResult, showToast } from "./dom.js";
 import { errorText, notifyErrorToast } from "./messages.js";
 import { appAccessGranted, state } from "./state.js";
 
@@ -106,15 +106,17 @@ function renderSiteTabs() {
 }
 
 export function bindSiteSettingsUi() {
+  function hasPendingSiteChanges() {
+    const activeForm = $(activeSiteId === "mteam-default" || sites.find((site) => site.site_id === activeSiteId)?.adapter_type === "mteams"
+      ? "#brush-settings-form" : "#generic-brush-settings-form");
+    if (!autoSaveFor(activeForm)?.hasChanges()) return false;
+    showToast("当前站点有未保存的修改，请先点击“确认保存”并等待完成。");
+    return true;
+  }
   $("#site-brush-tabs").addEventListener("click", (event) => {
     const button = event.target.closest("[data-site-id]");
     if (!button || button.dataset.siteId === activeSiteId) return;
-    const activeForm = $(activeSiteId === "mteam-default" || sites.find((site) => site.site_id === activeSiteId)?.adapter_type === "mteams"
-      ? "#brush-settings-form" : "#generic-brush-settings-form");
-    if (autoSaveFor(activeForm)?.hasChanges()) {
-      setTestResult("site-create-status", "请等待当前站点的设置保存完成");
-      return;
-    }
+    if (hasPendingSiteChanges()) return;
     activeSiteId = button.dataset.siteId;
     fillSettings(state.settings);
     renderSiteTabs();
@@ -128,6 +130,11 @@ export function bindSiteSettingsUi() {
   createForm.elements.namedItem("rss_url").required = true;
   createForm.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (hasPendingSiteChanges()) return;
+    if (document.activeElement?.form === createForm && ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) {
+      setTestResult("site-create-status", "请先离开正在编辑的设置项，再点击“创建站点”。");
+      return;
+    }
     const submit = createForm.querySelector('button[type="submit"]');
     submit.disabled = true;
     const kind = createForm.elements.namedItem("adapter_type").value;
@@ -199,7 +206,20 @@ export function readSettingsForm(formId) {
   return values;
 }
 
+export function renderTorrentDirectoryStatus(data) {
+  const status = data.torrent_directory_status;
+  const warning = $("#torrent-directory-warning");
+  const effective = $("#torrent-directory-effective");
+  if (!warning || !effective) return;
+  warning.textContent = status?.warning || "";
+  warning.hidden = !status?.warning;
+  warning.classList.toggle("error", status?.available === false);
+  effective.textContent = status?.effective_path ? `当前种子文件保存目录：${status.effective_path}` : "";
+  effective.hidden = !status?.effective_path;
+}
+
 export function fillSettings(data) {
+  renderTorrentDirectoryStatus(data);
   const connectionForm = $("#connection-settings-form");
   const commonForm = $("#common-settings-form");
   const brushForm = $("#brush-settings-form");
@@ -335,7 +355,6 @@ export function bindSettingsAutoSave() {
     bindAutoSave(form, {
       ready: appAccessGranted,
       load: loadSettings,
-      blurFields: ["web_host", "web_allowed_subnets"],
       read: () => readSettingsForm(id),
       validate: validateSettings,
       save: (payload) => {
@@ -360,7 +379,10 @@ export function bindSettingsAutoSave() {
         if (siteForm) {
           const index = sites.findIndex((site) => site.site_id === response.site_id);
           if (index >= 0) sites[index] = { ...sites[index], ...response };
-        } else state.settings = data;
+        } else {
+          state.settings = data;
+          renderTorrentDirectoryStatus(data);
+        }
         for (const name of Object.keys(submitted)) {
           const field = form.elements.namedItem(name);
           if (!field || !isCurrent(name)) continue;

@@ -357,7 +357,7 @@
             <h2>通用设置</h2>
           </div>
         </div>
-        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
+        <div class="notice settings-autosave-banner" role="note">修改后，请点击“确认保存”应用设置</div>
 
         <fieldset>
           <legend>qBittorrent 资源 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">任务上限统计全部任务；剩余空间下限保护 qBittorrent 所在磁盘。</span></span></legend>
@@ -368,11 +368,13 @@
             <label><span class="label-with-help">自动任务保存路径 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填写 qBittorrent 可访问的路径；Docker 部署时用 qBittorrent 容器内路径。</span></span></span>
               <input name="common_save_path" type="text" value="/downloads">
             </label>
-            <label><span class="label-with-help">种子文件目录 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">Web 应用读写 .torrent 文件的目录，须对应用进程可写；默认使用项目 data/torrent-files 目录。</span></span></span>
+            <label><span class="label-with-help">种子文件目录 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">Web 应用读写 .torrent 文件的目录，须对应用进程可写；不可写时自动使用系统临时目录，并在此处提示。默认使用项目 data/torrent-files 目录。</span></span></span>
               <input name="common_torrent_dir" type="text">
             </label>
             <label>空任务列表确认次数<input name="common_qbit_healthy_empty_confirmations" type="number" min="1" max="10" step="1" value="3"></label>
           </div>
+          <div id="torrent-directory-warning" class="notice warning torrent-directory-warning" role="alert" hidden></div>
+          <p id="torrent-directory-effective" class="field-help" hidden></p>
           <div id="qbit-free-space-display" class="qbit-free-space" hidden>
             <span>qBittorrent 当前可用空间</span>
             <strong id="qbit-free-space-value">—</strong>
@@ -407,6 +409,7 @@
 
         <div class="form-actions" data-autosave-feedback hidden>
           <span id="settings-status-common" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+          <button class="button" type="submit" data-settings-save>确认保存</button>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
@@ -419,9 +422,9 @@
             <h2>连接设置</h2>
           </div>
         </div>
-        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
+        <div class="notice settings-autosave-banner" role="note">修改后，请点击“确认保存”应用设置</div>
         <fieldset>
-          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址须为有效的 IPv4/IPv6 地址或主机名，例如 0.0.0.0 或 localhost；离开输入框后自动保存，需重启生效。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
+          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址须为有效的 IPv4/IPv6 地址或主机名，例如 0.0.0.0 或 localhost；点击“确认保存”后应用，需重启生效。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
           <label>监听地址<input name="web_host" type="text" form="connection-settings-form" placeholder="0.0.0.0"></label>
           <label>允许访问网段（CIDR）<input name="web_allowed_subnets" type="text" form="connection-settings-form"></label>
           <div class="auth-security-block">
@@ -443,6 +446,7 @@
                 </div>
                 <div class="test-line" data-autosave-feedback hidden>
                   <span id="auth-settings-status" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+                  <button class="button" type="submit" data-settings-save>确认保存</button>
                   <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
                 </div>
               </fieldset>
@@ -483,6 +487,7 @@
 
         <div class="form-actions" data-autosave-feedback hidden>
           <span id="settings-status-connection" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+          <button class="button" type="submit" data-settings-save>确认保存</button>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
@@ -513,10 +518,10 @@
             <h2>刷流设置</h2>
           </div>
         </div>
-        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
+        <div class="notice settings-autosave-banner" role="note">修改后，请点击“确认保存”应用设置</div>
 
         <fieldset>
-          <legend>M-Team <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">API key 显示为掩码；点眼睛查看或编辑，清空后离开输入框会自动删除。</span></span></legend>
+          <legend>M-Team <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">API key 显示为掩码；点眼睛查看或编辑，清空并点击“确认保存”后删除。</span></span></legend>
           <div class="grid two">
             <label data-default-mteam-only><span class="label-with-help">默认分类 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">手动添加 M-Team 种子时使用。</span></span></span><input name="qbit_default_category" type="text"></label>
             <label data-default-mteam-only><span class="label-with-help">默认标签 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">手动添加 M-Team 种子时使用。</span></span></span><input name="qbit_default_tags" type="text"></label>
@@ -542,7 +547,7 @@
         <fieldset>
           <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">每类通知独立设置级别并可单独测试；分组和图标由系统固定。刷流失败与种子下载完成的自动检测尚未实现。</span></span></legend>
           <label class="check"><input name="bark_enabled" type="checkbox"> 启用 Bark 推送</label>
-          <label><span class="label-with-help">Bark API Key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改或清空后，离开输入框即自动保存。</span></span></span>
+          <label><span class="label-with-help">Bark API Key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改或清空后，点击“确认保存”应用。</span></span></span>
             <span class="secret-control"><input name="bark_api_key" data-secret-name="bark_api_key" type="password" autocomplete="new-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
             <small class="field-help field-help-inline" id="bark-api-key-status">API Key 尚未设置</small>
           </label>
@@ -657,11 +662,12 @@
 
         <div class="form-actions" data-autosave-feedback hidden>
           <span id="settings-status-brush" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+          <button class="button" type="submit" data-settings-save>确认保存</button>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
       <form id="generic-brush-settings-form" class="settings-form" hidden>
-        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
+        <div class="notice settings-autosave-banner" role="note">修改后，请点击“确认保存”应用设置</div>
         <fieldset>
           <legend>通用 RSS 刷流</legend>
           <div class="grid two">
@@ -680,6 +686,7 @@
         </fieldset>
         <div class="form-actions" data-autosave-feedback hidden>
           <span class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+          <button class="button" type="submit" data-settings-save>确认保存</button>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
@@ -692,7 +699,7 @@
             <h2>刷魔设置</h2>
           </div>
         </div>
-        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
+        <div class="notice settings-autosave-banner" role="note">修改后，请点击“确认保存”应用设置</div>
 
         <fieldset>
           <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">目标为 0 时只读取并显示网站数据，不自动新增或删除任务。</span></span></legend>
@@ -758,6 +765,7 @@
 
         <div class="form-actions" data-autosave-feedback hidden>
           <span id="settings-status-magic" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+          <button class="button" type="submit" data-settings-save>确认保存</button>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>

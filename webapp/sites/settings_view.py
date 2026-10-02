@@ -11,6 +11,10 @@ class SiteSettingsView:
         self.path = parent.path
         self.site_id = site_id
 
+    @property
+    def torrent_directory(self):
+        return self.parent.torrent_directory
+
     def load(self) -> dict[str, Any]:
         values = self.parent.load()
         site = values["site_configs"].get(self.site_id)

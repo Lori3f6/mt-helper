@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,6 +15,7 @@ from ..drivers.http_audit import request_scope
 from ..errors import ApiError, TorrentAlreadyExists, WebAppError
 from ..formatting import format_bytes, format_discount, make_torrent_name
 from ..settings_schema import is_qbit_configured
+from ..torrent_directory import TorrentDirectory
 from .constants import DETAIL_RETRY_COUNT, ID_IN_NAME, SHANGHAI_TIMEZONE
 from .policy import BrushPolicy
 from .report import BrushCycleReport
@@ -295,10 +295,7 @@ class BrushCycle:
         save_path = str(
             values.get("common_save_path", values.get("brush_save_path", "/downloads"))
         ).strip()
-        torrent_dir = Path(
-            str(values.get("common_torrent_dir", values.get("brush_torrent_dir", "")))
-        ).expanduser()
-        torrent_dir.mkdir(parents=True, exist_ok=True)
+        torrent_dir = str(values.get("common_torrent_dir", values.get("brush_torrent_dir", "")))
         added = 0
         failed_seeds: list[dict[str, str]] = []
         average_wait_seconds = max(0.0, (delay_min + delay_max) / 2)
@@ -569,7 +566,10 @@ class BrushCycle:
                 download_url = mt.download_url(torrent_id)
                 self.runtime._check_stopped()
                 prepare_candidate_cache()
-                torrent_file = self._download_torrent(mt, download_url, torrent_dir, torrent_name)
+                torrent_file = self._download_torrent(
+                    mt, download_url, torrent_dir, torrent_name,
+                    directory=self.settings.torrent_directory,
+                )
                 self.runtime._check_stopped()
                 response = qbit.add_torrent_file(
                     torrent_file, category, tags, torrent_name, save_path
@@ -699,12 +699,16 @@ class BrushCycle:
     def _download_torrent(
         mt: Any,
         url: str,
-        target_dir: Path,
+        target_dir: str | Path,
         name: str,
+        *,
+        directory: TorrentDirectory | None = None,
     ) -> Path:
-        safe_name = re.sub(r'[\\/:*?"<>|]', "_", name).strip(". ")[:180] or "torrent"
-        target = target_dir / f"{safe_name}.torrent"
-        temporary = target.with_suffix(".torrent.part")
+        safe_name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(". ")
+        safe_name = safe_name.encode("utf-8")[:180].decode("utf-8", errors="ignore").rstrip(". ") or "torrent"
+        # Windows reserves these names even when a file extension is present.
+        if re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", safe_name.split(".")[0]):
+            safe_name = f"_{safe_name}"
         download = getattr(mt, "download_torrent", None)
         downloaded = download(url, timeout=60) if callable(download) else None
         if isinstance(downloaded, bytes):
@@ -722,13 +726,7 @@ class BrushCycle:
             )
         if not content:
             raise ApiError("站点返回了空的种子文件")
-        try:
-            temporary.write_bytes(content)
-            os.replace(temporary, target)
-        finally:
-            if temporary.exists():
-                temporary.unlink()
-        return target
+        return (directory or TorrentDirectory()).write(target_dir, f"{safe_name}.torrent", content)
 
     @staticmethod
     def _add_response_ok(response: str) -> bool:

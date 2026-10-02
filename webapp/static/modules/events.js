@@ -9,7 +9,7 @@ import { refreshMagic, renderMagicCandidatePage, toggleMagic } from "./magic.js"
 import { addManualMagic, closeManualPreview, submitManualMagic } from "./manual.js";
 import { closeMessageDetail, copyMessageStack, loadMessages, notifyErrorToast, openMessageDetail, setMessagePanelOpen, updateRelativeMessageTimes } from "./messages.js";
 import { bindPagination } from "./pagination.js";
-import { bindSettingsAutoSave, bindSiteSettingsUi, syncIncompleteTimeoutField, testService, toggleSecretField, updateBrushSpaceLimitHint } from "./settings.js";
+import { bindSettingsAutoSave, bindSiteSettingsUi, loadSettings, syncIncompleteTimeoutField, testService, toggleSecretField, updateBrushSpaceLimitHint } from "./settings.js";
 import { updateSortIndicators } from "./sorting.js";
 import { state } from "./state.js";
 import { deleteTask, loadQbitFreeSpace, loadTasks, reannounceTasks, refreshTaskGroup, selectBrushTaskSite, updateBrushTaskSelectionUi } from "./tasks.js";
@@ -28,7 +28,10 @@ export function switchView(viewName) {
     loadTasks({ refreshMTeam: true });
     loadBrushStatus();
   }
-  if (viewName === "common-settings") loadQbitFreeSpace();
+  if (viewName === "common-settings") {
+    loadQbitFreeSpace();
+    void loadSettings().catch(() => {});
+  }
   if (viewName === "connection-settings") loadAuthSettings();
 }
 

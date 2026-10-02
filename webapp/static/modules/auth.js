@@ -164,7 +164,6 @@ export function bindAuthAutoSave() {
   form.elements.namedItem("enabled").addEventListener("change", syncAuthSettingsVisibility);
   syncAuthSettingsVisibility();
   bindAutoSave(form, {
-    blurFields: ["username", "password"],
     load: loadAuthSettings,
     ready: () => !savedAuthSettings?.enabled || state.auth.authenticated,
     read: () => form.elements.namedItem("enabled").checked ? ({
@@ -175,7 +174,7 @@ export function bindAuthAutoSave() {
       login_timeout_seconds: Number(form.elements.namedItem("login_timeout_seconds").value),
     }) : ({ enabled: false }),
     validate(values) {
-      if (values.enabled && !values.username) return "请填写用户名后自动保存";
+      if (values.enabled && !values.username) return "请填写用户名后保存";
       if (values.password && values.password.length < 12) return "密码至少需要 12 个字符";
       if (values.enabled && !savedAuthSettings?.configured && !values.password) return "请设置至少 12 个字符的密码后启用登录";
       return "";
