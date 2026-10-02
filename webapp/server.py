@@ -175,10 +175,14 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(self.backend.update_site(site_id, payload))
                 return
             if parsed.path == "/api/brush/start":
-                self._send_json(self.backend.start_brush(str(payload.get("site_id", "mteam-default"))))
+                self._send_json(self.backend.start_brush(
+                    str(payload["site_id"]) if "site_id" in payload else None
+                ))
                 return
             if parsed.path == "/api/brush/stop":
-                self._send_json(self.backend.stop_brush(str(payload.get("site_id", "mteam-default"))))
+                self._send_json(self.backend.stop_brush(
+                    str(payload["site_id"]) if "site_id" in payload else None
+                ))
                 return
             if parsed.path == "/api/brush/run":
                 self._send_json(self.backend.trigger_brush())

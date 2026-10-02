@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import urllib.error
+import hashlib
+import io
+import json
 import tempfile
 import ssl
 import threading
@@ -22,10 +25,80 @@ from webapp.drivers import (
     UrlSession,
 )
 from webapp.cancellation import BrushStopped, CancellationToken
-from webapp.errors import ApiError
+from webapp.errors import ApiError, TorrentAlreadyExists
+from webapp.drivers.torrent_metadata import torrent_info_hashes
 
 
 class DriverTests(unittest.TestCase):
+    def test_torrent_hashes_use_original_info_bytes_and_support_v2_and_hybrid(self):
+        info = b"d6:lengthi1e4:name4:test12:piece lengthi1e6:pieces20:abcdefghijklmnopqrste"
+        content = b"d4:info" + info + b"e"
+        self.assertEqual(torrent_info_hashes(content), {hashlib.sha1(info).hexdigest()})
+        v2 = b"d9:file treede12:meta versioni2e4:name4:test12:piece lengthi16384ee"
+        v2_hash = hashlib.sha256(v2).hexdigest()
+        self.assertEqual(torrent_info_hashes(b"d4:info" + v2 + b"e"), {v2_hash, v2_hash[:40]})
+        hybrid = v2[:-1] + b"6:pieces20:abcdefghijklmnopqrste"
+        hybrid_hash = hashlib.sha256(hybrid).hexdigest()
+        self.assertEqual(torrent_info_hashes(b"d4:info" + hybrid + b"e"), {
+            hashlib.sha1(hybrid).hexdigest(), hybrid_hash, hybrid_hash[:40],
+        })
+        for invalid in (b"<html>login</html>", b"d4:info3:bade", b"d4:infod4:name999:teste"):
+            with self.subTest(invalid=invalid), self.assertRaises(ApiError):
+                torrent_info_hashes(invalid)
+
+    def test_qbit_duplicate_hash_is_skipped_even_when_name_and_category_differ(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "test.torrent"
+            path.write_bytes(b"d4:infod6:lengthi1e4:name4:testee")
+            torrent_hash = next(iter(torrent_info_hashes(path.read_bytes())))
+            task = {"hash": torrent_hash, "name": "Original name", "category": "personal"}
+            driver = QBittorrentDriver({"qbit_url": "http://qbit.test"})
+            driver._request = Mock(return_value=json.dumps([task]))
+            driver.session.request_bytes = Mock()
+            with self.assertRaises(TorrentAlreadyExists) as raised:
+                driver.add_torrent_file(path, "brush", "site-tag", "Different name")
+            self.assertEqual(raised.exception.task, task)
+            driver.session.request_bytes.assert_not_called()
+
+    def test_qbit_add_conflict_only_counts_as_existing_after_hash_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "test.torrent"
+            path.write_bytes(b"d4:infod6:lengthi1e4:name4:testee")
+            torrent_hash = next(iter(torrent_info_hashes(path.read_bytes())))
+            task = {"hash": torrent_hash}
+            for confirmed in (True, False):
+                with self.subTest(confirmed=confirmed):
+                    driver = QBittorrentDriver({"qbit_url": "http://qbit.test"})
+                    driver._request = Mock(side_effect=["[]", json.dumps([task] if confirmed else [])])
+                    driver.session.request_bytes = Mock(side_effect=ApiError("HTTP 409 Conflict", upstream_status=409))
+                    with self.assertRaises(TorrentAlreadyExists if confirmed else ApiError) as raised:
+                        driver.add_torrent_file(path, "brush", "", "New name")
+                    if not confirmed:
+                        self.assertEqual(raised.exception.upstream_status, 409)
+                    driver.session.request_bytes.assert_called_once()
+
+    def test_qbit_new_torrent_is_uploaded_with_its_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "test.torrent"
+            path.write_bytes(b"d4:infod6:lengthi1e4:name4:testee")
+            driver = QBittorrentDriver({"qbit_url": "http://qbit.test"})
+            driver._request = Mock(return_value="[]")
+            driver.session.request_bytes = Mock(return_value=(200, b"Ok."))
+            self.assertEqual(driver.add_torrent_file(path, "brush", "site-tag", "New name", "/downloads"), "Ok.")
+            body = driver.session.request_bytes.call_args.kwargs["body"]
+            self.assertIn(b'name="savepath"\r\n\r\n/downloads', body)
+            self.assertIn(path.read_bytes(), body)
+
+    def test_http_preserves_upstream_conflict_status(self):
+        session = UrlSession()
+        session.opener.open = Mock(side_effect=urllib.error.HTTPError(
+            "http://qbit.test/api", 409, "Conflict", {}, io.BytesIO(b"Conflict"),
+        ))
+        with self.assertRaises(ApiError) as raised:
+            session.request("POST", "http://qbit.test/api", form={})
+        self.assertEqual(raised.exception.status, 502)
+        self.assertEqual(raised.exception.upstream_status, 409)
+
     def test_cancellation_interrupts_a_blocked_response_read(self) -> None:
         response_started = threading.Event()
         socket_shutdown = threading.Event()

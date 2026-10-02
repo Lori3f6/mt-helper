@@ -28,6 +28,7 @@ class DiscountRefresh:
         需要补查；免费优惠偶尔也会提前结束，所以定期复查一遍。运行在刷流和保种检查
         所在的同一个线程里，因此每批都有数量上限，避免长时间占住线程。
         """
+        self.runtime._check_stopped()
         rows = self.state.discount_refresh_batch(DISCOUNT_REFRESH_BATCH_SIZE)
         if not rows:
             return

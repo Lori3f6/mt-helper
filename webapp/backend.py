@@ -408,7 +408,10 @@ class WebBackend:
                 "site_name": site["name"],
                 "adapter_type": site["adapter_type"],
             })
-        return {**default_status, "sites": sites}
+        return {
+            **default_status, "sites": sites,
+            "global_enabled": any(site["enabled"] for site in sites),
+        }
 
     def messages(self, page: int = 1, page_size: int = 20, severity: str = "all") -> dict[str, Any]:
         self._sync_site_messages()
@@ -545,11 +548,36 @@ class WebBackend:
             raise WebAppError("站点不存在", 404)
         return service
 
-    def start_brush(self, site_id: str = MTEAM_SITE.site_id) -> dict[str, Any]:
-        return self._brush_service(site_id).start_brush()
+    def start_brush(self, site_id: str | None = None) -> dict[str, Any]:
+        with self._settings_update_lock:
+            if site_id is not None:
+                return self._brush_service(site_id).start_brush()
+            with self._site_registry_lock:
+                services = {MTEAM_SITE.site_id: self.brush, **self.site_brushes}
+            started = []
+            errors = []
+            for service in services.values():
+                try:
+                    service.start_brush()
+                    started.append(service.site_policy.label)
+                except WebAppError as exc:
+                    errors.append(f"{service.site_policy.label}：{exc.message}")
+            if not started:
+                raise WebAppError("没有可启动的刷流站点；" + "；".join(errors))
+            message = f"已开始 {len(started)} 个站点刷流，立即执行一轮"
+            if errors:
+                message += "；未启动：" + "；".join(errors)
+            return {"message": message, "enabled": True, "sites": started, "errors": errors}
 
-    def stop_brush(self, site_id: str = MTEAM_SITE.site_id) -> dict[str, Any]:
-        return self._brush_service(site_id).set_enabled(False)
+    def stop_brush(self, site_id: str | None = None) -> dict[str, Any]:
+        with self._settings_update_lock:
+            if site_id is not None:
+                return self._brush_service(site_id).set_enabled(False)
+            with self._site_registry_lock:
+                services = [self.brush, *self.site_brushes.values()]
+            for service in services:
+                service.set_enabled(False)
+            return {"message": "已停止所有站点刷流，并中断当前刷流请求", "enabled": False}
 
     def trigger_brush(self) -> dict[str, Any]:
         try:

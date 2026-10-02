@@ -1,6 +1,6 @@
 import { loadAccountInfo } from "./account.js";
 import { bindAuthAutoSave, copyServiceApiKey, loadAuthSettings, logout, registerPasskey, removePasskey, rotateServiceApiKey, submitPasskeyLogin, submitPasswordLogin } from "./auth.js";
-import { closeBrushCandidateDialog, loadBrushStatus, migrateBrushCategory, openBrushCandidateDialog, renderBrushToggles, toggleBrush } from "./brush.js";
+import { closeBrushCandidateDialog, loadBrushStatus, migrateBrushCategory, openBrushCandidateDialog, renderBrushToggles, toggleAllBrush, toggleBrush } from "./brush.js";
 import { brushTasksForSite } from "./brush-sites.js";
 import { addSearchResult, loadCategories, loadSearch } from "./catalog.js";
 import { bindTaskTabs } from "./dashboard.js";
@@ -220,7 +220,7 @@ export function bindEvents() {
     loadTasks({ refreshMTeam: true });
     loadBrushStatus();
   });
-  $("#toggle-brush").addEventListener("click", () => toggleBrush());
+  $("#toggle-brush").addEventListener("click", () => toggleAllBrush());
   $("#toggle-magic").addEventListener("click", toggleMagic);
   $("#refresh-magic").addEventListener("click", refreshMagic);
   $("#add-manual-magic").addEventListener("click", addManualMagic);

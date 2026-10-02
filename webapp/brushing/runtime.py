@@ -282,7 +282,9 @@ class BrushRuntime:
             raise BrushStopped()
 
     def _delay(self, minimum: float, maximum: float) -> None:
+        self._check_stopped()
         delay = random.uniform(minimum, maximum)
         if delay > 0:
             if self._cycle_stop.wait(delay):
                 raise BrushStopped()
+        self._check_stopped()

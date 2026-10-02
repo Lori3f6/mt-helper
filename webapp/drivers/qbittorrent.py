@@ -10,10 +10,11 @@ from typing import Any
 from uuid import uuid4
 
 from ..cancellation import CancellationToken
-from ..errors import ApiError, WebAppError
+from ..errors import ApiError, TorrentAlreadyExists, WebAppError
 from ..formatting import to_int
 from .base import BTClient, ClientStatus, TorrentTask
 from .http import UrlSession
+from .torrent_metadata import torrent_info_hashes
 
 
 class QBittorrentDriver(BTClient):
@@ -266,6 +267,10 @@ class QBittorrentDriver(BTClient):
             torrent_bytes = path.read_bytes()
         except OSError as exc:
             raise WebAppError(f"无法读取种子文件：{path}") from exc
+        hashes = torrent_info_hashes(torrent_bytes)
+        existing = self._find_existing_torrent(hashes)
+        if existing:
+            raise TorrentAlreadyExists(existing)
         boundary = f"----mteam-helper-{uuid4().hex}".encode("ascii")
         chunks: list[bytes] = []
 
@@ -299,16 +304,42 @@ class QBittorrentDriver(BTClient):
                 b"\r\n--" + boundary + b"--\r\n",
             ]
         )
-        _status, response = self.session.request_bytes(
-            "POST",
-            self._url("torrents/add"),
-            body=b"".join(chunks),
-            headers={
-                **self._headers(),
-                "Content-Type": f"multipart/form-data; boundary={boundary.decode('ascii')}",
-            },
-        )
+        try:
+            _status, response = self.session.request_bytes(
+                "POST",
+                self._url("torrents/add"),
+                body=b"".join(chunks),
+                headers={
+                    **self._headers(),
+                    "Content-Type": f"multipart/form-data; boundary={boundary.decode('ascii')}",
+                },
+            )
+        except ApiError as exc:
+            if exc.upstream_status != 409:
+                raise
+            # Another site or client may have added it after the initial check.
+            existing = self._find_existing_torrent(hashes)
+            if existing:
+                raise TorrentAlreadyExists(existing) from exc
+            raise ApiError(
+                "qBittorrent 拒绝添加种子（HTTP 409），未发现相同哈希的现有任务；"
+                "请查看 qBittorrent 日志中的添加失败原因",
+                upstream_status=409,
+            ) from exc
         return response.decode("utf-8", errors="replace").strip()
+
+    def _find_existing_torrent(self, hashes: set[str]) -> dict[str, Any] | None:
+        tasks = self._json(self._request(
+            "GET", "torrents/info", query={"hashes": "|".join(sorted(
+                value for value in hashes if len(value) == 40
+            ))},
+        ))
+        if not isinstance(tasks, list):
+            raise ApiError("qBittorrent 返回的任务列表格式无效")
+        return next((task for task in tasks if isinstance(task, dict) and any(
+            str(task.get(key, "")).lower() in hashes
+            for key in ("hash", "infohash_v1", "infohash_v2")
+        )), None)
 
     def set_category(self, torrent_hash: str, category: str) -> None:
         self._request(

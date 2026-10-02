@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,6 +61,86 @@ class SiteFoundationTests(unittest.TestCase):
             with self.assertRaises(WebAppError) as raised:
                 backend.start_brush("missing-site")
             self.assertEqual(raised.exception.status, 404)
+
+    def test_global_start_requests_an_immediate_cycle_and_stop_cancels_every_site(self):
+        with tempfile.TemporaryDirectory() as directory:
+            backend = WebBackend(SettingsStore(Path(directory) / "settings.json"))
+            backend.settings.update({
+                "mt_api_key": "test-key", "mt_rss_url_brush": "https://example.test/rss",
+            })
+            other = backend.create_site({
+                "adapter_type": "generic", "name": "Other PT",
+                "settings": {"rss_url": "https://example.test/other-rss"},
+            })
+            service = backend.site_brushes[other["site_id"]]
+            with patch.object(backend.brush, "_qbit_client", return_value=Mock()), \
+                    patch.object(service, "_qbit_client", return_value=Mock()):
+                self.assertTrue(backend.start_brush()["enabled"])
+            self.assertTrue(backend.brush._run_requested.is_set())
+            self.assertTrue(service._run_requested.is_set())
+            self.assertTrue(backend.brush_status()["global_enabled"])
+            with backend.brush._http_cancellation_scope() as default_token, \
+                    service._http_cancellation_scope() as other_token:
+                self.assertFalse(backend.stop_brush()["enabled"])
+                self.assertTrue(default_token.cancelled)
+                self.assertTrue(other_token.cancelled)
+            status = backend.brush_status()
+            self.assertFalse(status["global_enabled"])
+            self.assertTrue(all(not site["enabled"] for site in status["sites"]))
+            self.assertFalse(backend.brush._run_requested.is_set())
+            self.assertFalse(service._run_requested.is_set())
+
+    def test_global_start_still_starts_configured_sites_when_one_is_not_ready(self):
+        with tempfile.TemporaryDirectory() as directory:
+            backend = WebBackend(SettingsStore(Path(directory) / "settings.json"))
+            other = backend.create_site({
+                "adapter_type": "generic", "name": "Other PT",
+                "settings": {"rss_url": "https://example.test/rss"},
+            })
+            service = backend.site_brushes[other["site_id"]]
+            with patch.object(service, "_qbit_client", return_value=Mock()):
+                result = backend.start_brush()
+            self.assertTrue(service.status()["enabled"])
+            self.assertFalse(backend.brush.status()["enabled"])
+            self.assertEqual(result["sites"], ["Other PT"])
+            self.assertEqual(len(result["errors"]), 1)
+
+    def test_global_stop_ends_running_cycles_for_all_sites(self):
+        with tempfile.TemporaryDirectory() as directory:
+            backend = WebBackend(SettingsStore(Path(directory) / "settings.json"))
+            other = backend.create_site({
+                "adapter_type": "generic", "name": "Other PT",
+                "settings": {"rss_url": "https://example.test/rss"},
+            })
+            services = [backend.brush, backend.site_brushes[other["site_id"]]]
+            ready = [threading.Event() for _ in services]
+            threads = []
+
+            def work(service, event):
+                with service._http_cancellation_scope():
+                    event.set()
+                    service.runtime._delay(30, 30)
+                return {"added": 0, "message": "finished"}
+
+            with patch.object(services[0], "_execute_cycle", side_effect=lambda: work(services[0], ready[0])), \
+                    patch.object(services[1], "_execute_cycle", side_effect=lambda: work(services[1], ready[1])):
+                try:
+                    for service in services:
+                        service.set_enabled(True)
+                        thread = threading.Thread(target=service._run_background_cycle, daemon=True)
+                        threads.append(thread)
+                        thread.start()
+                    self.assertTrue(all(event.wait(2) for event in ready))
+                    self.assertTrue(all(service.status()["running"] for service in services))
+                    backend.stop_brush()
+                    for thread in threads:
+                        thread.join(1)
+                    self.assertTrue(all(not thread.is_alive() for thread in threads))
+                    self.assertTrue(all(not service.status()["running"] for service in services))
+                finally:
+                    backend.stop_brush()
+                    for thread in threads:
+                        thread.join(1)
 
     def test_mteam_policy_keeps_its_discount_and_ratio_rules(self):
         values = {

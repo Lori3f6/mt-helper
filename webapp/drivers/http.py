@@ -212,7 +212,8 @@ class UrlSession:
                     exc.close()
                 suffix = f": {detail[:300]}" if detail else ""
                 raise ApiError(
-                    f"上游请求失败{label}：HTTP {exc.code} {exc.reason}{suffix}", 502
+                    f"上游请求失败{label}：HTTP {exc.code} {exc.reason}{suffix}", 502,
+                    upstream_status=exc.code,
                 ) from exc
             except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
                 if self.cancellation and self.cancellation.cancelled:

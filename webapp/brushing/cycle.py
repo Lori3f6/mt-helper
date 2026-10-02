@@ -13,7 +13,7 @@ from ..cancellation import BrushStopped
 from ..diagnostics import exception_diagnostics
 from ..drivers import find_added_task
 from ..drivers.http_audit import request_scope
-from ..errors import ApiError, WebAppError
+from ..errors import ApiError, TorrentAlreadyExists, WebAppError
 from ..formatting import format_bytes, format_discount, make_torrent_name
 from ..settings_schema import is_qbit_configured
 from .constants import DETAIL_RETRY_COUNT, ID_IN_NAME, SHANGHAI_TIMEZONE
@@ -578,6 +578,17 @@ class BrushCycle:
                     raise ApiError("qBittorrent 未确认添加成功")
             except BrushStopped:
                 raise
+            except TorrentAlreadyExists as exc:
+                queued_torrent_ids.add(torrent_id)
+                set_candidate_progress(
+                    item_index, name, "已存在：相同种子哈希", result="existing",
+                    reason="相同种子哈希已存在于 qBittorrent，保留原任务",
+                    qualified=None,
+                    existing_task=task_brief(
+                        exc.task, {}, observed_unix=datetime.now(timezone.utc).timestamp(),
+                    ),
+                )
+                continue
             except Exception as exc:
                 diagnostic = exception_diagnostics(exc)
                 failed_seeds.append(

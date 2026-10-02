@@ -88,6 +88,7 @@ class BrushService:
         self._stop = self.runtime._stop
         self._cycle_stop = self.runtime._cycle_stop
         self._wake = threading.Event()
+        self._run_requested = threading.Event()
         self._retention_wake = threading.Event()
         self._thread = None
         self._retention_thread = None
@@ -144,11 +145,17 @@ class BrushService:
                 pass  # A notification write must not prevent service control.
         if enabled:
             self._cycle_stop.clear()
+            self._run_requested.set()
+            self._set_next_brush_at(time.monotonic())
             self._wake.set()
+            self._retention_wake.set()
             return {"message": "刷流已开始", "enabled": True}
         self._cycle_stop.set()
+        self._run_requested.clear()
+        self._set_next_brush_at(None)
         self._cancel_active_http()
         self._wake.set()
+        self._retention_wake.set()
         return {"message": "已停止刷流，正在中断当前请求并停止继续处理", "enabled": False}
 
     def start_brush(self) -> dict[str, Any]:
@@ -330,16 +337,18 @@ class BrushService:
             else:
                 now = time.monotonic()
                 interval = max(30, int(values.get("brush_interval_seconds", 120)))
-                if next_brush_at <= 0:
+                if next_brush_at <= 0 or self._run_requested.is_set():
                     next_brush_at = now
                 self._set_next_brush_at(next_brush_at)
                 if now >= next_brush_at:
+                    self._run_requested.clear()
                     ran_cycle = self._run_background_cycle()
                     next_brush_at = time.monotonic() + (interval if ran_cycle else 5)
                     self._set_next_brush_at(next_brush_at)
 
                 now = time.monotonic()
-                if now - last_discount_refresh_at >= DISCOUNT_REFRESH_INTERVAL_SECONDS:
+                if (bool(self.settings.load().get("brush_enabled", False))
+                        and now - last_discount_refresh_at >= DISCOUNT_REFRESH_INTERVAL_SECONDS):
                     # 必须兜住：这个循环没有外层保护，异常逃出去会让整个刷流线程静默退出。
                     try:
                         self._run_discount_refresh()
@@ -375,7 +384,6 @@ class BrushService:
 
             if not bool(values.get("brush_enabled", False)):
                 last_check_at = 0.0
-                self._sync_only()
                 self._retention_wake.wait(30)
                 self._retention_wake.clear()
                 continue

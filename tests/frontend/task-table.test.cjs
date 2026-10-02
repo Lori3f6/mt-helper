@@ -58,7 +58,7 @@ function makeTable(table, keys = SORT_KEYS) {
   return { thead, headers, actions };
 }
 
-async function createApp() {
+async function createApp(fetch = undefined) {
   const brush = makeTable("brush");
   const other = makeTable("other");
   const candidates = makeTable("magic-candidates", CANDIDATE_SORT_KEYS);
@@ -99,7 +99,7 @@ async function createApp() {
   };
   const window = { setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0 };
 
-  const context = vm.createContext({ document, window, console, TaskSort: undefined });
+  const context = vm.createContext({ document, window, console, fetch, TaskSort: undefined });
   vm.runInContext(fs.readFileSync(path.join(STATIC_ROOT, "task-sort.js"), "utf8"), context);
   const modules = new Map();
   function loadModule(filename) {
@@ -121,6 +121,8 @@ async function createApp() {
     updateBrushTaskSelectionUi: namespace("tasks").updateBrushTaskSelectionUi,
     brushTasksForSite: namespace("brush-sites").brushTasksForSite,
     brushNextRunText: namespace("brush").brushNextRunText,
+    renderBrushToggles: namespace("brush").renderBrushToggles,
+    toggleAllBrush: namespace("brush").toggleAllBrush,
     registry,
     bindSortHandlers: namespace("events").bindSortHandlers,
     formatBytes: namespace("format").formatBytes,
@@ -165,6 +167,55 @@ const BRUSH_ITEMS = [
   task({ hash: "b2", name: "甲", size: 100, progress: 1, dlspeed: 10, upspeed: 1, uploaded: 100, downloaded: 1000, state: "error" }),
   task({ hash: "b3", name: "丙", size: 200, progress: 2, dlspeed: 20, upspeed: 2, uploaded: 200, downloaded: 2000, state: "uploading" }),
 ];
+
+test("顶部刷流按钮按全局开关显示，切换站点或当前周期不会改变它", async () => {
+  const { app } = await createApp();
+  const top = new FakeElement("button");
+  app.registry.set("#toggle-brush", top);
+  app.state.brushSites = [
+    { site_id: "mteam-default", site_name: "M-Team", enabled: true, running: false },
+    { site_id: "other", site_name: "Other PT", enabled: false, running: false },
+  ];
+  app.state.brushGlobalEnabled = true;
+  app.state.brushTaskSiteId = "other";
+  app.renderBrushToggles();
+  assert.equal(top.textContent, "停止刷流");
+  assert.equal(top.attributes["aria-label"], "停止刷流（所有站点）");
+  app.state.brushTaskSiteId = "mteam-default";
+  app.renderBrushToggles();
+  assert.equal(top.textContent, "停止刷流");
+  app.state.brushGlobalEnabled = false;
+  app.state.brushSites[0].running = true;
+  app.renderBrushToggles();
+  assert.equal(top.textContent, "开始刷流");
+  assert.equal(top.disabled, false);
+});
+
+test("顶部刷流请求控制所有站点且待处理时阻止重复提交", async () => {
+  const calls = [];
+  let finishRequest;
+  const { app } = await createApp(async (url, options) => {
+    calls.push({ url, options });
+    await new Promise((resolve) => { finishRequest = resolve; });
+    return { ok: true, json: async () => ({ enabled: false, message: "已停止所有站点" }) };
+  });
+  const top = new FakeElement("button");
+  app.registry.set("#toggle-brush", top);
+  app.registry.set("#toast", new FakeElement("div"));
+  app.state.brushGlobalEnabled = true;
+  app.state.brushTaskSiteId = "other";
+  app.state.brushStatusLoading = true;
+  const pending = app.toggleAllBrush();
+  await app.toggleAllBrush();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "/api/brush/stop");
+  assert.equal(calls[0].options.body, "{}");
+  assert.equal(top.disabled, true);
+  finishRequest();
+  await pending;
+  assert.equal(top.textContent, "开始刷流");
+  assert.equal(top.disabled, false);
+});
 
 test("刷流站点筛选隔离任务、分页与批量选择，刷新后保持所选站点", async () => {
   const { app, brushBody } = await createApp();

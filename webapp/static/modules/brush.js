@@ -57,6 +57,8 @@ export function renderBrushStatus(data) {
     ...data, site_id: data.site_id || "mteam-default", site_name: data.site_name || "M-Team",
   }];
   state.brushSitesReceivedAt = Date.now();
+  state.brushGlobalEnabled = typeof data.global_enabled === "boolean"
+    ? data.global_enabled : state.brushSites.some((site) => site.enabled);
   ensureBrushTaskSite();
   const sites = brushSites();
   const running = sites.filter((site) => site.running).length;
@@ -126,18 +128,17 @@ export function renderBrushStatus(data) {
 
 export function renderBrushToggles() {
   const sites = brushSites();
-  const selected = sites.find((site) => site.site_id === state.brushTaskSiteId);
   const top = $("#toggle-brush");
-  if (top && selected) {
-    renderServiceToggle(top, `${selected.site_name} 刷流`, Boolean(selected.enabled), Boolean(selected.running), state.brushSiteTogglePending.get(selected.site_id));
-    top.disabled ||= selected.enabled === undefined;
-    top.dataset.brushSiteToggle = selected.site_id;
+  if (top) {
+    renderServiceToggle(top, "刷流", Boolean(state.brushGlobalEnabled), false, state.brushGlobalTogglePending);
+    top.disabled ||= state.brushGlobalEnabled === undefined;
+    top.setAttribute("aria-label", `${top.textContent}（所有站点）`);
   }
   for (const button of document.querySelectorAll("#brush-site-list [data-brush-site-toggle]")) {
     const site = sites.find((item) => item.site_id === button.dataset.brushSiteToggle);
     if (!site) continue;
     renderServiceToggle(button, "刷流", Boolean(site.enabled), Boolean(site.running), state.brushSiteTogglePending.get(site.site_id));
-    button.disabled ||= site.enabled === undefined;
+    button.disabled ||= site.enabled === undefined || Boolean(state.brushGlobalTogglePending);
     button.setAttribute("aria-label", `${site.site_name}：${button.textContent}`);
   }
 }
@@ -203,7 +204,26 @@ export function closeBrushCandidateDialog() {
   closeDialog($("#brush-candidate-dialog"));
 }
 
-export async function toggleBrush(siteId = state.brushTaskSiteId) {
+export async function toggleAllBrush() {
+  if (state.brushGlobalEnabled === undefined || state.brushGlobalTogglePending) return;
+  const action = state.brushGlobalEnabled ? "stop" : "start";
+  state.brushGlobalTogglePending = action;
+  renderBrushToggles();
+  try {
+    const data = await requestJson(`/api/brush/${action}`, { method: "POST", body: "{}" });
+    if (typeof data.enabled === "boolean") state.brushGlobalEnabled = data.enabled;
+    showToast(data.message || (action === "start" ? "已开始所有站点刷流" : "已停止所有站点刷流"));
+  } catch (error) {
+    notifyErrorToast(error);
+  } finally {
+    state.brushGlobalTogglePending = "";
+    await loadBrushStatus();
+    renderBrushToggles();
+  }
+}
+
+export async function toggleBrush(siteId) {
+  if (state.brushGlobalTogglePending) return;
   const site = brushSites().find((item) => item.site_id === siteId);
   if (!site || site.enabled === undefined) return;
   const action = nextServiceToggleAction(site.enabled, site.running, state.brushSiteTogglePending.get(siteId));
