@@ -167,7 +167,7 @@ journalctl -u mt-helper -f
   backup --destination "/absolute/path/to/backups/$(date +%Y%m%d_%H%M%S)"
 ```
 
-目标必须是新目录。此命令使用 SQLite backup API，备份配置、认证和数据库，不包含已下载文件及 `.torrent` 缓存。回退方式见 [MIGRATION.md](MIGRATION.md)。
+目标必须是新目录。此命令使用 SQLite backup API，备份配置、认证、主数据库和新增站点的 `brush_site-*.sqlite3`，不包含已下载文件及 `.torrent` 缓存。回退方式见 [MIGRATION.md](MIGRATION.md)。
 
 如使用仓库的 SSH 部署脚本，先在目标服务器停止原服务，再在本地源码目录运行：
 
