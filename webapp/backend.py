@@ -20,6 +20,7 @@ from .drivers import ClientFactory, MTeamClient, SiteFactory
 from .drivers import QBitClient as QBitClient
 from .drivers import UrlSession as UrlSession
 from .drivers.bark import send_bark_notification
+from .download_admission import DownloadAdmission
 from .errors import ApiError as ApiError
 from .errors import WebAppError
 from .formatting import format_bytes, format_discount
@@ -30,8 +31,7 @@ from .magic import MagicService
 from .notifications import BARK_NOTIFICATION_RULES, BarkNotifier, send_bark_rule_notification
 from .reannounce import ReannounceService
 from .seedbox import SeedboxGuard
-from .sites import MTEAM_SITE, SiteRegistry, MTeamSite
-from .sites.generic import GenericRSSClient, GenericSite
+from .sites import MTEAM_SITE, SiteRegistry
 from .sites.settings_view import SiteSettingsView
 from .settings import SettingsStore
 from .settings_schema import ACCOUNT_CACHE_INTERVAL_SECONDS as ACCOUNT_CACHE_INTERVAL_SECONDS
@@ -130,6 +130,13 @@ class WebBackend:
         )
         self.site_brushes: dict[str, BrushService] = {}
         self.site_accounts: dict[str, AccountService] = {}
+        self.download_admission = DownloadAdmission(
+            ownership_provider=self._download_ownership,
+            state_path=self.settings.path.with_name("download_admission.json"),
+        )
+        self.brush.runtime.download_admission = self.download_admission
+        self.magic.runtime.download_admission = self.download_admission
+        self.tasks.download_admission = self.download_admission
         self.brush.runtime.global_hash_provider = self._all_brush_hashes
         self._started = False
         for site in self.settings.site_configs(include_secrets=True):
@@ -138,11 +145,7 @@ class WebBackend:
 
     def _add_site_brush(self, site: dict[str, Any]) -> BrushService:
         site_id = site["site_id"]
-        policy = (
-            MTeamSite(site_id=site_id, label=site["name"])
-            if site["adapter_type"] == "mteams"
-            else GenericSite(site_id=site_id, label=site["name"])
-        )
+        policy = SiteRegistry.create(site)
         view = SiteSettingsView(self.settings, site_id)
         database = Database(self.settings.path.with_name(f"brush_{site_id}.sqlite3"))
         with database.connection() as connection:
@@ -150,17 +153,15 @@ class WebBackend:
                 "INSERT OR REPLACE INTO site_instances (site_id, adapter_type, display_name) VALUES (?, ?, ?)",
                 (site_id, site["adapter_type"], site["name"]),
             )
-        factory = None
-        if site["adapter_type"] == "generic":
-            factory = lambda values, cancellation: GenericRSSClient(values, cancellation)
         service = BrushService(
             view, state=BrushStateStore(database=database, site_id=site_id),
-            site_policy=policy, site_client_factory=factory,
+            site_policy=policy,
         )
         service.runtime.global_hash_provider = self._all_brush_hashes
+        service.runtime.download_admission = self.download_admission
         with self._site_registry_lock:
             self.site_brushes[site_id] = service
-        if site["adapter_type"] == "mteams":
+        if SiteRegistry.capabilities(policy)["account"]:
             def site_record_message(**data):
                 data.setdefault("site_id", site_id)
                 return self.record_message(**data)
@@ -170,12 +171,21 @@ class WebBackend:
             self.site_accounts[site_id] = AccountService(
                 view,
                 lambda values, cancellation=None: SiteFactory.create(
-                    values, "mteams", cancellation=cancellation
+                    values, policy.adapter_type, cancellation=cancellation
                 ),
                 site_record_message, guard, notifier, lambda: {},
                 site_policy=policy,
             )
         return service
+
+    def _download_ownership(self) -> list[dict[str, Any]]:
+        records = [
+            {**row, "site_id": site_id, "purpose": "brush"}
+            for site_id, state in self._brush_state_map().items() for row in state.rows()
+        ]
+        records.extend({**row, "site_id": self.site_policy.site_id, "purpose": "magic"}
+                       for row in self.magic.state.rows())
+        return records
 
     def _all_brush_hashes(self, tasks: list[dict[str, Any]]) -> set[str]:
         hashes = set()
@@ -251,20 +261,17 @@ class WebBackend:
             site_limit = float(settings.get(
                 "brush_max_space_gb" if site["adapter_type"] == "mteams" else "max_space_gb", 0
             ) or 0)
+            policy = SiteRegistry.create(site)
             item = {
                 **site,
-                "configured": bool(site.get("secret_status", {}).get("mt_api_key")
-                                   and settings.get("mt_host") and settings.get("mt_rss_url_brush"))
-                if site["adapter_type"] == "mteams" else bool(settings.get("rss_url")),
+                "configured": not policy.missing_brush_configuration(
+                    SiteSettingsView(self.settings, site["site_id"]).load()
+                ),
                 "brush_space_limit_gb": site_limit,
                 "effective_brush_space_limit_gb": min(
                     [limit for limit in (global_limit, site_limit) if limit > 0], default=0
                 ),
-                "capabilities": {
-                    "examinations": site["adapter_type"] == "mteams",
-                    "magic": site["site_id"] == MTEAM_SITE.site_id,
-                    "active_clients": site["adapter_type"] == "mteams",
-                },
+                "capabilities": SiteRegistry.capabilities(policy),
             }
             service = self.brush if site["site_id"] == MTEAM_SITE.site_id else self.site_brushes.get(site["site_id"])
             if service:
@@ -367,6 +374,25 @@ class WebBackend:
                 self.history_retention.wake()
             return result
 
+    def pending_downloads(self) -> dict[str, Any]:
+        values = self.settings.load()
+        client_id = self.download_admission.client_id(values)
+        names = {site["site_id"]: site["name"] for site in self.settings.site_configs()}
+        return {"items": [
+            {key: item[key] for key in ("token", "site_id", "purpose", "name", "size_bytes", "status")}
+            | {"site_name": names.get(item["site_id"], item["site_id"])}
+            for item in self.download_admission.pending() if item["client_id"] == client_id
+        ]}
+
+    def resolve_download(self, payload: dict[str, Any]) -> dict[str, Any]:
+        values = self.settings.load()
+        qbit = self._bt_client(values)
+        qbit.test_connection()
+        return self.download_admission.resolve(
+            values=values, qbit=qbit, token=str(payload.get("token") or ""),
+            confirm_absent=payload.get("confirm_absent") is True,
+        )
+
     def setting_secret(self, name: str) -> dict[str, str]:
         if name not in SECRET_KEYS:
             raise WebAppError("未知的凭据字段", 404)
@@ -407,6 +433,7 @@ class WebBackend:
                 "site_id": site["site_id"],
                 "site_name": site["name"],
                 "adapter_type": site["adapter_type"],
+                "capabilities": SiteRegistry.capabilities(service.site_policy),
             })
         return {
             **default_status, "sites": sites,
@@ -647,6 +674,17 @@ class WebBackend:
         else:
             if site_id not in self.site_brushes:
                 raise WebAppError("站点不存在", 404)
+            if service == "nexusphp" and self.site_brushes[site_id].site_policy.adapter_type == "nexusphp":
+                values = self.site_brushes[site_id].settings.load()
+                from .settings_schema import NEXUSPHP_DEFAULTS
+                for key, value in (payload or {}).items():
+                    if key in NEXUSPHP_DEFAULTS and (key not in SECRET_KEYS or str(value).strip()):
+                        values[key] = value
+                driver = SiteFactory.create(values, "nexusphp")
+                try:
+                    return driver.test_connection()
+                finally:
+                    driver.close()
             if self.site_brushes[site_id].site_policy.adapter_type != "mteams":
                 raise WebAppError("通用 RSS 站点不提供此项测试", 400)
             values = self.site_brushes[site_id].settings.load()

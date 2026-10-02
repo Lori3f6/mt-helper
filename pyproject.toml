@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "M-Team and qBittorrent automation with a local web interface"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["webauthn==3.0.0"]
+dependencies = ["webauthn==3.0.0", "playwright==1.63.0", "beautifulsoup4==4.15.0", "tzdata==2026.4"]
 
 [project.optional-dependencies]
 dev = ["ruff==0.16.9"]

@@ -7,12 +7,11 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
-from ..drivers.base import TorrentCandidate
+from ..drivers.base import SiteDriver, TorrentCandidate
 from ..drivers.http import UrlSession
 from ..errors import ApiError
-from ..formatting import format_bytes
 from .base import CandidateDecision
 
 
@@ -69,19 +68,37 @@ def parse_generic_rss(xml_text: str) -> list[dict[str, Any]]:
                 url = link
         if urlsplit(url).scheme not in {"http", "https"}:
             continue
-        identifier = str(int(hashlib.sha256(url.encode()).hexdigest()[:16], 16))
+        # Prefer the site's identity; rotating passkeys/tokens must not create new IDs.
+        guid = (entry.findtext("guid") or "").strip()
+        link = (entry.findtext("link") or "").strip()
+        identifier = ""
+        for reference in (link, guid, url):
+            query = parse_qs(urlsplit(reference).query)
+            identifier = next((query[key][0] for key in ("id", "torrentid", "torrent_id") if query.get(key)), "")
+            if identifier:
+                break
+        if not identifier:
+            reference = guid or link or url
+            parsed = urlsplit(reference)
+            # URL-shaped GUIDs can also contain credentials; do not retain their query.
+            secret_keys = {"passkey", "authkey", "auth", "token", "key", "apikey", "api_key", "signature", "expires"}
+            safe_query = urlencode(sorted((key, value) for key, value in parse_qsl(parsed.query)
+                                          if key.lower() not in secret_keys))
+            stable = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, safe_query, "")) if parsed.scheme else reference
+            identifier = "rss-" + hashlib.sha256(stable.encode()).hexdigest()[:24]
         items.append({
             "id": identifier,
             "title": (entry.findtext("title") or "未命名种子").strip(),
             "publish_time": parse_datetime(entry.findtext("pubDate")),
-            "size": -1,
+            "size": int(enclosure.get("length", "0") or 0) if enclosure is not None and str(enclosure.get("length", "0") or "0").isdigit() else None,
             "torrent_url": url,
         })
     return items
 
 
-class GenericRSSClient:
+class GenericRSSClient(SiteDriver):
     def __init__(self, values: dict[str, Any], cancellation=None) -> None:
+        self._rss_url = str(values.get("generic_rss_url") or values.get("rss_url") or "").strip()
         self.session = UrlSession(
             bool(values.get("qbit_verify_cert", True)),
             user_agent=str(values.get("common_user_agent") or ""),
@@ -89,6 +106,24 @@ class GenericRSSClient:
         )
         self._items: dict[str, dict[str, Any]] = {}
         self._torrent_bytes: dict[str, bytes] = {}
+
+    def list_candidates(self) -> list[dict[str, Any]]:
+        self.get_rss(self._rss_url)
+        return [{key: item[key] for key in ("id", "title", "publish_time", "size")} for item in self._items.values()]
+
+    def test_connection(self) -> dict[str, Any]:
+        return {"message": "RSS 连接成功", "total": len(self.list_candidates())}
+
+    def get_torrent(self, torrent_id: str) -> TorrentCandidate:
+        details = self.detail(torrent_id)
+        return TorrentCandidate(torrent_id=str(torrent_id), name=details["name"], size_bytes=details["size"])
+
+    def fetch_torrent(self, candidate: TorrentCandidate) -> bytes:
+        return self.download_torrent(self.download_url(candidate.torrent_id))
+
+    def close(self) -> None:
+        self._items.clear()
+        self._torrent_bytes.clear()
 
     def get_rss(self, url: str) -> tuple[int, str]:
         response = self.session.request("GET", url, timeout=45)
@@ -122,6 +157,7 @@ class GenericSite:
     site_id: str
     label: str
     adapter_type: str = "generic"
+    supports_account: bool = False
     supports_examinations: bool = False
     supports_magic: bool = False
     supports_active_clients: bool = False
@@ -149,13 +185,18 @@ class GenericSite:
     def normalize_candidate(self, torrent_id: str, details: dict[str, Any]) -> TorrentCandidate:
         return TorrentCandidate(
             torrent_id=str(torrent_id), name=str(details.get("name") or "未命名种子"),
-            size_bytes=int(details.get("size") or 0), discount="未检查",
-            download_multiplier=1.0, upload_multiplier=1.0,
-            seeders=0, leechers=0, raw=details,
+            size_bytes=int(details["size"]) if details.get("size") is not None else None,
         )
 
-    def discount_is_free(self, discount: str) -> bool:
-        return True
+    def discount_is_free(self, discount: str) -> bool | None:
+        # RSS alone does not establish any promotion. Historical explicit labels
+        # can still be interpreted conservatively at the persistence boundary.
+        label = str(discount).upper()
+        if label in {"FREE", "_2X_FREE", "FREE_2X"}:
+            return True
+        if label in {"NORMAL", "PERCENT_25", "PERCENT_50", "PERCENT_75"}:
+            return False
+        return None
 
     def create_discount_refresh(self, runtime: Any) -> None:
         return None
@@ -163,11 +204,6 @@ class GenericSite:
     def evaluate_candidate(
         self, candidate: TorrentCandidate, values: dict[str, Any], now: datetime
     ) -> CandidateDecision:
-        from ..brushing.policy import BrushPolicy
+        from ..brushing.rules import evaluate_candidate
 
-        minimum = int(float(values.get("brush_min_torrent_size_gb", 0) or 0) * 1024**3)
-        maximum = int(float(values.get("brush_max_torrent_size_gb", 0) or 0) * 1024**3)
-        reason = BrushPolicy._candidate_size_reason(candidate.size_bytes, minimum, maximum)
-        if reason:
-            return CandidateDecision((reason,), (), "", None)
-        return CandidateDecision((), (), f"大小 {format_bytes(candidate.size_bytes)}，已通过筛选条件")
+        return evaluate_candidate(candidate, values, now)

@@ -95,7 +95,7 @@ class TorrentDirectoryTests(unittest.TestCase):
     def test_download_handles_long_unicode_and_windows_reserved_names(self):
         with tempfile.TemporaryDirectory() as root:
             site = Mock()
-            site.download_torrent.return_value = b"downloaded torrent"
+            site.fetch_torrent.return_value = b"downloaded torrent"
             for name in ["电影" * 100, "CON", "nul.txt", "bad/name:\x00*"]:
                 saved = BrushCycle._download_torrent(site, "https://example.test/torrent", Path(root), name)
                 self.assertEqual(saved.read_bytes(), b"downloaded torrent")
@@ -107,7 +107,7 @@ class TorrentDirectoryTests(unittest.TestCase):
             configured = Path(root) / "blocked"
             configured.write_text("blocked")
             site = Mock()
-            site.download_torrent.return_value = b"downloaded torrent"
+            site.fetch_torrent.return_value = b"downloaded torrent"
             directory = TorrentDirectory()
             saved = BrushCycle._download_torrent(site, "https://example.test/torrent", configured, "torrent", directory=directory)
             self.assertEqual(saved.read_bytes(), b"downloaded torrent")

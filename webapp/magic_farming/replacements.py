@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any, Mapping
 
 from ..drivers import find_added_task
+from ..download_admission import add_site_torrent
 from ..errors import ApiError, WebAppError
 from ..formatting import make_torrent_name
 from ..magic_score import (
@@ -262,7 +263,13 @@ class MagicReplacements:
             self._check_replacement_capacity(qbit, current_tasks, candidate, values)
             mt = self.runtime.site_factory(values)
             url = self.runtime._api_call(values, mt.get_download_url, torrent_id)
-            response = qbit.add_torrent_url(url, category, tags, name, save_path)
+            response = add_site_torrent(
+                self.runtime, qbit=qbit, site_driver=mt, values=values,
+                torrent_id=torrent_id, size_bytes=int(candidate.get("size_bytes", 0) or 0),
+                category=category, tags=tags, name=name, save_path=save_path,
+                purpose="magic", url=url, check_cancelled=self.runtime._check_stopped,
+                size_resolved=lambda actual_size: candidate.update(size_bytes=actual_size),
+            )
             if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
                 raise ApiError(f"qBittorrent 添加替换任务返回异常：{response}")
             matched = find_added_task(qbit, name, prefix=f"[{torrent_id}]")

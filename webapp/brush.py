@@ -29,7 +29,8 @@ from .brushing.discounts import DiscountRefresh
 from .brushing.policy import BrushPolicy
 from .brushing.retention import BrushRetention
 from .brushing.rss import parse_datetime as parse_datetime
-from .brushing.rss import parse_rss_items, utc_now
+from .brushing.rss import parse_rss_items as parse_rss_items
+from .brushing.rss import utc_now
 from .brushing.runtime import BrushRuntime
 from .cancellation import BrushStopped, CancellationToken
 from .diagnostics import exception_diagnostics
@@ -81,7 +82,7 @@ class BrushService:
             site_policy=site_policy,
         )
         self.retention = BrushRetention(self.runtime)
-        self.cycle = BrushCycle(self.runtime, self.retention, site_policy.parse_brush_rss)
+        self.cycle = BrushCycle(self.runtime, self.retention)
         self.discounts = site_policy.create_discount_refresh(self.runtime)
         self._run_lock = threading.Lock()
         self._retention_lock = threading.Lock()

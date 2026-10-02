@@ -33,6 +33,29 @@ python -m webapp serve
 
 刷魔当前只支持 M-Team。刷魔默认目标为网站返回的每小时最终魔力值 42，网站魔力快照和候选默认每 300 秒读取一次，刷魔任务逻辑空间默认上限为 150 GB。首页单独显示刷魔任务、网站值、本地公式估算值和两者差异。刷魔任务由 SQLite 记录后才会进入自动暂停、恢复、删除和对账范围，用户手动添加的任务只计入 qBittorrent 总任务数以及 M-Team 返回的实际账号数据。
 
+## NexusPHP 与多站点刷流
+
+在“站点刷流设置 → 添加站点”中，默认选择 NexusPHP，填写站点名称、站点地址和浏览器登录后的 Cookie。连接类表单修改后离开输入框，再点击“确认保存”；测试连接不会保存草稿。M-Team 继续使用 API，通用 RSS 为兼容入口。
+
+NexusPHP 通过 Playwright 无头 Chromium 读取种子列表、详情和自己的账号资料，下载种子时复用同一浏览器会话。每个站点使用独立 Cookie、时区和请求间隔；不支持的账号字段显示 `—`。Cookie 失效、验证码、限流或页面结构变化会报告错误，更新 Cookie 或站点适配后再运行。目前适配标准 NexusPHP 页面；深度定制的主题需要补充对应解析器与页面样本。
+
+首次使用浏览器适配器前安装 Chromium（[官方安装说明](https://playwright.dev/python/docs/browsers)）：
+
+```bash
+# macOS / Linux：先通过 ./start_web.sh --prepare-only 安装项目依赖
+.venv/bin/python -m playwright install chromium
+# Linux 缺少浏览器系统依赖时
+.venv/bin/python -m playwright install --with-deps chromium
+```
+
+Windows 在已安装项目依赖的 Python 环境中执行 `python -m playwright install chromium`。项目包含 `tzdata`，无需依赖操作系统自带时区库。Docker 镜像构建时已安装 Chromium 和所需系统库。
+
+新增站点默认开启“只刷明确免费的种子”：无优惠标记、无法解析或互相冲突的标记均视为未知并跳过，不能因为 RSS 或种子文件可下载就认定免费。明确免费但没有截止时间时，期限仍为未知；只有最低剩余免费时间为 0 时才可通过期限筛选。永久免费必须有明确依据。通用 RSS 没有优惠信息，默认同样跳过；关闭“只刷免费”表示允许普通计费种子，不会把它们标成免费。
+
+所有站点刷流、刷魔和手动添加共用下载准入检查：按实际 infohash 防重，并对总任务数、真实磁盘剩余空间、全部任务的待下载部分以及全局/本站额度预留。添加超时且结果不明时保留预留，避免并发重复添加。在“通用设置 → 待确认的添加任务”中先核对 qBittorrent，再确认请求已结束且任务不存在，才能解除预留后重试。站点名称仅用于显示，固定站点 ID 和 infohash 用于归属；修改名称不迁移历史任务。
+
+当前保留每站独立 SQLite 文件，避免旧版以种子 ID 为主键的数据在合并时冲突。适配器只负责读取并标准化数据，共同筛选、下载预算及调度留在服务层。参考源码和样本来源见 [NexusPHP 适配说明](tests/fixtures/nexusphp/README.md)。
+
 ## 数据文件
 
 程序会在发布版目录的 `data/` 中保存运行数据：

@@ -1,4 +1,4 @@
-"""Tests that brush budgets ignore user-managed qBittorrent tasks."""
+"""Physical disk space accounts for every downloader task."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ class BrushScopeTests(unittest.TestCase):
                 else:
                     os.environ["WEB_BRUSH_DATABASE_PATH"] = previous_database_path
 
-    def test_unfinished_count_and_space_budget_ignore_non_brush_tasks(self) -> None:
+    def test_user_tasks_consume_physical_disk_budget_without_becoming_brush_tasks(self) -> None:
         gib = 1024 ** 3
         previous_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
         with tempfile.TemporaryDirectory() as directory:
@@ -74,7 +74,10 @@ class BrushScopeTests(unittest.TestCase):
                     patch("webapp.brush.MTeamClient", return_value=mt):
                     result = service._execute_cycle()
 
-                self.assertEqual(result["message"], "RSS 中没有可处理的种子")
+                self.assertIn("已达到设定的空间上限", result["message"])
+                self.assertIn("-10.00 GB", result["message"])
+                self.assertEqual(service.state.count(), 0)
+                mt.list_candidates.assert_not_called()
             finally:
                 if previous_database_path is None:
                     os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)

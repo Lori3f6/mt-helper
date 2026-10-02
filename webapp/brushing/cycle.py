@@ -1,9 +1,10 @@
-"""Site-aware RSS brush cycle."""
+"""Shared brush cycle over normalized site candidates."""
 
 from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,8 @@ from ..cancellation import BrushStopped
 from ..diagnostics import exception_diagnostics
 from ..drivers import find_added_task
 from ..drivers.http_audit import request_scope
+from ..drivers.base import TorrentCandidate
+from ..drivers.torrent_metadata import torrent_info_hashes, torrent_size_bytes
 from ..errors import ApiError, TorrentAlreadyExists, WebAppError
 from ..formatting import format_bytes, format_discount, make_torrent_name
 from ..settings_schema import is_qbit_configured
@@ -21,16 +24,16 @@ from .policy import BrushPolicy
 from .report import BrushCycleReport
 from .retention import BrushRetention
 from .runtime import BrushRuntime
+from .rss import parse_datetime
 from .task_details import task_brief
 
 
 class BrushCycle:
-    def __init__(self, runtime: BrushRuntime, retention: BrushRetention, rss_parser):
+    def __init__(self, runtime: BrushRuntime, retention: BrushRetention):
         self.runtime = runtime
         self.state = runtime.state
         self.settings = runtime.settings
         self.retention = retention
-        self.rss_parser = rss_parser
 
     def _execute_cycle(self) -> dict[str, Any]:
         with self.runtime._http_cancellation_scope():
@@ -151,41 +154,15 @@ class BrushCycle:
         self.runtime._set_progress(21, "核算刷流空间")
         current_free = qbit.free_space()
         self.runtime._check_stopped()
-        # qBittorrent 的剩余空间是整块磁盘的值。把非刷流任务已经占用的逻辑字节加回去，
-        # 这样用户自己的 qBittorrent 任务不会消耗刷流的空间预算；刷流任务还没下载的
-        # amount_left 则要扣除，得到的是刷流任务完成后的可用空间。
+        # Physical free space is a hard limit shared with every downloader task.
         brush_hashes_lower = {value.lower() for value in brush_hashes}
         provider = self.runtime.global_hash_provider
         all_brush_hashes = (
             {str(value).lower() for value in provider(tasks)} | brush_hashes_lower
             if provider else brush_hashes_lower
         )
-        site_tags = {
-            tag.strip()
-            for site in values.get("site_configs", {}).values()
-            if site.get("site_id") != "mteam-default"
-            for tag in str(site.get("settings", {}).get(
-                "qbit_tag" if site.get("adapter_type") == "generic" else "brush_tags", ""
-            )).split(",")
-            if tag.strip()
-        }
-        all_brush_hashes.update(
-            str(task.get("hash")).lower() for task in tasks
-            if task.get("hash") and site_tags.intersection(
-                {tag.strip() for tag in str(task.get("tags") or "").split(",")}
-            )
-        )
-        non_brush_used = sum(
-            BrushPolicy._task_used_bytes(task)
-            for task in tasks
-            if str(task.get("hash", "")).lower() not in all_brush_hashes
-        )
-        pending_bytes = sum(
-            int(task.get("amount_left") or 0)
-            for task in tasks
-            if str(task.get("hash", "")).lower() in all_brush_hashes
-        )
-        available = current_free + non_brush_used - pending_bytes
+        pending_bytes = sum(BrushPolicy._task_pending_bytes(task) for task in tasks)
+        available = current_free - pending_bytes
         brush_size = sum(
             BrushPolicy._task_size_bytes(task)
             for task in tasks
@@ -206,7 +183,11 @@ class BrushCycle:
             )
             brush_size -= freed
             global_size -= freed
-            available += freed
+            # Deletion can be asynchronous; only the downloader confirms reclaimed bytes.
+            tasks = qbit.tasks()
+            current_free = qbit.free_space()
+            pending_bytes = sum(BrushPolicy._task_pending_bytes(task) for task in tasks)
+            available = current_free - pending_bytes
         if BrushPolicy._over_space_budget(brush_size, available, values, global_size=global_size):
             suffix = f"；已按收益分淘汰 {evicted} 个任务" if evicted else ""
             return {
@@ -239,9 +220,8 @@ class BrushCycle:
             for torrent_id, task in queued_tasks.items()
         }
 
-        self.runtime._set_progress(28, f"读取 {self.runtime.site_policy.label} RSS")
-        mt = self.runtime._site_client(values)
-        rss_url = self.runtime.site_policy.brush_rss_url(values)
+        self.runtime._set_progress(28, f"读取 {self.runtime.site_policy.label} 候选")
+        site = self.runtime._site_client(values)
         cache_day = None
 
         def prepare_candidate_cache() -> datetime:
@@ -257,23 +237,13 @@ class BrushCycle:
             return current
 
         prepare_candidate_cache()
-        rss_response = mt.get_rss(rss_url)
-        # Existing tests and third-party integrations may provide a minimal
-        # mock with only session.request. Keep that compatibility while real
-        # execution always goes through the site driver.
-        if isinstance(rss_response, tuple) and len(rss_response) == 2:
-            _status, rss_body = rss_response
-        else:
-            _status, rss_body = mt.session.request(
-                "GET", rss_url, headers={"x-api-key": mt.api_key}, timeout=45
-            )
-        items = self.rss_parser(rss_body)
+        items = site.list_candidates()
         report.begin(items)
         self.runtime._check_stopped()
         if not items:
-            return {"added": 0, "message": "RSS 中没有可处理的种子"}
+            return {"added": 0, "message": "站点中没有可处理的种子"}
 
-        self.runtime._set_progress(33, f"筛选 RSS 候选（0/{len(items)}）")
+        self.runtime._set_progress(33, f"筛选站点候选（0/{len(items)}）")
         min_size_bytes = int(min_size * 1024**3)
         max_size_bytes = int(max_size * 1024**3)
         publish_before = int(values.get("brush_seed_publish_before_hours", 24)) * 3600
@@ -374,7 +344,7 @@ class BrushCycle:
                     0, min(98, round(33 + 65 * completed / max(1, len(items))))
                 ),
                 "progress_label": (
-                    f"筛选 RSS 候选（已处理 {completed}/{len(items)}）：{name} · {judgment}"
+                    f"筛选站点候选（已处理 {completed}/{len(items)}）：{name} · {judgment}"
                 ),
                 "progress_activity": "cycle",
                 "cycle_eta_seconds": round(average_wait_seconds * max(0, remaining), 1),
@@ -397,7 +367,7 @@ class BrushCycle:
             )
 
         # Classify the entire batch before checking any rejection cache or detail.
-        # Keep original positions in the report and RSS order among new candidates.
+        # Keep original positions in the report and discovery order among new candidates.
         report.phase("正在过滤 qBittorrent 已有任务")
         tracked_torrent_ids = {str(row["mteam_id"]) for row in self.state.rows()}
         pending_items: list[tuple[int, dict[str, Any]]] = []
@@ -405,26 +375,26 @@ class BrushCycle:
             self.runtime._check_stopped()
             torrent_id = str(item["id"])
             if torrent_id in queued_torrent_ids or torrent_id in tracked_torrent_ids:
-                rss_name = str(item.get("title") or f"种子 {torrent_id}").strip()
-                mark_existing(item_index, torrent_id, rss_name)
+                discovered_name = str(item.get("title") or f"种子 {torrent_id}").strip()
+                mark_existing(item_index, torrent_id, discovered_name)
             else:
                 pending_items.append((item_index, item))
-        report.phase(f"已过滤 {len(completed_indices)} 项已有任务，筛选其余 RSS 候选")
+        report.phase(f"已过滤 {len(completed_indices)} 项已有任务，筛选其余站点候选")
 
         for item_index, item in pending_items:
             self.runtime._check_stopped()
             now = prepare_candidate_cache()
             torrent_id = str(item["id"])
-            rss_name = str(item.get("title") or f"种子 {torrent_id}").strip()
+            discovered_name = str(item.get("title") or f"种子 {torrent_id}").strip()
             # Earlier candidates or concurrent work may have added this ID since
             # the initial pass. Never request details or add the same task again.
             if torrent_id in queued_torrent_ids or self.state.has_id(torrent_id):
-                mark_existing(item_index, torrent_id, rss_name)
+                mark_existing(item_index, torrent_id, discovered_name)
                 continue
-            set_candidate_progress(item_index, rss_name, "判断中")
+            set_candidate_progress(item_index, discovered_name, "判断中")
             if self.state.is_in_cooldown(torrent_id, cooldown_hours=cooldown_hours):
                 set_candidate_progress(
-                    item_index, rss_name, f"不符合：仍在冷却期（删除后 {cooldown_hours:g} 小时）"
+                    item_index, discovered_name, f"不符合：仍在冷却期（删除后 {cooldown_hours:g} 小时）"
                 )
                 continue
             cached_reason = (
@@ -432,13 +402,13 @@ class BrushCycle:
             )
             if cached_reason:
                 set_candidate_progress(
-                    item_index, rss_name, f"不符合：{cached_reason}", cached=True
+                    item_index, discovered_name, f"不符合：{cached_reason}", cached=True
                 )
                 continue
             if len(tasks) + added >= total_limit:
                 set_candidate_progress(
                     item_index,
-                    rss_name,
+                    discovered_name,
                     f"已跳过：qBittorrent 任务数已达到 {total_limit}",
                     result="skipped",
                 )
@@ -446,34 +416,34 @@ class BrushCycle:
             if unfinished + added >= unfinished_limit:
                 set_candidate_progress(
                     item_index,
-                    rss_name,
+                    discovered_name,
                     f"已跳过：未完成任务数已达到 {unfinished_limit}",
                     result="skipped",
                 )
                 continue
-            published = item.get("publish_time")
-            if published and (now - published).total_seconds() > publish_before:
+            published = parse_datetime(item.get("publish_time"))
+            if publish_before > 0 and published and (now - published).total_seconds() > publish_before:
                 age_hours = (now - published).total_seconds() / 3600
                 reason = (
                     f"发布时间超出限制（已发布 {age_hours:.2f} 小时"
                     f" > {publish_before / 3600:g} 小时）"
                 )
                 cache_candidate_rejection(torrent_id, [("publish_time", reason)])
-                set_candidate_progress(item_index, rss_name, f"不符合：{reason}")
+                set_candidate_progress(item_index, discovered_name, f"不符合：{reason}")
                 continue
-            rss_size = int(item.get("size", -1) or -1)
-            if rss_size > 0 and not min_size_bytes <= rss_size <= max_size_bytes:
+            discovered_size = int(item.get("size", -1) or -1)
+            if discovered_size > 0 and not min_size_bytes <= discovered_size <= max_size_bytes:
                 reason = BrushPolicy._candidate_size_reason(
-                    rss_size, min_size_bytes, max_size_bytes
+                    discovered_size, min_size_bytes, max_size_bytes
                 )
                 cache_candidate_rejection(torrent_id, [("size", reason)])
-                set_candidate_progress(item_index, rss_name, f"不符合：{reason}")
+                set_candidate_progress(item_index, discovered_name, f"不符合：{reason}")
                 continue
             space_reason = BrushPolicy._space_rejection_reason(
-                brush_size, available, values, max(rss_size, 0), global_size=global_size
+                brush_size, available, values, max(discovered_size, 0), global_size=global_size
             )
             if space_reason:
-                set_candidate_progress(item_index, rss_name, f"不符合：{space_reason}")
+                set_candidate_progress(item_index, discovered_name, f"不符合：{space_reason}")
                 continue
 
             details = None
@@ -485,11 +455,14 @@ class BrushCycle:
                 request_label = (
                     "获取详情" if attempt == 0 else f"重试 {attempt}/{DETAIL_RETRY_COUNT}"
                 )
-                set_candidate_progress(item_index, rss_name, request_label, retry_count=retry_count)
+                set_candidate_progress(item_index, discovered_name, request_label, retry_count=retry_count)
                 self.runtime._delay(delay_min, delay_max)
                 prepare_candidate_cache()
                 try:
-                    details = mt.detail(torrent_id)
+                    received = site.get_torrent(torrent_id)
+                    if not isinstance(received, TorrentCandidate) or received.torrent_id != torrent_id:
+                        raise ApiError("站点适配器没有返回对应的标准种子信息")
+                    details = received
                     break
                 except BrushStopped:
                     raise
@@ -502,7 +475,7 @@ class BrushCycle:
                 failed_seeds.append(
                     {
                         "id": torrent_id,
-                        "name": rss_name,
+                        "name": discovered_name,
                         "error": diagnostic["message"],
                         "error_type": diagnostic["error_type"],
                         "trace_id": diagnostic["trace_id"],
@@ -511,7 +484,7 @@ class BrushCycle:
                 )
                 set_candidate_progress(
                     item_index,
-                    rss_name,
+                    discovered_name,
                     "获取失败：已跳过",
                     retry_count=DETAIL_RETRY_COUNT,
                     result="failed",
@@ -521,7 +494,9 @@ class BrushCycle:
 
             self.runtime._check_stopped()
             now = prepare_candidate_cache()
-            candidate = self.runtime.site_policy.normalize_candidate(torrent_id, details)
+            candidate = details
+            if not parse_datetime(candidate.published_at) and published is not None:
+                candidate = replace(candidate, published_at=published.isoformat())
             decision = self.runtime.site_policy.evaluate_candidate(candidate, values, now)
             name, size, discount = candidate.name, candidate.size_bytes, candidate.discount
             free_end = decision.discount_end
@@ -554,26 +529,52 @@ class BrushCycle:
                 reason=qualification_reason,
             )
 
-            # Add each eligible item before fetching the next RSS candidate.
+            # Add each eligible item before fetching the next candidate.
             self.runtime._check_stopped()
-            torrent_name = make_torrent_name(torrent_id, details, category)
+            torrent_name = make_torrent_name(torrent_id, {"name": candidate.name or "种子"}, category)
             set_candidate_progress(
                 item_index, name, "符合：正在添加", result="adding", reason=qualification_reason
             )
             try:
                 self.runtime._delay(delay_min, delay_max)
                 prepare_candidate_cache()
-                download_url = mt.download_url(torrent_id)
                 self.runtime._check_stopped()
                 prepare_candidate_cache()
                 torrent_file = self._download_torrent(
-                    mt, download_url, torrent_dir, torrent_name,
+                    site, candidate, torrent_dir, torrent_name,
                     directory=self.settings.torrent_directory,
                 )
                 self.runtime._check_stopped()
-                response = qbit.add_torrent_file(
-                    torrent_file, category, tags, torrent_name, save_path
+                content = torrent_file.read_bytes()
+                size = max(size, torrent_size_bytes(content))
+                candidate = replace(candidate, size_bytes=size)
+                # Site size can be rounded or stale. Recheck the real file and
+                # promotion deadline after download, immediately before admission.
+                decision = self.runtime.site_policy.evaluate_candidate(candidate, values, prepare_candidate_cache())
+                if decision.reasons:
+                    reason = "、".join(decision.reasons)
+                    cache_candidate_rejection(torrent_id, list(decision.cacheable_reasons))
+                    set_candidate_progress(item_index, name, f"不符合：{reason}")
+                    continue
+                space_reason = BrushPolicy._space_rejection_reason(
+                    brush_size, available, values, size, global_size=global_size
                 )
+                if space_reason:
+                    set_candidate_progress(item_index, name, f"不符合：{space_reason}")
+                    continue
+                free_end = decision.discount_end
+                add = lambda: qbit.add_torrent_file(torrent_file, category, tags, torrent_name, save_path)
+                admission = self.runtime.download_admission
+                if admission is None:
+                    response = add()
+                else:
+                    response = admission.submit(
+                        values=values, qbit=qbit, site_id=self.runtime.site_policy.site_id,
+                        purpose="brush", torrent_id=torrent_id, size_bytes=size,
+                        check_cancelled=self.runtime._check_stopped,
+                        info_hashes=torrent_info_hashes(content),
+                        name=torrent_name, add=add,
+                    )
                 if not self._add_response_ok(response):
                     raise ApiError("qBittorrent 未确认添加成功")
             except BrushStopped:
@@ -636,7 +637,7 @@ class BrushCycle:
                 category=category,
                 size_bytes=size,
                 discount=discount,
-                discount_end_unix=free_end.timestamp() if free_end else None,
+                discount_end_unix=free_end.timestamp() if free_end else (0.0 if candidate.discount_end_status == "unlimited" else None),
             )
             self.state.record_log_event(
                 "added",
@@ -677,7 +678,7 @@ class BrushCycle:
                         f"本次刷流结果：{result_message}；{len(failed_seeds)} 个种子处理失败并已跳过。\n\n错误种子项：\n"
                         + "\n".join(failure_lines)
                     ),
-                    error_type="RSS 候选处理失败",
+                    error_type="站点候选处理失败",
                     traceback_text=traceback_text,
                     payload={
                         "result": result_message,
@@ -697,8 +698,8 @@ class BrushCycle:
 
     @staticmethod
     def _download_torrent(
-        mt: Any,
-        url: str,
+        site: Any,
+        candidate: TorrentCandidate,
         target_dir: str | Path,
         name: str,
         *,
@@ -709,21 +710,9 @@ class BrushCycle:
         # Windows reserves these names even when a file extension is present.
         if re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", safe_name.split(".")[0]):
             safe_name = f"_{safe_name}"
-        download = getattr(mt, "download_torrent", None)
-        downloaded = download(url, timeout=60) if callable(download) else None
-        if isinstance(downloaded, bytes):
-            content = downloaded
-        else:
-            _status, content = mt.session.request_bytes(
-                "GET",
-                url,
-                headers={
-                    "Accept": "application/x-bittorrent,application/octet-stream;q=0.9,*/*;q=0.8",
-                    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-                    "Referer": "https://kp.m-team.cc/",
-                },
-                timeout=60,
-            )
+        content = site.fetch_torrent(candidate)
+        if not isinstance(content, bytes):
+            raise ApiError("站点返回了无效的种子文件")
         if not content:
             raise ApiError("站点返回了空的种子文件")
         return (directory or TorrentDirectory()).write(target_dir, f"{safe_name}.torrent", content)

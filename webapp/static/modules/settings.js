@@ -47,7 +47,9 @@ export const COMMON_SETTING_FIELDS = [
 export const GENERIC_SETTING_FIELDS = [
   "enabled", "interval_seconds", "name", "qbit_tag", "rss_url",
   "max_space_gb", "min_torrent_size_gb", "max_torrent_size_gb",
-  "publish_before_hours", "max_unfinished_downloads",
+  "publish_before_hours", "max_unfinished_downloads", "free_only", "free_remaining_hours",
+  "delete_unfinished_not_free", "downloaders_to_seeders_ratio", "nexusphp_url", "nexusphp_cookie", "nexusphp_torrents_path",
+  "nexusphp_timezone", "nexusphp_timeout_seconds", "nexusphp_request_delay_seconds",
 ];
 
 export const MAGIC_SETTING_FIELDS = [
@@ -126,8 +128,9 @@ export function bindSiteSettingsUi() {
     const generic = createForm.elements.namedItem("adapter_type").value === "generic";
     createForm.querySelectorAll("[data-generic-create]").forEach((element) => { element.hidden = !generic; });
     createForm.elements.namedItem("rss_url").required = generic;
+    createForm.querySelectorAll("[data-nexusphp-create]").forEach((element) => { element.hidden = createForm.elements.namedItem("adapter_type").value !== "nexusphp"; });
   });
-  createForm.elements.namedItem("rss_url").required = true;
+  createForm.elements.namedItem("adapter_type").dispatchEvent(new Event("change"));
   createForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (hasPendingSiteChanges()) return;
@@ -140,8 +143,11 @@ export function bindSiteSettingsUi() {
     const kind = createForm.elements.namedItem("adapter_type").value;
     const name = createForm.elements.namedItem("name").value.trim();
     const settings = kind === "generic" ? {
-      qbit_tag: createForm.elements.namedItem("qbit_tag").value.trim() || name,
+      ...(createForm.elements.namedItem("qbit_tag").value.trim() ? { qbit_tag: createForm.elements.namedItem("qbit_tag").value.trim() } : {}),
       rss_url: createForm.elements.namedItem("rss_url").value.trim(),
+    } : kind === "nexusphp" ? {
+      nexusphp_url: createForm.elements.namedItem("nexusphp_url").value.trim(),
+      nexusphp_cookie: createForm.elements.namedItem("nexusphp_cookie").value.trim(),
     } : {};
     setTestResult("site-create-status", "正在创建…");
     try {
@@ -166,6 +172,55 @@ export function bindSiteSettingsUi() {
   });
 }
 
+async function loadPendingDownloads() {
+  const panel = $("#pending-downloads-panel");
+  const list = $("#pending-downloads-items");
+  if (!panel || !list) return;
+  try {
+    const { items = [] } = await requestJson("/api/downloads/pending", { notifyErrors: false });
+    list.replaceChildren();
+    panel.hidden = items.length === 0;
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "test-line";
+      const label = document.createElement("span");
+      label.textContent = `${item.site_name} · ${item.name || "未命名种子"}`;
+      const check = document.createElement("button");
+      check.type = "button";
+      check.className = "button secondary small";
+      check.textContent = "核对任务";
+      check.disabled = ["reserved", "submitting"].includes(item.status);
+      let confirmAbsent = false;
+      check.addEventListener("click", async () => {
+        check.disabled = true;
+        try {
+          const result = await requestJson("/api/downloads/resolve", {
+            method: "POST", body: JSON.stringify({ token: item.token, confirm_absent: confirmAbsent }),
+            notifyErrors: false,
+          });
+          showToast(result.message);
+          if (result.status === "absent") {
+            confirmAbsent = true;
+            check.textContent = "确认请求已结束且任务不存在，解除预留";
+          } else {
+            await loadPendingDownloads();
+          }
+        } catch (error) {
+          showToast(errorText(error));
+        } finally {
+          check.disabled = false;
+        }
+      });
+      row.append(label, check);
+      list.append(row);
+    }
+  } catch (error) {
+    // A secondary diagnostic read must not block editing connection settings.
+    list.textContent = errorText(error);
+    panel.hidden = false;
+  }
+}
+
 export async function loadSettings() {
   if (settingsLoad) return settingsLoad;
   settingsLoad = Promise.all([
@@ -177,6 +232,7 @@ export async function loadSettings() {
     if (!sites.some((site) => site.site_id === activeSiteId)) activeSiteId = "mteam-default";
     fillSettings(data);
     renderSiteTabs();
+    void loadPendingDownloads();
   }).catch((error) => {
     for (const id of SETTINGS_FORMS) autoSaveFor($(`#${id}`))?.loadFailed(error.message);
     throw error;
@@ -227,8 +283,15 @@ export function fillSettings(data) {
   const magicForm = $("#magic-settings-form");
   const currentSite = sites.find((site) => site.site_id === activeSiteId);
   const brushData = activeSiteId === "mteam-default" ? data : currentSite?.settings || {};
-  brushForm.hidden = currentSite?.adapter_type === "generic";
-  genericForm.hidden = currentSite?.adapter_type !== "generic";
+  const browserSite = currentSite?.adapter_type === "nexusphp";
+  brushForm.hidden = currentSite && currentSite.adapter_type !== "mteams";
+  genericForm.hidden = !currentSite || currentSite.adapter_type === "mteams";
+  genericForm.querySelectorAll("[data-nexusphp-setting], [data-rss-setting]").forEach((element) => {
+    const hidden = element.hasAttribute("data-nexusphp-setting") ? !browserSite : browserSite;
+    element.hidden = hidden;
+    element.querySelectorAll("input, select, textarea").forEach((field) => { field.disabled = hidden; });
+  });
+  genericForm.querySelector("legend").textContent = browserSite ? "NexusPHP 刷流" : "通用 RSS 刷流";
   brushForm.querySelectorAll("[data-default-mteam-only]").forEach((element) => {
     element.hidden = activeSiteId !== "mteam-default";
   });
@@ -264,9 +327,9 @@ export function fillSettings(data) {
   syncIncompleteTimeoutField();
   updateBrushSpaceLimitHint();
   const status = data.secret_status || {};
-  for (const form of [connectionForm, brushForm]) {
+  for (const form of [connectionForm, brushForm, genericForm]) {
     form.querySelectorAll("[data-secret-name]").forEach((field) => {
-      const sourceStatus = form === brushForm && activeSiteId !== "mteam-default"
+      const sourceStatus = (form === brushForm || form === genericForm) && activeSiteId !== "mteam-default"
         ? currentSite?.secret_status || {} : status;
       const configured = sourceStatus[field.dataset.secretName] === true;
       field.dataset.hasSavedSecret = String(configured);
@@ -318,7 +381,7 @@ export async function toggleSecretField(button) {
       button.disabled = true;
       try {
         const query = new URLSearchParams({ name: input.dataset.secretName });
-        const route = input.form?.id === "brush-settings-form" && activeSiteId !== "mteam-default"
+        const route = ["brush-settings-form", "generic-brush-settings-form"].includes(input.form?.id) && activeSiteId !== "mteam-default"
           ? `/api/sites/${encodeURIComponent(activeSiteId)}/secrets` : "/api/settings/secrets";
         const result = await requestJson(`${route}?${query}`);
         if (input.dataset.secretTouched !== "true") input.value = result.value || "";
@@ -460,7 +523,7 @@ export async function testService(service) {
   const resultId = service === "rss" ? "test-rss" : `test-${service}`;
   setTestResult(resultId, "测试中…");
   try {
-    const formId = service === "qbit" ? "connection-settings-form" : "brush-settings-form";
+    const formId = service === "qbit" ? "connection-settings-form" : service === "nexusphp" ? "generic-brush-settings-form" : "brush-settings-form";
     const route = activeSiteId !== "mteam-default" && service !== "qbit"
       ? `/api/sites/${encodeURIComponent(activeSiteId)}/test/${service}` : `/api/test/${service}`;
     const data = await requestJson(route, {

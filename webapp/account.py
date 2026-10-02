@@ -69,14 +69,14 @@ class AccountService:
         return self.site_policy.account_cache_key(values)
 
     @staticmethod
-    def _empty_account_info(hourly: Any = 0.0) -> dict[str, Any]:
+    def _empty_account_info(hourly: Any = None) -> dict[str, Any]:
         return {
             "username": "",
-            "user_id": "",
-            "share_ratio": 0.0,
-            "uploaded_bytes": 0,
-            "downloaded_bytes": 0,
-            "bonus": 0.0,
+            "uid": None,
+            "share_rate": None,
+            "uploaded": None,
+            "downloaded": None,
+            "bonus": None,
             "hourly_bonus": hourly,
             "configured": False,
         }
@@ -136,19 +136,23 @@ class AccountService:
                 result = self._empty_account_info()
             else:
                 site = None
-                for attempt in range(ACCOUNT_INFO_RETRY_COUNT + 1):
-                    try:
-                        if site is None:
-                            site = self._site_driver(values, cancellation=self.cancellation)
-                        result = site.get_account_status()
-                        break
-                    except OperationCancelled:
-                        raise
-                    except Exception:
-                        if attempt >= ACCOUNT_INFO_RETRY_COUNT:
+                try:
+                    for attempt in range(ACCOUNT_INFO_RETRY_COUNT + 1):
+                        try:
+                            if site is None:
+                                site = self._site_driver(values, cancellation=self.cancellation)
+                            result = site.get_account_status()
+                            break
+                        except OperationCancelled:
                             raise
-                        if self._account_refresh_stop.wait(ACCOUNT_INFO_RETRY_DELAY_SECONDS):
-                            raise AccountRefreshStopped()
+                        except Exception:
+                            if attempt >= ACCOUNT_INFO_RETRY_COUNT:
+                                raise
+                            if self._account_refresh_stop.wait(ACCOUNT_INFO_RETRY_DELAY_SECONDS):
+                                raise AccountRefreshStopped()
+                finally:
+                    if site is not None and callable(getattr(site, "close", None)):
+                        site.close()
             self.evaluate(result, values)
             with self._account_cache_lock:
                 self._account_cache = dict(result)
@@ -201,14 +205,14 @@ class AccountService:
 
     def active_examinations(self) -> dict[str, Any]:
         values = self.settings.load()
-        if not self.site_policy.account_configured(values):
+        if not self.site_policy.supports_examinations or not self.site_policy.account_configured(values):
             return {"items": []}
-        return {
-            "site_id": self.site_policy.site_id,
-            "items": self._site_driver(
-                values, cancellation=self.cancellation
-            ).get_active_examinations()
-        }
+        site = self._site_driver(values, cancellation=self.cancellation)
+        try:
+            return {"site_id": self.site_policy.site_id, "items": site.get_active_examinations()}
+        finally:
+            if callable(getattr(site, "close", None)):
+                site.close()
 
     def settings_changed(self, values, payload):
         if values.get("seedbox_auto_pause_tasks") and "seedbox_auto_pause_tasks" in payload:

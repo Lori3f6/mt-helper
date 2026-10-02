@@ -115,6 +115,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 name = parse_qs(parsed.query).get("name", [""])[0]
                 self._send_json(self.backend.site_secret(site_id, name))
                 return
+            if route == "/api/downloads/pending":
+                self._send_json(self.backend.pending_downloads())
+                return
             if route == "/api/settings/secrets":
                 name = parse_qs(parsed.query).get("name", [""])[0]
                 self._send_json(self.backend.setting_secret(name))
@@ -159,6 +162,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             if parsed.path.startswith("/api/") and not self._authorize_api_request(is_write=True):
                 return
             payload = self._read_json()
+            if parsed.path == "/api/downloads/resolve":
+                self._send_json(self.backend.resolve_download(payload))
+                return
             if parsed.path == "/api/settings":
                 self._send_json(self.backend.save_settings(payload))
                 return

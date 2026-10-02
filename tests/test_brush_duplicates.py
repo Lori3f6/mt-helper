@@ -3,10 +3,12 @@
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 
 from webapp.brush import BrushService
 from webapp.errors import TorrentAlreadyExists
+from webapp.drivers.mteams import MTeamsDriver
 from webapp.settings import SettingsStore
 
 
@@ -20,18 +22,19 @@ class BrushDuplicateTests(unittest.TestCase):
                 "common_torrent_dir": directory, "common_free_remaining_hours": 0,
             })
             service = BrushService(settings)
-            service.cycle.rss_parser = lambda _: [{"id": "123", "title": "RSS title"}]
             qbit = Mock()
             qbit.tasks.return_value = []
             qbit.free_space.return_value = 10**12
             existing = {"hash": "existing-hash", "name": "Original name", "category": "personal"}
             qbit.add_torrent_file.side_effect = TorrentAlreadyExists(existing)
             site = Mock()
-            site.get_rss.return_value = (200, "rss")
-            site.detail.return_value = {
+            site.list_candidates.return_value = [{"id": "123", "title": "RSS title"}]
+            site.get_torrent.return_value = MTeamsDriver.normalize_torrent("123", {
                 "name": "RSS title", "size": 1024**3,
+                "createdDate": datetime.now(timezone.utc).isoformat(),
                 "status": {"discount": "FREE", "seeders": 1, "leechers": 1},
-            }
+            })
+            (Path(directory) / "test.torrent").write_bytes(b"d4:infod6:lengthi1073741824eee")
             with patch("webapp.brush.QBitClient", return_value=qbit), \
                     patch("webapp.brush.MTeamClient", return_value=site), \
                     patch.object(service.cycle, "_download_torrent", return_value=Path(directory) / "test.torrent"):

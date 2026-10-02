@@ -28,6 +28,7 @@ from .settings_schema import (
     GENERIC_BRUSH_DEFAULTS,
     INTEGER_SETTINGS,
     MTEAM_SITE_SETTING_KEYS,
+    NEXUSPHP_DEFAULTS,
     SECRET_KEYS,
 )
 
@@ -166,7 +167,7 @@ class SettingsStore:
                 site = values["site_configs"].get(site_id)
                 if site is None:
                     raise WebAppError("站点不存在", 404)
-                key = "enabled" if site["adapter_type"] == "generic" else "brush_enabled"
+                key = "brush_enabled" if site["adapter_type"] == "mteams" else "enabled"
                 previous[site_id] = bool(site["settings"].get(key, False))
                 site["settings"][key] = bool(enabled)
                 if site_id == "mteam-default":
@@ -309,9 +310,9 @@ class SettingsStore:
         with self._lock:
             if not isinstance(payload, dict):
                 raise WebAppError("站点内容必须是 JSON 对象")
-            adapter_type = str(payload.get("adapter_type") or "").strip()
-            if adapter_type not in {"mteams", "generic"}:
-                raise WebAppError("站点类型只支持 M-Team 或通用 RSS")
+            adapter_type = str(payload.get("adapter_type") or "nexusphp").strip()
+            if adapter_type not in {"mteams", "generic", "nexusphp"}:
+                raise WebAppError("站点类型只支持 NexusPHP、M-Team 或通用 RSS")
             name = self._site_name(payload.get("name"))
             values = self.load()
             if any(site.get("name", "").casefold() == name.casefold()
@@ -320,7 +321,9 @@ class SettingsStore:
             site_id = f"site-{uuid4().hex[:12]}"
             defaults = (
                 {key: DEFAULT_SETTINGS[key] for key in MTEAM_SITE_SETTING_KEYS}
-                if adapter_type == "mteams" else dict(GENERIC_BRUSH_DEFAULTS)
+                if adapter_type == "mteams" else dict(
+                    NEXUSPHP_DEFAULTS if adapter_type == "nexusphp" else GENERIC_BRUSH_DEFAULTS
+                )
             )
             if adapter_type == "mteams":
                 defaults["mt_api_key"] = ""
@@ -331,7 +334,7 @@ class SettingsStore:
                 defaults["brush_tags"] = site_id
                 defaults["brush_category"] = name
             else:
-                defaults["qbit_tag"] = name
+                defaults["qbit_tag"] = site_id
             settings = self._validate_site_settings(adapter_type, defaults, payload.get("settings", {}))
             self._check_site_tag(values["site_configs"], site_id, adapter_type, settings)
             values["site_configs"][site_id] = {
@@ -389,7 +392,7 @@ class SettingsStore:
     def _check_site_tag(
         sites: dict[str, Any], site_id: str, adapter_type: str, settings: dict[str, Any]
     ) -> None:
-        tag = str(settings.get("qbit_tag") if adapter_type == "generic"
+        tag = str(settings.get("qbit_tag") if adapter_type != "mteams"
                   else settings.get("brush_tags", "")).strip()
         if site_id != "mteam-default" and (not tag or "," in tag or any(c in tag for c in "\r\n")):
             raise WebAppError("每个站点须使用一个独立的 qBittorrent 标签")
@@ -398,7 +401,7 @@ class SettingsStore:
             if other_id == site_id:
                 continue
             other_settings = other.get("settings", {})
-            other_tag = str(other_settings.get("qbit_tag") if other.get("adapter_type") == "generic"
+            other_tag = str(other_settings.get("qbit_tag") if other.get("adapter_type") != "mteams"
                             else other_settings.get("brush_tags", "")).strip()
             if tags & {value.strip() for value in other_tag.split(",") if value.strip()}:
                 raise WebAppError(f"qBittorrent 标签已被站点 {other.get('name')} 使用")
@@ -409,17 +412,22 @@ class SettingsStore:
     ) -> dict[str, Any]:
         if not isinstance(patch, dict):
             raise WebAppError("站点设置必须是 JSON 对象")
-        allowed = MTEAM_SITE_SETTING_KEYS if adapter_type == "mteams" else GENERIC_BRUSH_DEFAULTS.keys()
+        defaults = ({key: DEFAULT_SETTINGS[key] for key in MTEAM_SITE_SETTING_KEYS}
+                    if adapter_type == "mteams" else
+                    NEXUSPHP_DEFAULTS if adapter_type == "nexusphp" else GENERIC_BRUSH_DEFAULTS)
+        allowed = defaults.keys()
         unknown = set(patch) - set(allowed)
         if unknown:
             raise WebAppError(f"未知站点设置：{', '.join(sorted(unknown))}")
-        result = dict(previous)
+        result = {**defaults, **previous}
         for key, value in patch.items():
-            if key in BOOLEAN_SETTINGS or key == "enabled":
+            if key in BOOLEAN_SETTINGS or key in {"enabled", "free_only", "delete_unfinished_not_free"}:
                 result[key] = bool(value)
-            elif key in INTEGER_SETTINGS or key in {"interval_seconds", "publish_before_hours", "max_unfinished_downloads"}:
+            elif key in INTEGER_SETTINGS or key in {"interval_seconds", "publish_before_hours", "max_unfinished_downloads", "free_remaining_hours", "nexusphp_timeout_seconds"}:
                 lower, upper = INTEGER_SETTINGS.get(key, {
                     "interval_seconds": (30, 86400),
+                    "free_remaining_hours": (0, 720),
+                    "nexusphp_timeout_seconds": (5, 120),
                     "publish_before_hours": (0, 720),
                     "max_unfinished_downloads": (0, 1_000_000),
                 }.get(key, (0, 1_000_000)))
@@ -430,8 +438,8 @@ class SettingsStore:
                 if not lower <= number <= upper:
                     raise WebAppError(f"{key} 必须在 {lower} 到 {upper} 之间")
                 result[key] = number
-            elif key in FLOAT_SETTINGS or key in {"min_torrent_size_gb", "max_torrent_size_gb", "max_space_gb"}:
-                lower, upper = FLOAT_SETTINGS.get(key, (0, 1_000_000))
+            elif key in FLOAT_SETTINGS or key in {"min_torrent_size_gb", "max_torrent_size_gb", "max_space_gb", "downloaders_to_seeders_ratio", "nexusphp_request_delay_seconds"}:
+                lower, upper = FLOAT_SETTINGS.get(key, (0.1, 3600) if key == "nexusphp_request_delay_seconds" else (0, 1_000_000))
                 try:
                     number = float(value)
                 except (TypeError, ValueError) as exc:
@@ -446,11 +454,11 @@ class SettingsStore:
                 result[key] = level
             else:
                 result[key] = str(value or "").strip()
-        if adapter_type == "generic":
+        if adapter_type != "mteams":
             if result["min_torrent_size_gb"] > result["max_torrent_size_gb"]:
                 raise WebAppError("最小种子大小不能大于最大种子大小")
-            rss = str(result["rss_url"])
-            if rss or result["enabled"]:
+            rss = str(result.get("rss_url", ""))
+            if adapter_type == "generic" and (rss or result["enabled"]):
                 try:
                     parsed = urlsplit(rss)
                     valid_rss = parsed.scheme in {"http", "https"} and bool(parsed.hostname)
@@ -458,6 +466,32 @@ class SettingsStore:
                     valid_rss = False
                 if not valid_rss:
                     raise WebAppError("请填写有效的 HTTP(S) RSS 地址")
+            if adapter_type == "nexusphp":
+                from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+                url = result["nexusphp_url"]
+                if url or result["enabled"]:
+                    try:
+                        parsed = urlsplit(url)
+                        valid = (parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+                                 and not parsed.username and not parsed.password and not parsed.query
+                                 and not parsed.fragment)
+                        parsed.port
+                    except ValueError:
+                        valid = False
+                    if not valid:
+                        raise WebAppError("请填写不含凭据或查询参数的 HTTP(S) 站点地址")
+                if result["enabled"] and not result["nexusphp_cookie"]:
+                    raise WebAppError("启用 NexusPHP 前请填写登录 Cookie")
+                if any(c in result["nexusphp_cookie"] for c in "\r\n"):
+                    raise WebAppError("Cookie 不能包含换行")
+                path = result["nexusphp_torrents_path"]
+                if not path.startswith("/") or path.startswith("//") or "\\" in path:
+                    raise WebAppError("种子列表路径须为本站路径，例如 /torrents.php")
+                try:
+                    ZoneInfo(result["nexusphp_timezone"])
+                except (ValueError, ZoneInfoNotFoundError) as exc:
+                    raise WebAppError("站点时区无效，请填写 IANA 时区，例如 Asia/Shanghai") from exc
             if not result["qbit_tag"]:
                 raise WebAppError("qBittorrent 标签不能为空")
         else:

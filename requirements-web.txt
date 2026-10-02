@@ -1,2 +1,7 @@
 # Core HTTP service uses Python's standard library; passkeys use Duo's maintained server library.
 webauthn==3.0.0
+
+# NexusPHP reads authenticated pages through an isolated headless Chromium context.
+playwright==1.63.0
+beautifulsoup4==4.15.0
+tzdata==2026.4

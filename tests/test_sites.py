@@ -248,15 +248,16 @@ class SiteFoundationTests(unittest.TestCase):
         }
         candidate = MTEAM_SITE.normalize_candidate("123", details)
         decision = MTEAM_SITE.evaluate_candidate(candidate, values, datetime.now(timezone.utc))
-        self.assertEqual(decision.reasons, ())
-        self.assertIn("下载/做种 ∞", decision.summary)
+        self.assertTrue(any("免费结束时间未知" in reason for reason in decision.reasons))
+        self.assertTrue(any("下载比例不足" in reason for reason in decision.reasons))
+        self.assertIn("下载/做种 0.000", decision.summary)
 
         details["status"]["discount"] = "NORMAL"
         decision = MTEAM_SITE.evaluate_candidate(
             MTEAM_SITE.normalize_candidate("123", details), values, datetime.now(timezone.utc)
         )
-        self.assertEqual(decision.reasons, ("非免费",))
-        self.assertEqual(decision.cacheable_reasons, (("free_status", "非免费"),))
+        self.assertIn("非免费", decision.reasons)
+        self.assertIn(("free_status", "非免费"), decision.cacheable_reasons)
         self.assertIs(SiteRegistry.get(MTEAM_SITE.site_id), MTEAM_SITE)
 
     def test_global_and_site_space_limits_are_checked_independently(self):

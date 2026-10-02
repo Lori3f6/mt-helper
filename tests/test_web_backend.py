@@ -9,6 +9,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 from pathlib import Path
+from datetime import datetime, timezone
 
 from webapp.backend import (
     ApiError,
@@ -23,6 +24,7 @@ from webapp.backend import (
     is_qbit_configured,
     make_torrent_name,
 )
+from webapp.drivers.mteams import MTeamsDriver
 from webapp.brush import BrushService, BrushStateStore, parse_rss_items
 from webapp.brush_score import (
     EFFICIENCY_SCALE,
@@ -394,7 +396,7 @@ class WebBackendTests(unittest.TestCase):
                 qbit.tasks.return_value = []
                 qbit.free_space.return_value = 10**12
                 mt = Mock()
-                mt.session.request.return_value = (200, "<rss><channel /></rss>")
+                mt.list_candidates.return_value = []
 
                 with patch("webapp.brush.QBitClient", return_value=qbit), \
                     patch("webapp.brush.MTeamClient", return_value=mt):
@@ -469,13 +471,13 @@ class WebBackendTests(unittest.TestCase):
                     "amount_left": 0,
                 }]
                 mt = Mock()
-                mt.session.request.return_value = (200, "rss")
+                mt.list_candidates.return_value = []
                 with patch("webapp.brush.QBitClient", return_value=qbit), \
                     patch("webapp.brush.MTeamClient", return_value=mt), \
                     patch("webapp.sites.mteam_rss.parse_rss_items", return_value=[]):
                     passed = service._execute_cycle()
 
-                self.assertEqual(passed["message"], "RSS 中没有可处理的种子")
+                self.assertEqual(passed["message"], "站点中没有可处理的种子")
             finally:
                 if old_database_path is None:
                     os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
@@ -511,18 +513,20 @@ class WebBackendTests(unittest.TestCase):
                 ]
                 qbit.add_torrent_file.return_value = "OK."
                 mt = Mock()
-                mt.session.request.return_value = (200, "rss")
-                mt.detail.side_effect = [
-                    {
+                mt.list_candidates.return_value = []
+                mt.get_torrent.side_effect = [
+                    MTeamsDriver.normalize_torrent("1", {
                         "name": "Free",
+                        "createdDate": datetime.now(timezone.utc).isoformat(),
                         "size": 1024**3,
-                        "status": {"discount": "FREE", "seeders": 1, "leechers": 1},
-                    },
-                    {
+                        "status": {"discount": "FREE", "seeders": 1, "leechers": 1, "discountPermanent": True},
+                    }),
+                    MTeamsDriver.normalize_torrent("2", {
                         "name": "Two-X",
+                        "createdDate": datetime.now(timezone.utc).isoformat(),
                         "size": 1024**3,
-                        "status": {"discount": "FREE_2X", "seeders": 1, "leechers": 1},
-                    },
+                        "status": {"discount": "FREE_2X", "seeders": 1, "leechers": 1, "discountPermanent": True},
+                    }),
                 ]
                 mt.download_url.side_effect = ["url-2", "url-1"]
                 rss_items = [
@@ -530,17 +534,18 @@ class WebBackendTests(unittest.TestCase):
                     {"id": "2", "publish_time": None, "size": -1},
                 ]
 
+                mt.list_candidates.return_value = rss_items
+                (Path(directory) / "test.torrent").write_bytes(b"d4:infod6:lengthi1073741824eee")
                 with patch("webapp.brush.QBitClient", return_value=qbit), \
                     patch("webapp.brush.MTeamClient", return_value=mt), \
-                    patch("webapp.sites.mteam_rss.parse_rss_items", return_value=rss_items), \
                     patch.object(service.cycle, "_download_torrent", return_value=Path(directory) / "test.torrent"):
                     result = service._execute_cycle()
 
                 self.assertEqual(result["added"], 2)
                 added_names = [call.args[3] for call in qbit.add_torrent_file.call_args_list]
                 self.assertEqual(added_names, ["[1][刷流][Free]", "[2][刷流][Two-X]"])
-                self.assertEqual(mt.detail.call_args_list[0].args[0], "1")
-                self.assertEqual(mt.detail.call_args_list[1].args[0], "2")
+                self.assertEqual(mt.get_torrent.call_args_list[0].args[0], "1")
+                self.assertEqual(mt.get_torrent.call_args_list[1].args[0], "2")
             finally:
                 if old_database_path is None:
                     os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
@@ -1266,9 +1271,9 @@ class WebBackendTests(unittest.TestCase):
                 self.assertIsNone(service.state.rows()[0]["discount_end_unix"])
 
                 mt = Mock()
-                mt.detail.return_value = {
+                mt.get_torrent.return_value = MTeamsDriver.normalize_torrent("1", {
                     "status": {"discount": "FREE", "discountEndTime": "2026-09-17 01:23:38"}
-                }
+                })
                 with patch("webapp.brush.MTeamClient", return_value=mt):
                     service._run_discount_refresh()
 
@@ -1276,8 +1281,12 @@ class WebBackendTests(unittest.TestCase):
                 self.assertIsNotNone(row["discount_end_unix"])
                 self.assertIsNotNone(row["discount_checked_at"])
 
-                # 永久免费（没有 discountEndTime）写 0，表示不会到期而不是「没查过」
-                mt.detail.return_value = {"status": {"discount": "FREE"}}
+                # Missing an end time remains unknown, even after a successful refresh.
+                mt.get_torrent.return_value = MTeamsDriver.normalize_torrent("1", {"status": {"discount": "FREE"}})
+                with patch("webapp.brush.MTeamClient", return_value=mt):
+                    service._run_discount_refresh()
+                self.assertIsNone(service.state.rows()[0]["discount_end_unix"])
+                mt.get_torrent.return_value = MTeamsDriver.normalize_torrent("1", {"status": {"discount": "FREE", "discountPermanent": True}})
                 with patch("webapp.brush.MTeamClient", return_value=mt):
                     service._run_discount_refresh()
                 self.assertEqual(service.state.rows()[0]["discount_end_unix"], 0.0)
@@ -1306,9 +1315,9 @@ class WebBackendTests(unittest.TestCase):
                     )
 
                 mt = Mock()
-                mt.detail.side_effect = [
+                mt.get_torrent.side_effect = [
                     ApiError("上游服务请求超时", 504),
-                    {"status": {"discount": "FREE", "discountEndTime": "2026-09-17 01:23:38"}},
+                    MTeamsDriver.normalize_torrent("1", {"status": {"discount": "FREE", "discountEndTime": "2026-09-17 01:23:38"}}),
                 ]
                 with patch("webapp.brush.MTeamClient", return_value=mt):
                     service._run_discount_refresh()

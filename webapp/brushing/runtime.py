@@ -1,4 +1,4 @@
-"""SQLite-backed M-Team brushing and its background scheduler."""
+"""Per-site brush runtime, cancellation and resource ownership."""
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ class BrushRuntime:
         self.site_factory = site_factory
         self.site_policy = site_policy
         self.global_hash_provider = None
+        self.download_admission = None
         # reconcile 会对比「当前 qBittorrent 任务列表」和数据库记录，删掉对不上的那
         # 些。两个线程各拿一份快照去调它，就会用旧快照删掉对方刚写入的记录，所以统一
         # 串行化。
@@ -88,9 +89,16 @@ class BrushRuntime:
         with self._http_cancellation_lock:
             self._active_http_cancellations.add(token)
         self._http_cancellation_local.token = token
+        self._http_cancellation_local.resources = []
         try:
             yield token
         finally:
+            for resource in reversed(self._http_cancellation_local.resources):
+                try:
+                    resource.close()
+                except Exception:
+                    pass  # Cleanup must not replace cancellation or the operation's error.
+            self._http_cancellation_local.resources = []
             self._http_cancellation_local.token = None
             with self._http_cancellation_lock:
                 self._active_http_cancellations.discard(token)
@@ -108,7 +116,11 @@ class BrushRuntime:
         return self.qbit_factory(values, self._current_http_cancellation())
 
     def _site_client(self, values: dict[str, Any]) -> SiteDriver:
-        return self.site_factory(values, self._current_http_cancellation())
+        client = self.site_factory(values, self._current_http_cancellation())
+        resources = getattr(self._http_cancellation_local, "resources", None)
+        if resources is not None:
+            resources.append(client)
+        return client
 
     def _mteam_client(self, values: dict[str, Any]) -> SiteDriver:
         return self._site_client(values)

@@ -6,6 +6,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+from .download_admission import add_site_torrent
 from .errors import ApiError, WebAppError
 from .formatting import format_bytes, format_discount, make_torrent_name, to_int
 from .settings_schema import is_qbit_configured
@@ -33,6 +34,7 @@ class TaskService:
         self._on_magic_removed = on_magic_removed
         self._record_info_message = record_info
         self.snapshot = TaskSnapshot(bt_client)
+        self.download_admission = None
 
     def qbit_free_space(self) -> dict[str, Any]:
         values = self.settings.load()
@@ -289,7 +291,7 @@ class TaskService:
         ).strip()
         tags = str(values.get("qbit_default_tags", "")).strip()
         mt = self._site_driver(values)
-        details = mt.get_torrent(torrent_id)
+        details = mt.detail(torrent_id)
         name = make_torrent_name(torrent_id, details, selected_category)
         qbit = self._bt_client(values)
         qbit.test_connection()
@@ -309,7 +311,11 @@ class TaskService:
                     "hash": existing.get("hash", ""),
                 }
         url = mt.get_download_url(torrent_id)
-        response = qbit.add_torrent_url(url, selected_category, tags, name)
+        response = add_site_torrent(
+            self, qbit=qbit, site_driver=mt, values=values, torrent_id=torrent_id,
+            size_bytes=to_int(details.get("size")), category=selected_category,
+            tags=tags, name=name, purpose="manual", url=url,
+        )
         self.snapshot.invalidate()
         if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
             raise ApiError(f"qBittorrent 添加任务返回异常：{response}")

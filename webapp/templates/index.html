@@ -374,6 +374,11 @@
           </div>
           <div id="torrent-directory-warning" class="notice warning torrent-directory-warning" role="alert" hidden></div>
           <p id="torrent-directory-effective" class="field-help" hidden></p>
+          <details id="pending-downloads-panel" hidden>
+            <summary>待确认的添加任务</summary>
+            <p class="field-help">这些任务已预留空间和名额。先核对 qBittorrent；只有确认添加请求已结束且任务不存在时，再解除预留。</p>
+            <div id="pending-downloads-items"></div>
+          </details>
           <div id="qbit-free-space-display" class="qbit-free-space" hidden>
             <span>qBittorrent 当前可用空间</span>
             <strong id="qbit-free-space-value">—</strong>
@@ -503,10 +508,12 @@
         <summary>添加站点</summary>
         <form id="site-create-form" class="settings-form">
           <div class="grid two">
-            <label>站点类型<select name="adapter_type"><option value="generic">通用 RSS</option><option value="mteams">M-Team</option></select></label>
+            <label>站点类型<select name="adapter_type"><option value="nexusphp">NexusPHP（无头浏览器）</option><option value="generic">通用 RSS</option><option value="mteams">M-Team</option></select></label>
             <label>站点名称<input name="name" type="text" maxlength="80" required></label>
-            <label data-generic-create>qBittorrent 标签（可选，默认站点名称）<input name="qbit_tag" type="text"></label>
-            <label data-generic-create>RSS 地址<input name="rss_url" type="url"></label>
+            <label data-generic-create hidden>qBittorrent 标签（可选，默认固定站点 ID）<input name="qbit_tag" type="text"></label>
+            <label data-generic-create hidden>RSS 地址<input name="rss_url" type="url"></label>
+            <label data-nexusphp-create>站点地址<input name="nexusphp_url" type="url" placeholder="https://tracker.example"></label>
+            <label data-nexusphp-create>登录 Cookie<input name="nexusphp_cookie" type="password" autocomplete="off"></label>
           </div>
           <div class="test-line"><button class="button secondary" type="submit">创建站点</button><span id="site-create-status" class="test-result" role="status"></span></div>
         </form>
@@ -674,14 +681,26 @@
             <label>运行间隔（秒）<input name="interval_seconds" type="number" min="30" max="86400" step="1" value="240"></label>
             <label>站点名称<input name="name" type="text" maxlength="80" required></label>
             <label>qBittorrent 标签<input name="qbit_tag" type="text" required></label>
-            <label>RSS 地址<input name="rss_url" type="url" required></label>
+            <label data-rss-setting>RSS 地址<input name="rss_url" type="url" required></label>
+            <label data-nexusphp-setting hidden>站点地址<input name="nexusphp_url" type="url" placeholder="https://tracker.example" required disabled></label>
+            <label data-nexusphp-setting hidden>登录 Cookie<span class="secret-control"><input name="nexusphp_cookie" type="password" data-secret-name="nexusphp_cookie" autocomplete="off" disabled><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容">显示</button></span></label>
+            <label data-nexusphp-setting hidden>种子列表路径<input name="nexusphp_torrents_path" type="text" value="/torrents.php" required disabled></label>
+            <label data-nexusphp-setting hidden>页面时区<input name="nexusphp_timezone" type="text" value="Asia/Shanghai" required disabled></label>
+            <label data-nexusphp-setting hidden>页面超时（秒）<input name="nexusphp_timeout_seconds" type="number" min="5" max="120" value="30" disabled></label>
+            <label data-nexusphp-setting hidden>请求间隔（秒）<input name="nexusphp_request_delay_seconds" type="number" min="0.1" max="3600" step="0.1" value="3" disabled></label>
+            <label class="check"><input name="free_only" type="checkbox" checked> 只刷明确免费的种子</label>
+            <label class="check" data-nexusphp-setting hidden><input name="delete_unfinished_not_free" type="checkbox" checked disabled> 明确非免费或已知免费期结束时，删除未完成任务及文件</label>
+            <label>最低剩余免费时间（小时，0 不限制期限）<input name="free_remaining_hours" type="number" min="0" max="720" value="0"></label>
+            <label>最低下载 / 做种人数比例（0 不限制）<input name="downloaders_to_seeders_ratio" type="number" min="0" step="any" value="0"></label>
             <label>本站刷流空间上限（GB，0 不限制）<input name="max_space_gb" type="number" min="0" step="any" value="100"></label>
             <label>最小种子大小（GB）<input name="min_torrent_size_gb" type="number" min="0" step="any" value="0.1"></label>
             <label>最大种子大小（GB）<input name="max_torrent_size_gb" type="number" min="0" step="any" value="50"></label>
             <label>发布时间范围（小时）<input name="publish_before_hours" type="number" min="0" step="1" value="24"></label>
             <label>未完成任务数上限<input name="max_unfinished_downloads" type="number" min="0" step="1" value="50"></label>
           </div>
-          <p class="field-help">通用站点从 RSS 的种子文件读取大小；不调用站点账号 API，也不检查免费优惠。</p>
+          <p class="field-help">只有站点明确标注免费，才能通过“只刷免费”筛选。优惠状态未知会跳过；免费但截止时间未知时，仅能通过剩余免费时间设为 0 的规则。通用 RSS 无法确认免费状态。</p>
+          <p class="field-help" data-nexusphp-setting hidden>NexusPHP 使用无头 Chromium 和本站 Cookie 读取页面。Cookie 失效或需要验证时会停止本次读取；无法识别的账号字段显示横杠。</p>
+          <div class="test-line" data-nexusphp-setting hidden><button class="button secondary" type="button" data-test="nexusphp">测试站点连接</button><span id="test-nexusphp" class="test-result" role="status"></span></div>
         </fieldset>
         <div class="form-actions" data-autosave-feedback hidden>
           <span class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>

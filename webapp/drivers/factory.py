@@ -67,6 +67,12 @@ class SiteFactory:
         *,
         cancellation: CancellationToken | None = None,
     ) -> SiteDriver:
+        if str(name).strip().lower() == "nexusphp":
+            from ..sites.nexusphp import NexusPHPDriver
+            cls._drivers["nexusphp"] = NexusPHPDriver
+        elif str(name).strip().lower() == "generic":
+            from ..sites.generic import GenericRSSClient
+            cls._drivers["generic"] = GenericRSSClient
         driver = cls._drivers.get(str(name).strip().lower())
         if driver is None:
             raise WebAppError(f"不支持的站点驱动：{name}")

@@ -45,6 +45,7 @@ SECRET_KEYS = frozenset(
         "qbit_password",
         "qbit_api_key",
         "mt_api_key",
+        "nexusphp_cookie",
         "bark_api_key",
     }
 )
@@ -54,6 +55,7 @@ BOOLEAN_SETTINGS = frozenset(
         "qbit_verify_cert",
         "use_ipv6_download",
         "brush_enabled",
+        "brush_free_only",
         "magic_enabled",
         "magic_replacement_enabled",
         "magic_allow_2x_free",
@@ -189,6 +191,7 @@ DEFAULT_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:155.0) Gecko/20100101 F
 
 
 DEFAULT_SETTINGS: dict[str, Any] = {
+    "brush_free_only": True,
     "common_user_agent": os.environ.get("COMMON_USER_AGENT", DEFAULT_USER_AGENT),
     "common_auto_reannounce_enabled": (
         os.environ.get("WEB_COMMON_AUTO_REANNOUNCE_ENABLED", "false").lower() == "true"
@@ -425,8 +428,23 @@ GENERIC_BRUSH_DEFAULTS: dict[str, Any] = {
     "max_space_gb": 100.0,
     "publish_before_hours": 24,
     "max_unfinished_downloads": 50,
+    "free_only": True,
+    "delete_unfinished_not_free": False,
+    "free_remaining_hours": 0,
+    "downloaders_to_seeders_ratio": 0.0,
 }
 
+
+NEXUSPHP_DEFAULTS: dict[str, Any] = {
+    **{key: value for key, value in GENERIC_BRUSH_DEFAULTS.items() if key != "rss_url"},
+    "delete_unfinished_not_free": True,
+    "nexusphp_url": "",
+    "nexusphp_cookie": "",
+    "nexusphp_torrents_path": "/torrents.php",
+    "nexusphp_timezone": "Asia/Shanghai",
+    "nexusphp_timeout_seconds": 30,
+    "nexusphp_request_delay_seconds": 3.0,
+}
 
 COMMON_LEGACY_KEYS: dict[str, tuple[str, ...]] = {
     "common_save_path": ("brush_save_path", "magic_save_path"),
