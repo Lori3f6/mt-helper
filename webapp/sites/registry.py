@@ -20,6 +20,9 @@ class SiteRegistry:
         if site["adapter_type"] == "nexusphp":
             from .nexusphp import NexusPHPPolicy
             policies["nexusphp"] = NexusPHPPolicy
+        if site["adapter_type"] == "kamept":
+            from .kamept import KamePTPolicy
+            policies["kamept"] = KamePTPolicy
         policy = policies.get(site["adapter_type"])
         if policy is None:
             raise WebAppError(f"不支持的站点类型：{site['adapter_type']}")

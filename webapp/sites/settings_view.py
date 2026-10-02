@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..settings_schema import DEFAULT_SETTINGS, GENERIC_BRUSH_DEFAULTS, MTEAM_SITE_SETTING_KEYS, NEXUSPHP_DEFAULTS
+from ..settings_schema import DEFAULT_SETTINGS, GENERIC_BRUSH_DEFAULTS, MTEAM_SITE_SETTING_KEYS, NEXUSPHP_DEFAULTS, KAMEPT_DEFAULTS
 
 
 class SiteSettingsView:
@@ -31,13 +31,13 @@ class SiteSettingsView:
         if site["adapter_type"] == "mteams":
             values.update(settings)
         else:
-            defaults = NEXUSPHP_DEFAULTS if site["adapter_type"] == "nexusphp" else GENERIC_BRUSH_DEFAULTS
+            defaults = KAMEPT_DEFAULTS if site["adapter_type"] == "kamept" else NEXUSPHP_DEFAULTS if site["adapter_type"] == "nexusphp" else GENERIC_BRUSH_DEFAULTS
             settings = {**defaults, **settings}
             values.update(settings)
             values.update({
                 "brush_enabled": settings["enabled"],
                 "brush_interval_seconds": settings["interval_seconds"],
-                "brush_category": "刷流",
+                "brush_category": settings["qbit_category"],
                 "brush_tags": settings["qbit_tag"],
                 "brush_min_torrent_size_gb": settings["min_torrent_size_gb"],
                 "brush_max_torrent_size_gb": settings["max_torrent_size_gb"],
@@ -63,6 +63,9 @@ class SiteSettingsView:
             values["generic_rss_url"] = settings.get("rss_url", "")
         values["current_site_id"] = self.site_id
         return values
+
+    def save_site_cookie(self, cookie: str, *, expected_cookie: str, expected_url: str) -> bool:
+        return self.parent.save_site_cookie(self.site_id, cookie, expected_cookie=expected_cookie, expected_url=expected_url)
 
     def update(self, payload: dict[str, Any]) -> dict[str, Any]:
         site = self.parent.load()["site_configs"][self.site_id]

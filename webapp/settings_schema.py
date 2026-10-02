@@ -280,7 +280,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     == "true",
     "brush_interval_seconds": int(os.environ.get("WEB_BRUSH_INTERVAL_SECONDS", "240")),
     "brush_category": os.environ.get("QBIT_CATEGORY", "刷流"),
-    "brush_tags": os.environ.get("QBIT_TAGS", "brush"),
+    "brush_tags": os.environ.get("QBIT_TAGS", "M-Team"),
     "brush_save_path": os.environ.get("QBIT_SAVE_PATH", "/downloads"),
     "brush_torrent_dir": default_brush_torrent_dir(),
     "brush_min_torrent_size_gb": float(os.environ.get("MIN_TORRENT_SIZE_GB", "0.1")),
@@ -421,6 +421,7 @@ MTEAM_SITE_SETTING_KEYS = frozenset(
 GENERIC_BRUSH_DEFAULTS: dict[str, Any] = {
     "rss_url": "",
     "qbit_tag": "",
+    "qbit_category": "刷流",
     "enabled": False,
     "interval_seconds": 240,
     "min_torrent_size_gb": 0.1,
@@ -440,11 +441,15 @@ NEXUSPHP_DEFAULTS: dict[str, Any] = {
     "delete_unfinished_not_free": True,
     "nexusphp_url": "",
     "nexusphp_cookie": "",
+    "nexusphp_auto_refresh_cookie": True,
+    "nexusphp_cookie_refresh_minutes": 15,
     "nexusphp_torrents_path": "/torrents.php",
     "nexusphp_timezone": "Asia/Shanghai",
     "nexusphp_timeout_seconds": 30,
     "nexusphp_request_delay_seconds": 3.0,
 }
+
+KAMEPT_DEFAULTS: dict[str, Any] = {**NEXUSPHP_DEFAULTS, "nexusphp_url": "https://kamept.com", "kamept_user_id": ""}
 
 COMMON_LEGACY_KEYS: dict[str, tuple[str, ...]] = {
     "common_save_path": ("brush_save_path", "magic_save_path"),

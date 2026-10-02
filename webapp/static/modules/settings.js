@@ -1,6 +1,7 @@
 import { requestJson } from "./api.js";
 import { loadBrushStatus } from "./brush.js";
 import { autoSaveFor, bindAutoSave } from "./autosave.js";
+import { closeDialog, openDialog } from "./dialogs.js";
 import { $, setTestResult, showToast } from "./dom.js";
 import { errorText, notifyErrorToast } from "./messages.js";
 import { appAccessGranted, state } from "./state.js";
@@ -45,11 +46,12 @@ export const COMMON_SETTING_FIELDS = [
 ];
 
 export const GENERIC_SETTING_FIELDS = [
-  "enabled", "interval_seconds", "name", "qbit_tag", "rss_url",
+  "enabled", "interval_seconds", "name", "qbit_category", "qbit_tag", "rss_url",
   "max_space_gb", "min_torrent_size_gb", "max_torrent_size_gb",
   "publish_before_hours", "max_unfinished_downloads", "free_only", "free_remaining_hours",
   "delete_unfinished_not_free", "downloaders_to_seeders_ratio", "nexusphp_url", "nexusphp_cookie", "nexusphp_torrents_path",
   "nexusphp_timezone", "nexusphp_timeout_seconds", "nexusphp_request_delay_seconds",
+  "nexusphp_auto_refresh_cookie", "kamept_user_id",
 ];
 
 export const MAGIC_SETTING_FIELDS = [
@@ -151,12 +153,29 @@ export function bindSiteSettingsUi() {
       deleteButton.disabled = sites.length === 0;
     }
   });
+  const createDialog = $("#site-create-dialog");
+  $("#add-site").addEventListener("click", () => {
+    if (!hasPendingSiteChanges()) {
+      setTestResult("site-create-status", "");
+      openDialog(createDialog);
+    }
+  });
+  $("#site-create-close").addEventListener("click", () => closeDialog(createDialog));
   const createForm = $("#site-create-form");
   createForm.elements.namedItem("adapter_type").addEventListener("change", () => {
-    const generic = createForm.elements.namedItem("adapter_type").value === "generic";
-    createForm.querySelectorAll("[data-generic-create]").forEach((element) => { element.hidden = !generic; });
+    const kind = createForm.elements.namedItem("adapter_type").value;
+    const generic = kind === "generic";
+    const showCreateFields = (selector, visible) => createForm.querySelectorAll(selector).forEach((element) => {
+      element.hidden = !visible;
+      element.querySelectorAll("input, select, textarea").forEach((field) => { field.disabled = !visible; });
+    });
+    showCreateFields("[data-generic-create]", generic);
     createForm.elements.namedItem("rss_url").required = generic;
-    createForm.querySelectorAll("[data-nexusphp-create]").forEach((element) => { element.hidden = createForm.elements.namedItem("adapter_type").value !== "nexusphp"; });
+    showCreateFields("[data-kamept-create]", kind === "kamept");
+    if (kind === "kamept" && !createForm.elements.namedItem("nexusphp_url").value) {
+      createForm.elements.namedItem("nexusphp_url").value = "https://kamept.com";
+    }
+    showCreateFields("[data-nexusphp-create]", ["nexusphp", "kamept"].includes(kind));
   });
   createForm.elements.namedItem("adapter_type").dispatchEvent(new Event("change"));
   createForm.addEventListener("submit", async (event) => {
@@ -173,9 +192,11 @@ export function bindSiteSettingsUi() {
     const settings = kind === "generic" ? {
       ...(createForm.elements.namedItem("qbit_tag").value.trim() ? { qbit_tag: createForm.elements.namedItem("qbit_tag").value.trim() } : {}),
       rss_url: createForm.elements.namedItem("rss_url").value.trim(),
-    } : kind === "nexusphp" ? {
+    } : ["nexusphp", "kamept"].includes(kind) ? {
       nexusphp_url: createForm.elements.namedItem("nexusphp_url").value.trim(),
       nexusphp_cookie: createForm.elements.namedItem("nexusphp_cookie").value.trim(),
+      nexusphp_auto_refresh_cookie: createForm.elements.namedItem("nexusphp_auto_refresh_cookie").checked,
+      ...(kind === "kamept" ? { kamept_user_id: createForm.elements.namedItem("kamept_user_id").value.trim() } : {}),
     } : {};
     setTestResult("site-create-status", "正在创建…");
     try {
@@ -188,7 +209,7 @@ export function bindSiteSettingsUi() {
       activeSiteId = created.site_id;
       createForm.reset();
       createForm.elements.namedItem("adapter_type").dispatchEvent(new Event("change"));
-      createForm.closest("details").open = false;
+      closeDialog(createDialog);
       fillSettings(state.settings);
       renderSiteTabs();
       setTestResult("site-create-status", "站点已创建", true);
@@ -311,15 +332,16 @@ export function fillSettings(data) {
   const magicForm = $("#magic-settings-form");
   const currentSite = sites.find((site) => site.site_id === activeSiteId);
   const brushData = activeSiteId === "mteam-default" ? data : currentSite?.settings || {};
-  const browserSite = currentSite?.adapter_type === "nexusphp";
+  const browserSite = ["nexusphp", "kamept"].includes(currentSite?.adapter_type);
   brushForm.hidden = !currentSite || currentSite.adapter_type !== "mteams";
   genericForm.hidden = !currentSite || currentSite.adapter_type === "mteams";
-  genericForm.querySelectorAll("[data-nexusphp-setting], [data-rss-setting]").forEach((element) => {
-    const hidden = element.hasAttribute("data-nexusphp-setting") ? !browserSite : browserSite;
+  genericForm.querySelectorAll("[data-nexusphp-setting], [data-rss-setting], [data-kamept-setting]").forEach((element) => {
+    const hidden = element.hasAttribute("data-kamept-setting") ? currentSite?.adapter_type !== "kamept"
+      : element.hasAttribute("data-nexusphp-setting") ? !browserSite : browserSite;
     element.hidden = hidden;
     element.querySelectorAll("input, select, textarea").forEach((field) => { field.disabled = hidden; });
   });
-  genericForm.querySelector("legend").textContent = browserSite ? "NexusPHP 刷流" : "通用 RSS 刷流";
+  genericForm.querySelector("legend").textContent = currentSite?.adapter_type === "kamept" ? "KamePT 刷流" : browserSite ? "NexusPHP 刷流" : "通用 RSS 刷流";
   brushForm.querySelectorAll("[data-default-mteam-only]").forEach((element) => {
     element.hidden = activeSiteId !== "mteam-default";
   });

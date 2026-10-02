@@ -715,13 +715,13 @@ class WebBackend:
         else:
             if site_id not in self.site_brushes:
                 raise WebAppError("站点不存在", 404)
-            if service == "nexusphp" and self.site_brushes[site_id].site_policy.adapter_type == "nexusphp":
+            if service == "nexusphp" and self.site_brushes[site_id].site_policy.adapter_type in {"nexusphp", "kamept"}:
                 values = self.site_brushes[site_id].settings.load()
-                from .settings_schema import NEXUSPHP_DEFAULTS
+                from .settings_schema import NEXUSPHP_DEFAULTS, KAMEPT_DEFAULTS
                 for key, value in (payload or {}).items():
-                    if key in NEXUSPHP_DEFAULTS and (key not in SECRET_KEYS or str(value).strip()):
+                    if key in (KAMEPT_DEFAULTS if self.site_brushes[site_id].site_policy.adapter_type == "kamept" else NEXUSPHP_DEFAULTS) and (key not in SECRET_KEYS or str(value).strip()):
                         values[key] = value
-                driver = SiteFactory.create(values, "nexusphp")
+                driver = SiteFactory.create(values, self.site_brushes[site_id].site_policy.adapter_type)
                 try:
                     return driver.test_connection()
                 finally:

@@ -352,10 +352,11 @@ tr:last-child td { border-bottom: 0; }
 .task-tab-panel > .status-card { margin-bottom: 16px; }
 .site-brush-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .site-brush-tab[aria-selected="true"] { background: var(--primary); color: white; }
-.site-create-panel { margin: 8px 0 18px; }
-.site-create-panel summary { cursor: pointer; color: var(--primary); font-weight: 600; }
-.site-create-panel[open] { padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
-.site-create-panel .settings-form { margin-top: 12px; }
+.site-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.site-create-dialog { width: min(640px, calc(100vw - 32px)); }
+.site-create-dialog .settings-form { margin-top: 16px; }
+.site-create-dialog .grid.two, #generic-brush-settings-form .grid.two { align-items: start; }
+.cookie-refresh-option { margin-top: 8px; }
 #brush-settings-form[hidden], #generic-brush-settings-form[hidden],
 #site-create-form [hidden], #generic-brush-settings-form [hidden],
 #brush-settings-form [data-default-mteam-only][hidden] { display: none; }
@@ -560,6 +561,7 @@ dialog.delete-task-dialog { width: min(520px, calc(100vw - 32px)); }
 .toast.show { opacity: 1; pointer-events: auto; user-select: text; animation: toast-enter 180ms ease-out; }
 .toast { background: color-mix(in srgb, var(--toast-bg) 88%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 
+body:has(.view:not([hidden]) .settings-form) .message-center { bottom: 108px; }
 .message-center { position: fixed; right: 24px; bottom: 24px; z-index: 60; }
 .message-bell { position: relative; display: grid; place-items: center; width: 54px; height: 54px; padding: 0; color: #fff; background: var(--primary); border: 0; border-radius: 50%; box-shadow: 0 4px 18px rgba(23, 32, 42, .24); }
 .message-bell:hover { background: var(--primary-dark); }

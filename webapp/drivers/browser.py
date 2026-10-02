@@ -187,6 +187,21 @@ class HeadlessBrowser:
                 if self.cancellation:
                     self.cancellation.unregister(self)
 
+    def cookie_header(self, *, path: str = "/") -> str:
+        """Export only cookies applicable to this origin, on their owner loop."""
+        if not path.startswith("/") or path.startswith("//"):
+            raise WebAppError("Cookie 刷新路径必须属于本站")
+        with self._lock:
+            if self._closing.is_set() or self._context is None or not self._loop.is_running():
+                return ""
+            async def read():
+                return await self._context.cookies([self.origin + path])
+            cookies = asyncio.run_coroutine_threadsafe(read(), self._loop).result(timeout=10)
+            jar = SimpleCookie()
+            for item in sorted(cookies, key=lambda item: len(item.get("path", "/"))):
+                jar[item["name"]] = item["value"]
+            return "; ".join(item.OutputString() for item in jar.values())
+
     def close(self) -> None:
         self._interrupt()
         with self._lock:

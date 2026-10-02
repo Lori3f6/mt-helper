@@ -117,6 +117,8 @@ class BrushRuntime:
 
     def _site_client(self, values: dict[str, Any]) -> SiteDriver:
         client = self.site_factory(values, self._current_http_cancellation())
+        if hasattr(client, "cookie_saver"):
+            client.cookie_saver = getattr(self.settings, "save_site_cookie", None)
         resources = getattr(self._http_cancellation_local, "resources", None)
         if resources is not None:
             resources.append(client)

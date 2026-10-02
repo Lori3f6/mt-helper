@@ -7,7 +7,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
 from webapp.cancellation import CancellationToken, OperationCancelled
@@ -267,6 +267,9 @@ class NexusPHPHeadlessTests(unittest.TestCase):
                     content_type = "text/html; charset=utf-8"
                 self.send_response(200)
                 self.send_header("Content-Type", content_type)
+                if name == "/userdetails.php":
+                    self.send_header("Set-Cookie", "refresh_marker=rotated; Path=/; HttpOnly")
+                    self.send_header("Set-Cookie", "scoped=subpath; Path=/tracker/; HttpOnly")
                 self.end_headers()
                 try:
                     self.wfile.write(body)
@@ -307,6 +310,24 @@ class NexusPHPHeadlessTests(unittest.TestCase):
         second.close()
         self.assertFalse(first.browser._thread.is_alive())
         self.assertFalse(second.browser._thread.is_alive())
+
+    def test_rotated_response_cookie_exported_and_saved_from_owner_context(self):
+        driver = self.driver()
+        driver.cookie_saver = Mock(return_value=True)
+        driver.get_account_status()
+        header = driver.browser.cookie_header()
+        self.assertIn("session=first", header)
+        self.assertIn("refresh_marker=rotated", header)
+        self.assertNotIn("scoped=", header)
+        self.assertIn("scoped=subpath", driver.browser.cookie_header(path="/tracker/"))
+        with self.assertRaises(WebAppError):
+            driver.browser.cookie_header(path="//other.invalid")
+        driver.close()
+        driver.cookie_saver.assert_called_once_with(
+            header, expected_cookie="session=first", expected_url=driver.base_url,
+        )
+        self.assertEqual(driver.persisted_cookie, header)
+        self.assertEqual(driver.browser.cookie_header(), "")
 
     def test_cancellation_interrupts_browser_download_and_reclaims_worker(self):
         token = CancellationToken()

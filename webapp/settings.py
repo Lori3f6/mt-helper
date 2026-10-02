@@ -29,6 +29,7 @@ from .settings_schema import (
     INTEGER_SETTINGS,
     MTEAM_SITE_SETTING_KEYS,
     NEXUSPHP_DEFAULTS,
+    KAMEPT_DEFAULTS,
     SECRET_KEYS,
 )
 
@@ -96,10 +97,18 @@ class SettingsStore:
                 if not isinstance(site_settings, dict):
                     raise WebAppError("M-Team 设置格式无效，已保留原文件", 500)
                 values.update({key: value for key, value in site_settings.items() if key in MTEAM_SITE_SETTING_KEYS})
+            migrated_adapter = False
+            for site in sites.values():
+                if site.get("adapter_type") == "nexusphp" and not site.get("deleted"):
+                    host = urlsplit(str(site.get("settings", {}).get("nexusphp_url") or "")).hostname
+                    if host and host.lower() in {"kamept.com", "www.kamept.com"}:
+                        site["adapter_type"] = "kamept"
+                        site["settings"].setdefault("kamept_user_id", "")
+                        migrated_adapter = True
             values["site_configs"] = sites
             if sites is not None and not migrate_legacy:
                 self._apply_legacy_common_values(values, loaded)
-            if migrate_legacy:
+            if migrate_legacy or migrated_adapter:
                 backup = self.path.with_name(f"{self.path.name}.pre-sites-{time.time_ns()}.bak")
                 descriptor = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 with os.fdopen(descriptor, "wb") as handle:
@@ -316,8 +325,8 @@ class SettingsStore:
             if not isinstance(payload, dict):
                 raise WebAppError("站点内容必须是 JSON 对象")
             adapter_type = str(payload.get("adapter_type") or "nexusphp").strip()
-            if adapter_type not in {"mteams", "generic", "nexusphp"}:
-                raise WebAppError("站点类型只支持 NexusPHP、M-Team 或通用 RSS")
+            if adapter_type not in {"mteams", "generic", "nexusphp", "kamept"}:
+                raise WebAppError("站点类型只支持 KamePT、NexusPHP、M-Team 或通用 RSS")
             name = self._site_name(payload.get("name"))
             values = self.load()
             if any(not site.get("deleted", False) and site.get("name", "").casefold() == name.casefold()
@@ -327,7 +336,7 @@ class SettingsStore:
             defaults = (
                 {key: DEFAULT_SETTINGS[key] for key in MTEAM_SITE_SETTING_KEYS}
                 if adapter_type == "mteams" else dict(
-                    NEXUSPHP_DEFAULTS if adapter_type == "nexusphp" else GENERIC_BRUSH_DEFAULTS
+                    KAMEPT_DEFAULTS if adapter_type == "kamept" else NEXUSPHP_DEFAULTS if adapter_type == "nexusphp" else GENERIC_BRUSH_DEFAULTS
                 )
             )
             if adapter_type == "mteams":
@@ -336,10 +345,10 @@ class SettingsStore:
                 defaults["mt_rss_url_brush"] = ""
                 defaults["mt_rss_url_movie"] = ""
                 defaults["brush_enabled"] = False
-                defaults["brush_tags"] = site_id
-                defaults["brush_category"] = name
+                defaults["brush_tags"] = name
+                defaults["brush_category"] = "刷流"
             else:
-                defaults["qbit_tag"] = site_id
+                defaults["qbit_tag"] = name
             settings = self._validate_site_settings(adapter_type, defaults, payload.get("settings", {}))
             self._check_site_tag(values["site_configs"], site_id, adapter_type, settings)
             values["site_configs"][site_id] = {
@@ -348,6 +357,25 @@ class SettingsStore:
             }
             self._save(values)
             return self._public_site(values["site_configs"][site_id])
+
+    def save_site_cookie(self, site_id: str, cookie: str, *, expected_cookie: str, expected_url: str) -> bool:
+        """Compare-and-swap session cookies; never overwrite a newer manual edit."""
+        if not cookie or any(character in cookie for character in "\r\n"):
+            return False
+        with self._lock:
+            values = self.load()
+            site = values["site_configs"].get(site_id)
+            if not site or site.get("deleted") or site["adapter_type"] not in {"nexusphp", "kamept"}:
+                return False
+            settings = site["settings"]
+            if (not settings.get("nexusphp_auto_refresh_cookie", True)
+                or settings.get("nexusphp_cookie", "") != expected_cookie
+                or str(settings.get("nexusphp_url") or "").rstrip("/") != expected_url.rstrip("/")):
+                return False
+            if cookie != expected_cookie:
+                settings["nexusphp_cookie"] = cookie
+                self._save(values)
+            return True
 
     def delete_site(self, site_id: str) -> None:
         with self._lock:
@@ -403,8 +431,14 @@ class SettingsStore:
     @staticmethod
     def _public_site(site: dict[str, Any]) -> dict[str, Any]:
         item = copy.deepcopy(site)
+        defaults = (DEFAULT_SETTINGS if site["adapter_type"] == "mteams" else
+                    KAMEPT_DEFAULTS if site["adapter_type"] == "kamept" else
+                    NEXUSPHP_DEFAULTS if site["adapter_type"] == "nexusphp" else GENERIC_BRUSH_DEFAULTS)
+        visible_defaults = {key: value for key, value in defaults.items()
+                            if site["adapter_type"] != "mteams" or key in MTEAM_SITE_SETTING_KEYS}
         item["settings"] = {
-            key: value for key, value in item["settings"].items() if key not in SECRET_KEYS
+            key: value for key, value in {**visible_defaults, **item["settings"]}.items()
+            if key not in SECRET_KEYS
         }
         item["secret_status"] = {
             key: bool(str(site["settings"].get(key, "")).strip())
@@ -438,20 +472,21 @@ class SettingsStore:
             raise WebAppError("站点设置必须是 JSON 对象")
         defaults = ({key: DEFAULT_SETTINGS[key] for key in MTEAM_SITE_SETTING_KEYS}
                     if adapter_type == "mteams" else
-                    NEXUSPHP_DEFAULTS if adapter_type == "nexusphp" else GENERIC_BRUSH_DEFAULTS)
+                    KAMEPT_DEFAULTS if adapter_type == "kamept" else NEXUSPHP_DEFAULTS if adapter_type == "nexusphp" else GENERIC_BRUSH_DEFAULTS)
         allowed = defaults.keys()
         unknown = set(patch) - set(allowed)
         if unknown:
             raise WebAppError(f"未知站点设置：{', '.join(sorted(unknown))}")
         result = {**defaults, **previous}
         for key, value in patch.items():
-            if key in BOOLEAN_SETTINGS or key in {"enabled", "free_only", "delete_unfinished_not_free"}:
+            if key in BOOLEAN_SETTINGS or key in {"enabled", "free_only", "delete_unfinished_not_free", "nexusphp_auto_refresh_cookie"}:
                 result[key] = bool(value)
-            elif key in INTEGER_SETTINGS or key in {"interval_seconds", "publish_before_hours", "max_unfinished_downloads", "free_remaining_hours", "nexusphp_timeout_seconds"}:
+            elif key in INTEGER_SETTINGS or key in {"interval_seconds", "publish_before_hours", "max_unfinished_downloads", "free_remaining_hours", "nexusphp_timeout_seconds", "nexusphp_cookie_refresh_minutes"}:
                 lower, upper = INTEGER_SETTINGS.get(key, {
                     "interval_seconds": (30, 86400),
                     "free_remaining_hours": (0, 720),
                     "nexusphp_timeout_seconds": (5, 120),
+                    "nexusphp_cookie_refresh_minutes": (1, 1440),
                     "publish_before_hours": (0, 720),
                     "max_unfinished_downloads": (0, 1_000_000),
                 }.get(key, (0, 1_000_000)))
@@ -490,7 +525,7 @@ class SettingsStore:
                     valid_rss = False
                 if not valid_rss:
                     raise WebAppError("请填写有效的 HTTP(S) RSS 地址")
-            if adapter_type == "nexusphp":
+            if adapter_type in {"nexusphp", "kamept"}:
                 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
                 url = result["nexusphp_url"]
@@ -505,6 +540,10 @@ class SettingsStore:
                         valid = False
                     if not valid:
                         raise WebAppError("请填写不含凭据或查询参数的 HTTP(S) 站点地址")
+                if adapter_type == "kamept":
+                    uid = result["kamept_user_id"]
+                    if uid and (not uid.isascii() or not uid.isdigit() or int(uid) <= 0):
+                        raise WebAppError("KamePT 用户 ID 必须是正整数，留空自动读取本人 UID")
                 if result["enabled"] and not result["nexusphp_cookie"]:
                     raise WebAppError("启用 NexusPHP 前请填写登录 Cookie")
                 if any(c in result["nexusphp_cookie"] for c in "\r\n"):

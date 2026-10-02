@@ -84,7 +84,12 @@ class AccountService:
     def _refresh_account_info_loop(self) -> None:
         while not self._account_refresh_stop.is_set():
             try:
-                self._fetch_account_info()
+                values = self.settings.load()
+                browser_site = self.site_policy.adapter_type in {"nexusphp", "kamept"}
+                interval = max(60, int(values.get("nexusphp_cookie_refresh_minutes", 15)) * 60)
+                if not browser_site or (values.get("nexusphp_auto_refresh_cookie", True)
+                    and time.monotonic() - self._account_cache_attempted_at >= interval):
+                    self._fetch_account_info()
             except OperationCancelled:
                 return
             except Exception as exc:
@@ -141,6 +146,8 @@ class AccountService:
                         try:
                             if site is None:
                                 site = self._site_driver(values, cancellation=self.cancellation)
+                            if hasattr(site, "cookie_saver"):
+                                site.cookie_saver = getattr(self.settings, "save_site_cookie", None)
                             result = site.get_account_status()
                             break
                         except OperationCancelled:
@@ -153,6 +160,12 @@ class AccountService:
                 finally:
                     if site is not None and callable(getattr(site, "close", None)):
                         site.close()
+                        if getattr(site, "saved_cookie", False) is True:
+                            # Key this result to the session that produced it, even
+                            # if another manual edit lands immediately after rotation.
+                            key = self._account_settings_key({
+                                **values, "nexusphp_cookie": site.persisted_cookie,
+                            })
             self.evaluate(result, values)
             with self._account_cache_lock:
                 self._account_cache = dict(result)

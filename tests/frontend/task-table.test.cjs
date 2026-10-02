@@ -289,14 +289,16 @@ test("刷流菜单统一展开和收起全部站点，保留各站点行", async
   app.toggleBrushDetails();
   assert.ok(cards.every((card) => !card.open && !card.hidden));
   assert.equal(toggle.attributes["aria-expanded"], "false");
-  assert.equal(totals.hidden, true);
+  assert.equal(totals.hidden, false);
   assert.equal(app.state.brushSiteExpanded.get("other"), false);
 });
 
 test("折叠摘要分别显示等待倒计时、运行和停止状态，使用刷流专用时间", async () => {
   const { app } = await createApp();
   assert.equal(app.brushSummaryStatus({ enabled: true, scheduler_ready: true, next_run_in_seconds: 75 }, 5), "等待刷流（70秒后）");
-  assert.equal(app.brushSummaryStatus({ enabled: true, running: true, progress_activity: "cycle" }), "正在刷流");
+  assert.equal(app.brushSummaryStatus({ enabled: true, running: true, progress_activity: "cycle" }), "正在刷流（0% / 预计时间待估算）");
+  assert.equal(app.brushSummaryStatus({ enabled: true, running: true, progress_percent: 72.3, cycle_eta_seconds: 185 }, 10), "正在刷流（72% / 预计3分钟）");
+  assert.equal(app.brushSummaryStatus({ enabled: true, running: true, progress_percent: 98, cycle_eta_seconds: 30 }, 10), "正在刷流（98% / 预计不足1分钟）");
   assert.equal(app.brushSummaryStatus({ enabled: false, running: false }), "已停用");
   assert.equal(app.brushSummaryStatus({ enabled: true, scheduler_ready: false }), "等待配置");
   const now = Date.parse("2026-10-02T12:00:00Z");

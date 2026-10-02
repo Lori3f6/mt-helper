@@ -70,6 +70,9 @@ class SiteFactory:
         if str(name).strip().lower() == "nexusphp":
             from ..sites.nexusphp import NexusPHPDriver
             cls._drivers["nexusphp"] = NexusPHPDriver
+        elif str(name).strip().lower() == "kamept":
+            from ..sites.kamept import KamePTDriver
+            cls._drivers["kamept"] = KamePTDriver
         elif str(name).strip().lower() == "generic":
             from ..sites.generic import GenericRSSClient
             cls._drivers["generic"] = GenericRSSClient

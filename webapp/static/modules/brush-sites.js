@@ -55,11 +55,9 @@ export function renderBrushSiteMetrics() {
   for (const card of document.querySelectorAll("[data-brush-site-card]")) {
     const metrics = brushTaskMetrics(brushTasksForSite(card.dataset.brushSiteCard));
     const disk = card.querySelector("[data-site-disk]");
-    const speed = card.querySelector("[data-site-speed]");
     if (disk) disk.innerHTML = state.tasksLoaded || state.tasksReadAt
       ? `<span class="brush-site-transfer">${formatBytes(metrics.downloadedSize)}</span> / <span class="brush-site-transfer">${formatBytes(metrics.size)}</span>` : "—";
-    if (speed) speed.innerHTML = state.tasksLoaded || state.tasksReadAt
-      ? `<span class="brush-site-transfer"><span class="speed-arrow up">↑</span>${formatSpeed(metrics.uploadSpeed)}</span> <span class="brush-site-transfer"><span class="speed-arrow down">↓</span>${formatSpeed(metrics.downloadSpeed)}</span>` : "—";
+
   }
   const metrics = brushTaskMetrics(state.taskItems.brush);
   const disk = $("#brush-disk-stats");

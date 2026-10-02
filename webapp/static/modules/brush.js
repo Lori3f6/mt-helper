@@ -63,9 +63,7 @@ function siteCard(site) {
       <span class="brush-cycle-next"><span>距离下次刷流</span><strong data-site-next-run>—</strong></span>
     </button>
     <p class="task-meta" data-site-task-count>已追踪 0 个任务</p>
-    <div class="status-metrics-grid">
-      <div><span>实时带宽</span><strong data-site-speed>—</strong></div>
-    </div>
+
     </div>
   </details>`;
 }
@@ -198,10 +196,19 @@ export function renderBrushCountdown() {
   }
 }
 
+function brushRunningProgress(site, elapsed) {
+  const progress = Math.round(Math.max(0, Math.min(100, Number(site.progress_percent) || 0)));
+  const seconds = site.cycle_eta_seconds == null ? NaN : Number(site.cycle_eta_seconds);
+  const remaining = Math.max(0, seconds - elapsed);
+  const estimate = !Number.isFinite(seconds) ? "预计时间待估算"
+    : remaining < 60 ? "预计不足1分钟" : `预计${Math.ceil(remaining / 60)}分钟`;
+  return `正在刷流（${progress}% / ${estimate}）`;
+}
+
 export function brushSummaryStatus(site, elapsed = 0) {
   if (site.enabled === undefined) return "正在读取状态…";
   if (site.running) return !site.enabled ? "正在停止刷流"
-    : site.progress_activity === "retention" ? "正在保种检查" : "正在刷流";
+    : site.progress_activity === "retention" ? "正在保种检查" : brushRunningProgress(site, elapsed);
   if (!site.enabled) return site.deleted ? "已删除 · 已停用" : "已停用";
   if (!site.scheduler_ready) return "等待配置";
   if (site.next_run_in_seconds == null || !Number.isFinite(Number(site.next_run_in_seconds))) return "等待刷流（即将开始）";
@@ -232,7 +239,7 @@ export function renderBrushDetailsToggle() {
   button?.setAttribute("aria-expanded", String(expanded));
   button?.setAttribute("aria-label", `刷流服务：${expanded ? "收起" : "展开"}所有站点详情`);
   const metrics = $("#brush-total-metrics");
-  if (metrics) metrics.hidden = !expanded;
+  if (metrics) metrics.hidden = false;
 }
 
 export function toggleBrushDetails() {

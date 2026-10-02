@@ -292,6 +292,7 @@ export function renderAccountInfo(data) {
     `<span>UID：${uid ? `<button class="privacy-reveal" type="button" aria-expanded="false" aria-label="显示 UID" title="点击显示 UID"><span class="privacy-hidden-value">${escapeHtml(uid)}</span></button>` : `<strong class="account-value">—</strong>`}</span>`,
     `<span>魔力值：<strong class="account-value">${escapeHtml(formatAccountNumber(data.bonus))}</strong></span>`,
     hourlyBonus,
+    `<span>做种积分：<strong class="account-value">${escapeHtml(formatAccountNumber(data.seeding_points))}</strong></span>`,
     `<span>分享率 / 上传 / 下载：<strong class="account-value">${escapeHtml(shareRate)} / <span class="account-transfer"><span class="speed-arrow up" role="img" aria-label="上传">↑</span>${escapeHtml(formatAccountBytes(data.uploaded))}</span> / <span class="account-transfer"><span class="speed-arrow down" role="img" aria-label="下载">↓</span>${escapeHtml(formatAccountBytes(data.downloaded))}</span></strong></span>`,
     `<span>当前活动：<strong class="account-value"><span class="account-transfer"><span class="speed-arrow up" role="img" aria-label="上传">↑</span>${escapeHtml(formatAccountNumber(data.uploading))}</span> / <span class="account-transfer"><span class="speed-arrow down" role="img" aria-label="下载">↓</span>${escapeHtml(formatAccountNumber(data.downloading))}</span></strong></span>`,
   ].filter(Boolean).join("");
@@ -299,6 +300,7 @@ export function renderAccountInfo(data) {
   const profileLabels = {
     member_title: "用户等级",
     last_login: "最近登录",
+    join_time: "加入日期",
   };
   const details = Object.entries(profileLabels).map(([key, label]) => {
     const value = data.profile_details?.[key];

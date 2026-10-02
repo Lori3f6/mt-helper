@@ -183,6 +183,12 @@ class NexusPHPDriver(SiteDriver):
             self.zone = ZoneInfo(str(values.get("nexusphp_timezone") or "Asia/Shanghai"))
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise WebAppError("NexusPHP 时区无效；Windows 请确认已安装 tzdata") from exc
+        self.cookie_saver = None
+        self.saved_cookie = False
+        self.persisted_cookie = ""
+        self.original_cookie = cookie
+        self.auto_refresh_cookie = bool(values.get("nexusphp_auto_refresh_cookie", True))
+        self._session_verified = False
         self.cancellation = cancellation
         self.delay = max(0.0, float(values.get("nexusphp_request_delay_seconds", 3)))
         throttle_key = str(values.get("current_site_id") or self.base_url)
@@ -225,7 +231,11 @@ class NexusPHPDriver(SiteDriver):
             self._throttle.last_request = time.monotonic()
         finally:
             self._throttle.lock.release()
+        if rendered:
+            self._session_verified = False
         response = self.browser.request(url, rendered=rendered)
+        if response.status >= 400:
+            self._session_verified = False
         if response.status == 429:
             raise SiteRateLimited()
         if response.status == 401:
@@ -235,8 +245,19 @@ class NexusPHPDriver(SiteDriver):
                 self._document(response)
             raise ApiError("NexusPHP 页面请求失败", upstream_status=response.status)
         if urlsplit(response.url).path.rsplit("/", 1)[-1] in {"login.php", "takelogin.php"}:
+            self._session_verified = False
             raise SiteLoginRequired()
         self._url(response.url)
+        if rendered:
+            try:
+                doc = self._document(response)
+                self._session_verified = any(
+                    _id_from_link(str(node.get("href", "")), "userdetails.php")
+                    for node in doc.select("#info_block a[href]")
+                )
+            except Exception:
+                self._session_verified = False
+                raise
         return response
 
     @staticmethod
@@ -356,6 +377,7 @@ class NexusPHPDriver(SiteDriver):
             self.get_torrent(candidate.torrent_id)
         response = self._read(self._downloads[candidate.torrent_id], rendered=False)
         if "html" in response.content_type.lower() or response.content.lstrip().startswith(b"<"):
+            self._session_verified = False
             self._document(response)
             raise SiteStructureChanged("种子下载")
         if len(response.content) > 16 * 1024 * 1024:
@@ -373,11 +395,14 @@ class NexusPHPDriver(SiteDriver):
             raise SiteStructureChanged("账号")
         uid = _id_from_link(str(link["href"]), "userdetails.php")
         user = self._document(self._read(urljoin(response.url, str(link["href"]))))
+        return self.parse_account_profile(user, info, uid, link.get_text(" ", strip=True))
+
+    def parse_account_profile(self, user, info, uid: str, username: str) -> dict[str, Any]:
         # Query the current user's own profile, never another user linked in a torrent row.
         if not user.select_one("h1"):
             raise SiteStructureChanged("用户详情")
         result: dict[str, Any] = {
-            "uid": uid, "username": link.get_text(" ", strip=True),
+            "uid": uid, "username": username,
             "uploaded": parse_size(_labeled(user, {"上传量", "上傳量", "uploaded"})),
             "downloaded": parse_size(_labeled(user, {"下载量", "下載量", "downloaded"})),
             "bonus": _number(_labeled(user, {"魔力值", "karma points", "bonus"})),
@@ -390,7 +415,7 @@ class NexusPHPDriver(SiteDriver):
         if result["bonus"] is None:
             result["bonus"] = _number(_after(info.select_one(".color_bonus")))
         ratio = _labeled(user, {"分享率", "share ratio"}) or _after(info.select_one(".color_ratio"))
-        result["share_rate"] = "inf" if re.search(r"∞|\binf\b", ratio, re.I) else _number(ratio)
+        result["share_rate"] = "inf" if re.search(r"∞|\binf\b|无限|無限", ratio, re.I) else _number(ratio)
         for key, marker in (("uploading", "arrowup"), ("downloading", "arrowdown")):
             result[key] = _number(_after(info.select_one(f"img.{marker}")))
         for key, labels in (
@@ -409,7 +434,17 @@ class NexusPHPDriver(SiteDriver):
         return {"message": "NexusPHP 无头浏览器连接与登录状态正常", "username": account["username"]}
 
     def close(self) -> None:
-        self.browser.close()
+        try:
+            if self.auto_refresh_cookie and self._session_verified and callable(self.cookie_saver):
+                cookie = self.browser.cookie_header(path=urlsplit(self.base_url).path or "/")
+                if cookie and cookie != self.original_cookie:
+                    self.saved_cookie = self.cookie_saver(
+                        cookie, expected_cookie=self.original_cookie, expected_url=self.base_url
+                    )
+                    if self.saved_cookie:
+                        self.persisted_cookie = cookie
+        finally:
+            self.browser.close()
 
 
 @dataclass(frozen=True)

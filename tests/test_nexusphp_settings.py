@@ -20,7 +20,8 @@ class NexusPHPSettingsTests(unittest.TestCase):
     def test_new_site_defaults_to_nexusphp_and_unknown_is_not_free(self):
         site = self.store.create_site({'name': 'Example PT'})
         self.assertEqual(site['adapter_type'], 'nexusphp')
-        self.assertEqual(site['settings']['qbit_tag'], site['site_id'])
+        self.assertEqual(site['settings']['qbit_tag'], 'Example PT')
+        self.assertEqual(site['settings']['qbit_category'], '刷流')
         view = SiteSettingsView(self.store, site['site_id']).load()
         self.assertTrue(view['brush_free_only'])
         self.assertEqual(view['common_free_remaining_hours'], 0)
@@ -40,7 +41,7 @@ class NexusPHPSettingsTests(unittest.TestCase):
         self.assertEqual(view['brush_downloaders_to_seeders_ratio'], 0)
         self.assertEqual(view['common_free_remaining_hours'], 0)
         changed = self.store.update_site(site['site_id'], {'name': 'Renamed', 'settings': {'max_space_gb': 200}})
-        self.assertEqual(changed['settings']['qbit_tag'], site['site_id'])
+        self.assertEqual(changed['settings']['qbit_tag'], 'Nexus')
         self.assertTrue(changed['secret_status']['nexusphp_cookie'])
 
     def test_invalid_connections_are_rejected_before_saving(self):

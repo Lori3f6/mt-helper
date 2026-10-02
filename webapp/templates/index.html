@@ -500,24 +500,11 @@
     </section>
 
     <section class="view" id="view-brush-settings" hidden>
-      <div class="section-heading"><h2>站点刷流设置</h2><button id="delete-site" class="button danger small" type="button">删除当前站点</button></div>
+      <div class="section-heading"><h2>站点刷流设置</h2><div class="site-settings-actions"><button id="add-site" class="button primary small" type="button">添加站点</button><button id="delete-site" class="button danger small" type="button">删除当前站点</button></div></div>
       <div id="site-brush-tabs" class="site-brush-tabs" role="tablist" aria-label="选择站点"></div>
       <div id="site-space-summary" class="notice" role="status"></div>
       <div id="site-brush-runtime-status" class="field-help" role="status"></div>
-      <details class="site-create-panel">
-        <summary>添加站点</summary>
-        <form id="site-create-form" class="settings-form">
-          <div class="grid two">
-            <label>站点类型<select name="adapter_type"><option value="nexusphp">NexusPHP（无头浏览器）</option><option value="generic">通用 RSS</option><option value="mteams">M-Team</option></select></label>
-            <label>站点名称<input name="name" type="text" maxlength="80" required></label>
-            <label data-generic-create hidden>qBittorrent 标签（可选，默认固定站点 ID）<input name="qbit_tag" type="text"></label>
-            <label data-generic-create hidden>RSS 地址<input name="rss_url" type="url"></label>
-            <label data-nexusphp-create>站点地址<input name="nexusphp_url" type="url" placeholder="https://tracker.example"></label>
-            <label data-nexusphp-create>登录 Cookie<input name="nexusphp_cookie" type="password" autocomplete="off"></label>
-          </div>
-          <div class="test-line"><button class="button secondary" type="submit">创建站点</button><span id="site-create-status" class="test-result" role="status"></span></div>
-        </form>
-      </details>
+
       <form id="brush-settings-form" class="settings-form">
         <div class="section-heading">
           <div>
@@ -680,10 +667,12 @@
             <label class="check"><input name="enabled" type="checkbox"> 启用后台刷流</label>
             <label>运行间隔（秒）<input name="interval_seconds" type="number" min="30" max="86400" step="1" value="240"></label>
             <label>站点名称<input name="name" type="text" maxlength="80" required></label>
-            <label>qBittorrent 标签<input name="qbit_tag" type="text" required></label>
+            <label>qBittorrent 分类<input name="qbit_category" type="text" value="刷流"></label>
+            <label>qBittorrent 标签（默认站点名称）<input name="qbit_tag" type="text" required></label>
             <label data-rss-setting>RSS 地址<input name="rss_url" type="url" required></label>
             <label data-nexusphp-setting hidden>站点地址<input name="nexusphp_url" type="url" placeholder="https://tracker.example" required disabled></label>
-            <label data-nexusphp-setting hidden>登录 Cookie<span class="secret-control"><input name="nexusphp_cookie" type="password" data-secret-name="nexusphp_cookie" autocomplete="off" disabled><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容">显示</button></span></label>
+            <div data-nexusphp-setting hidden><label>登录 Cookie<span class="secret-control"><input name="nexusphp_cookie" type="password" data-secret-name="nexusphp_cookie" autocomplete="off" disabled><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容">显示</button></span></label><label class="check cookie-refresh-option"><input name="nexusphp_auto_refresh_cookie" type="checkbox" checked disabled> 自动刷新并保存 Cookie</label><small class="field-help">每隔 15 分钟访问账号页以保持会话，并保存站点返回的最新 Cookie。</small></div>
+            <label data-kamept-setting hidden>用户 ID（可选，留空自动识别）<input name="kamept_user_id" type="text" inputmode="numeric" pattern="[0-9]+" disabled></label>
             <label data-nexusphp-setting hidden>种子列表路径<input name="nexusphp_torrents_path" type="text" value="/torrents.php" required disabled></label>
             <label data-nexusphp-setting hidden>页面时区<input name="nexusphp_timezone" type="text" value="Asia/Shanghai" required disabled></label>
             <label data-nexusphp-setting hidden>页面超时（秒）<input name="nexusphp_timeout_seconds" type="number" min="5" max="120" value="30" disabled></label>
@@ -790,6 +779,22 @@
     </section>
 
   </main>
+
+      <dialog id="site-create-dialog" class="site-create-dialog" aria-labelledby="site-create-title">
+        <div class="message-detail-header"><h2 id="site-create-title">添加站点</h2><button id="site-create-close" class="button secondary small" type="button">关闭</button></div>
+        <form id="site-create-form" class="settings-form">
+          <div class="grid two">
+            <label>站点类型<select name="adapter_type"><option value="nexusphp">NexusPHP（无头浏览器）</option><option value="kamept">KamePT（无头浏览器）</option><option value="generic">通用 RSS</option><option value="mteams">M-Team</option></select></label>
+            <label>站点名称<input name="name" type="text" maxlength="80" required></label>
+            <label data-generic-create hidden>qBittorrent 标签（可选，默认站点名称）<input name="qbit_tag" type="text"></label>
+            <label data-generic-create hidden>RSS 地址<input name="rss_url" type="url"></label>
+            <label data-nexusphp-create>站点地址<input name="nexusphp_url" type="url" placeholder="https://tracker.example"></label>
+            <div data-nexusphp-create><label>登录 Cookie<input name="nexusphp_cookie" type="password" autocomplete="off"></label><label class="check cookie-refresh-option"><input name="nexusphp_auto_refresh_cookie" type="checkbox" checked> 自动刷新并保存 Cookie</label></div>
+            <label data-kamept-create hidden>用户 ID（可选，留空自动识别）<input name="kamept_user_id" type="text" inputmode="numeric" pattern="[0-9]+"></label>
+          </div>
+          <div class="test-line"><button class="button primary" type="submit">创建站点</button><span id="site-create-status" class="test-result" role="status"></span></div>
+        </form>
+      </dialog>
 
   <dialog id="magic-manual-dialog" class="magic-manual-dialog" aria-labelledby="magic-manual-title">
     <h3 id="magic-manual-title">确认添加刷魔任务</h3>

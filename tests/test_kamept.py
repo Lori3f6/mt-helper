@@ -1,0 +1,137 @@
+"""Synthetic KamePT layout, account identity, and session persistence checks."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from webapp.drivers.browser import BrowserResponse
+from webapp.drivers.factory import SiteFactory
+from webapp.errors import WebAppError
+from webapp.settings import SettingsStore
+from webapp.sites.kamept import KamePTDriver
+from webapp.sites.nexusphp import SiteLoginRequired
+from webapp.sites.registry import SiteRegistry
+from webapp.sites.settings_view import SiteSettingsView
+
+PROFILE = '''<div id="info_block"><a href="userdetails.php?id=42">fixture-user</a>
+<span class="color_ratio">Ratio</span> 2.0</div><h1>fixture-user</h1>
+<table>
+<tr><td class="rowhead">传输</td><td><table><tr>
+<td><strong>上传量</strong> 20 GB</td><td><strong>下载量</strong> 10 GB</td></tr>
+<tr><td><strong>实际上传量</strong> 999 GB</td><td><strong>实际下载量</strong> 888 GB</td></tr></table></td></tr>
+<tr><td class="rowhead">魔力值</td><td>1,234.5</td></tr>
+<tr><td class="rowhead">做种积分</td><td>678.9</td></tr>
+<tr><td class="rowhead">时魔</td><td><table><tr><td>数量</td><td>基础魔力</td><td>合计</td></tr>
+<tr><td>200</td><td>12.3</td><td>45.6</td></tr></table></td></tr>
+<tr><td class="rowhead">等级</td><td><img title="Power User" alt="class"></td></tr>
+<tr><td class="rowhead">加入日期</td><td>2026-01-02</td></tr>
+<tr><td class="rowhead">当前做种</td><td><a><img class="plus"></a><u>23</u><div></div></td></tr>
+<tr><td class="rowhead">当前下载</td><td><u>4</u></td></tr></table>'''
+
+
+class KamePTTests(unittest.TestCase):
+    def driver(self, **values):
+        driver = KamePTDriver({'nexusphp_url': 'https://kamept.com', 'nexusphp_cookie': 'session=old',
+                              'nexusphp_request_delay_seconds': 0, 'kamept_user_id': '42', **values})
+        self.addCleanup(driver.close)
+        return driver
+
+    def response(self, html=PROFILE):
+        return BrowserResponse('https://kamept.com/userdetails.php?id=42', 200, html.encode(), 'text/html')
+
+    def test_direct_profile_parses_credited_transfer_hourly_total_and_activity(self):
+        driver = self.driver()
+        with patch.object(driver.browser, 'request', return_value=self.response()) as request:
+            result = driver.get_account_status()
+        self.assertEqual(request.call_count, 1)
+        self.assertTrue(request.call_args.args[0].endswith('userdetails.php?id=42'))
+        self.assertEqual(result['uid'], '42')
+        self.assertEqual(result['username'], 'fixture-user')
+        self.assertEqual(result['uploaded'], 20 * 1024**3)
+        self.assertEqual(result['downloaded'], 10 * 1024**3)
+        self.assertEqual(result['bonus'], 1234.5)
+        self.assertEqual(result['seeding_points'], 678.9)
+        self.assertEqual(result['hourly_bonus'], 45.6)
+        self.assertEqual((result['uploading'], result['downloading']), (23, 4))
+        self.assertEqual(result['profile_details']['member_title'], 'Power User')
+
+    def test_automatic_uid_discovery_and_missing_statistics_remain_unknown(self):
+        driver = self.driver(kamept_user_id='')
+        html = PROFILE.replace('<td>45.6</td>', '<td>unavailable</td>')
+        with patch.object(driver.browser, 'request', return_value=self.response(html)) as request:
+            result = driver.get_account_status()
+        self.assertEqual(request.call_count, 2)
+        self.assertIsNone(result['hourly_bonus'])
+
+    def test_ajax_only_activity_uses_header_counts_and_chinese_unlimited_ratio(self):
+        driver = self.driver()
+        html = PROFILE.replace('Ratio</span> 2.0', 'Ratio</span> 无限 <img class="arrowup">10 <img class="arrowdown">4')
+        html = html.replace('<u>23</u>', '<u>[显示/隐藏]</u>').replace('<u>4</u>', '<u>[显示/隐藏]</u>')
+        with patch.object(driver.browser, 'request', return_value=self.response(html)):
+            result = driver.get_account_status()
+        self.assertEqual(result['share_rate'], 'inf')
+        self.assertEqual((result['uploading'], result['downloading']), (10, 4))
+
+    def test_wrong_uid_and_logged_out_pages_never_save_cookie(self):
+        for html, expected in [(PROFILE.replace('id=42', 'id=99'), WebAppError),
+                               ('<form action="takelogin.php"><input type="password"></form>', SiteLoginRequired)]:
+            with self.subTest(expected=expected):
+                driver = self.driver()
+                driver.cookie_saver = Mock()
+                with patch.object(driver.browser, 'request', return_value=self.response(html)), self.assertRaises(expected):
+                    driver.get_account_status()
+                driver.close()
+                driver.cookie_saver.assert_not_called()
+
+    def test_rotated_cookie_saved_only_after_verified_read_and_auto_refresh_enabled(self):
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                driver = self.driver(nexusphp_auto_refresh_cookie=enabled)
+                driver.cookie_saver = Mock(return_value=True)
+                with patch.object(driver.browser, 'request', return_value=self.response()), \
+                        patch.object(driver.browser, 'cookie_header', return_value='session=new'):
+                    driver.get_account_status()
+                    driver.close()
+                if enabled:
+                    driver.cookie_saver.assert_called_once_with('session=new', expected_cookie='session=old', expected_url='https://kamept.com/')
+                else:
+                    driver.cookie_saver.assert_not_called()
+
+    def test_settings_migrate_existing_kame_site_without_changing_ownership(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SettingsStore(Path(directory) / 'settings.json')
+            site = store.create_site({'adapter_type': 'nexusphp', 'name': 'Kame', 'settings': {
+                'nexusphp_url': 'https://kamept.com', 'nexusphp_cookie': 'session=old', 'qbit_tag': 'original-tag',
+            }})
+            migrated = store.load()['site_configs'][site['site_id']]
+            self.assertEqual(migrated['adapter_type'], 'kamept')
+            self.assertEqual(migrated['settings']['qbit_tag'], 'original-tag')
+            self.assertEqual(SiteRegistry.create(migrated).adapter_type, 'kamept')
+            view = SiteSettingsView(store, site['site_id'])
+            driver = SiteFactory.create(view.load(), 'kamept')
+            self.addCleanup(driver.close)
+            self.assertIsInstance(driver, KamePTDriver)
+            self.assertEqual(view.load()['brush_category'], '刷流')
+            store.update_site(site['site_id'], {'settings': {'qbit_category': 'custom', 'kamept_user_id': '42'}})
+            self.assertEqual(view.load()['brush_category'], 'custom')
+            self.assertNotIn('session=old', json.dumps(store.site_configs()))
+            for uid in ('-1', 'abc', '0', '１２'):
+                with self.assertRaises(WebAppError):
+                    store.update_site(site['site_id'], {'settings': {'kamept_user_id': uid}})
+
+    def test_cookie_rotation_cannot_overwrite_manual_edit_disable_delete_or_other_url(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SettingsStore(Path(directory) / 'settings.json')
+            site = store.create_site({'adapter_type': 'kamept', 'name': 'Kame', 'settings': {'nexusphp_cookie': 'session=old'}})
+            save = lambda cookie, old='session=old': store.save_site_cookie(site['site_id'], cookie, expected_cookie=old, expected_url='https://kamept.com')
+            self.assertTrue(save('session=rotated'))
+            self.assertFalse(save('session=stale'))
+            store.update_site(site['site_id'], {'settings': {'nexusphp_cookie': 'session=manual'}})
+            self.assertFalse(save('session=stale', 'session=rotated'))
+            store.update_site(site['site_id'], {'settings': {'nexusphp_auto_refresh_cookie': False}})
+            self.assertFalse(save('session=new', 'session=manual'))
+            store.update_site(site['site_id'], {'settings': {'nexusphp_auto_refresh_cookie': True, 'nexusphp_url': 'https://other.invalid'}})
+            self.assertFalse(save('session=new', 'session=manual'))
+            store.delete_site(site['site_id'])
+            self.assertFalse(save('session=new', 'session=manual'))

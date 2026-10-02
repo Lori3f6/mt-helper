@@ -21,6 +21,7 @@ from ..settings_schema import is_qbit_configured
 from ..torrent_directory import TorrentDirectory
 from .constants import DETAIL_RETRY_COUNT, ID_IN_NAME, SHANGHAI_TIMEZONE
 from .policy import BrushPolicy
+from .eta import CandidateETA
 from .report import BrushCycleReport
 from .retention import BrushRetention
 from .runtime import BrushRuntime
@@ -145,7 +146,7 @@ class BrushCycle:
             and float(task.get("progress", 0) or 0) < 1
         )
         unfinished_limit = int(values.get("brush_max_unfinished_downloads", 500))
-        if unfinished > unfinished_limit:
+        if unfinished_limit > 0 and unfinished > unfinished_limit:
             return {"added": 0, "message": f"未完成任务数 {unfinished} 超过限制 {unfinished_limit}"}
         total_limit = max(1, int(values.get("common_max_total_tasks", 500) or 500))
         if len(tasks) >= total_limit:
@@ -270,6 +271,29 @@ class BrushCycle:
         failed_seeds: list[dict[str, str]] = []
         average_wait_seconds = max(0.0, (delay_min + delay_max) / 2)
         completed_indices: set[int] = set()
+        # Preclassify the batch. Cached/existing/cooldown/local rejects do not
+        # incur a detail request and must never contribute network time.
+        tracked_ids = {str(row["mteam_id"]) for row in self.state.rows()}
+        costs = {}
+        estimated_now = prepare_candidate_cache()
+        for index, item in enumerate(items):
+            identifier = str(item["id"])
+            size = int(item.get("size", -1) or -1)
+            published = parse_datetime(item.get("publish_time"))
+            local_skip = (
+                identifier in queued_torrent_ids or identifier in tracked_ids
+                or self.state.is_in_cooldown(identifier, cooldown_hours=cooldown_hours)
+                or (rejection_cache_enabled and self.state.cached_rejection(identifier))
+                or (publish_before > 0 and published and (estimated_now - published).total_seconds() > publish_before)
+                or (size > 0 and not min_size_bytes <= size <= max_size_bytes)
+                or (unfinished_limit > 0 and unfinished >= unfinished_limit)
+                or BrushPolicy._space_rejection_reason(
+                    brush_size, available, values, max(size, 0), global_size=global_size
+                )
+            )
+            costs[index] = None if local_skip else "detail"
+        site_delay = float(values.get("nexusphp_request_delay_seconds", 0) or 0) if self.runtime.site_policy.adapter_type in {"nexusphp", "kamept"} else 0
+        eta = CandidateETA(costs, max(average_wait_seconds, site_delay) + 2.0)
 
         def cache_candidate_rejection(
             torrent_id: str, reasons: list[tuple[str, str]]
@@ -319,7 +343,8 @@ class BrushCycle:
             else:
                 completed_indices.add(item_index)
             completed = len(completed_indices)
-            remaining = len(items) - completed
+            if not processing:
+                eta.complete(item_index)
             candidate = {
                 "torrent_id": str(items[item_index].get("id", "")),
                 "name": name,
@@ -347,7 +372,7 @@ class BrushCycle:
                     f"筛选站点候选（已处理 {completed}/{len(items)}）：{name} · {judgment}"
                 ),
                 "progress_activity": "cycle",
-                "cycle_eta_seconds": round(average_wait_seconds * max(0, remaining), 1),
+                "cycle_eta_seconds": eta.remaining(),
                 "current_candidate": candidate,
             }
             if result != "checking":
@@ -366,6 +391,7 @@ class BrushCycle:
                 ),
             )
 
+        self.runtime._set_status(cycle_eta_seconds=eta.remaining())
         # Classify the entire batch before checking any rejection cache or detail.
         # Keep original positions in the report and discovery order among new candidates.
         report.phase("正在过滤 qBittorrent 已有任务")
@@ -413,7 +439,7 @@ class BrushCycle:
                     result="skipped",
                 )
                 continue
-            if unfinished + added >= unfinished_limit:
+            if unfinished_limit > 0 and unfinished + added >= unfinished_limit:
                 set_candidate_progress(
                     item_index,
                     discovered_name,
@@ -455,6 +481,7 @@ class BrushCycle:
                 request_label = (
                     "获取详情" if attempt == 0 else f"重试 {attempt}/{DETAIL_RETRY_COUNT}"
                 )
+                eta.begin(item_index, "detail")
                 set_candidate_progress(item_index, discovered_name, request_label, retry_count=retry_count)
                 self.runtime._delay(delay_min, delay_max)
                 prepare_candidate_cache()
@@ -468,6 +495,8 @@ class BrushCycle:
                     raise
                 except Exception as exc:
                     last_detail_error = exc
+                finally:
+                    eta.finish_request()
             if details is None:
                 diagnostic = exception_diagnostics(
                     last_detail_error or RuntimeError("获取种子详情失败")
@@ -532,6 +561,7 @@ class BrushCycle:
             # Add each eligible item before fetching the next candidate.
             self.runtime._check_stopped()
             torrent_name = make_torrent_name(torrent_id, {"name": candidate.name or "种子"}, category)
+            eta.begin(item_index, "download")
             set_candidate_progress(
                 item_index, name, "符合：正在添加", result="adding", reason=qualification_reason
             )
