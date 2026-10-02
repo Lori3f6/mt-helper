@@ -15,7 +15,7 @@ export const BRUSH_SETTING_FIELDS = [
   "mt_host", "mt_api_key", "mt_rss_url_brush", "mt_rss_url_movie", "use_ipv6_download",
   "qbit_default_category", "qbit_default_tags",
   "seedbox_auto_pause_tasks",
-  "bark_enabled", "bark_api_key", "bark_seedbox_enabled", "bark_account_info_failure_enabled",
+  "bark_seedbox_enabled", "bark_account_info_failure_enabled",
   "bark_seedbox_level", "bark_account_info_failure_level", "bark_brush_failure_enabled",
   "bark_brush_failure_level", "bark_download_complete_enabled", "bark_download_complete_level",
   "common_api_delay_min_seconds", "common_api_delay_max_seconds",
@@ -38,6 +38,7 @@ export const BRUSH_SETTING_FIELDS = [
 ];
 
 export const COMMON_SETTING_FIELDS = [
+  "bark_enabled", "bark_api_key",
   "common_user_agent", "common_max_total_tasks", "common_brush_max_space_gb", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
   "common_auto_reannounce_enabled", "common_auto_reannounce_age_minutes",
   "common_auto_reannounce_interval_min_seconds", "common_auto_reannounce_interval_max_seconds",
@@ -52,7 +53,7 @@ export const GENERIC_SETTING_FIELDS = [
   "delete_unfinished_not_free", "downloaders_to_seeders_ratio", "nexusphp_url", "nexusphp_cookie", "nexusphp_torrents_path",
   "nexusphp_timezone", "nexusphp_timeout_seconds", "nexusphp_request_delay_seconds",
   "nexusphp_auto_refresh_cookie", "kamept_user_id",
-  "bark_enabled", "bark_api_key", "bark_cookie_expired_enabled", "bark_cookie_expired_level",
+  "bark_cookie_expired_enabled", "bark_cookie_expired_level",
   "bark_examination_passed_enabled", "bark_examination_passed_level",
 ];
 
@@ -379,7 +380,7 @@ export function fillSettings(data) {
   syncIncompleteTimeoutField();
   updateBrushSpaceLimitHint();
   const status = data.secret_status || {};
-  for (const form of [connectionForm, brushForm, genericForm]) {
+  for (const form of [connectionForm, commonForm, brushForm, genericForm]) {
     form.querySelectorAll("[data-secret-name]").forEach((field) => {
       const sourceStatus = (form === brushForm || form === genericForm) && activeSiteId !== "mteam-default"
         ? currentSite?.secret_status || {} : status;
@@ -389,9 +390,7 @@ export function fillSettings(data) {
       if (!autoSaveFor(form)?.isDirty(field.name)) field.dataset.secretTouched = "false";
     });
   }
-  const barkStatus = activeSiteId === "mteam-default" ? status : currentSite?.secret_status || {};
-  $("#bark-api-key-status").textContent = barkStatus.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
-  if ($("#browser-bark-api-key-status")) $("#browser-bark-api-key-status").textContent = barkStatus.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
+  $("#bark-api-key-status").textContent = status.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
   for (const form of [connectionForm, commonForm, brushForm, genericForm, magicForm]) autoSaveFor(form)?.initialize();
 }
 
@@ -515,8 +514,7 @@ export function bindSettingsAutoSave() {
           else if (PERCENT_SETTING_FIELDS.has(name)) field.value = Number(data[name] ?? 0) * 100;
           else if (data[name] !== undefined) field.value = data[name];
         }
-        $("#bark-api-key-status").textContent = data.secret_status?.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
-        if (id === "generic-brush-settings-form" && $("#browser-bark-api-key-status")) $("#browser-bark-api-key-status").textContent = data.secret_status?.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
+        if (id === "common-settings-form") $("#bark-api-key-status").textContent = data.secret_status?.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
         syncIncompleteTimeoutField();
         if (submitted.common_brush_max_space_gb !== undefined || submitted.brush_max_space_gb !== undefined
             || submitted.max_space_gb !== undefined || submitted.name !== undefined
@@ -582,8 +580,8 @@ export async function testService(service) {
   setTestResult(resultId, "测试中…");
   try {
     const browserSite = ["nexusphp", "kamept"].includes(sites.find(site => site.site_id === activeSiteId)?.adapter_type);
-    const formId = service === "qbit" ? "connection-settings-form" : service === "nexusphp" || browserSite && service.startsWith("bark") ? "generic-brush-settings-form" : "brush-settings-form";
-    const route = activeSiteId !== "mteam-default" && service !== "qbit"
+    const formId = service === "bark" ? "common-settings-form" : service === "qbit" ? "connection-settings-form" : service === "nexusphp" || browserSite && service.startsWith("bark") ? "generic-brush-settings-form" : "brush-settings-form";
+    const route = activeSiteId !== "mteam-default" && !["qbit", "bark"].includes(service)
       ? `/api/sites/${encodeURIComponent(activeSiteId)}/test/${service}` : `/api/test/${service}`;
     const data = await requestJson(route, {
       method: "POST",

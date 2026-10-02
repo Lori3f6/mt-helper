@@ -451,7 +451,7 @@ input:focus, select:focus { outline: 2px solid var(--focus-ring); border-color: 
 .result-actions { display: flex; align-items: flex-end; gap: 8px; margin-top: 12px; max-width: 430px; }
 
 .settings-form { display: grid; gap: 16px; }
-fieldset { margin: 0; padding: 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+fieldset { min-width: 0; margin: 0; padding: 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 legend { padding: 0 6px; font-size: 15px; font-weight: 600; }
 .grid.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .check, .checkbox-line, .settings-form label.check, .auth-security-form label.check {
@@ -529,8 +529,8 @@ legend { padding: 0 6px; font-size: 15px; font-weight: 600; }
 .help-tip { position: relative; display: inline-flex; vertical-align: middle; }
 .help-trigger { display: inline-grid; place-items: center; width: 17px; height: 17px; padding: 0; color: var(--muted); background: var(--surface-muted); border: 1px solid var(--border); border-radius: 50%; font-size: 11px; font-weight: 700; line-height: 1; cursor: help; }
 .help-trigger:hover, .help-trigger:focus-visible, .help-tip.is-open .help-trigger { color: var(--primary); border-color: var(--primary); outline: none; }
-.help-popover { position: absolute; left: 50%; bottom: calc(100% + 9px); z-index: 30; visibility: hidden; opacity: 0; pointer-events: none; width: min(340px, calc(100vw - 40px)); padding: 10px 12px; color: var(--text); background: var(--glass-surface); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 7px; box-shadow: 0 8px 24px rgba(15, 23, 42, .18); font-size: 12px; font-weight: 400; line-height: 1.55; white-space: normal; transform: translateX(-50%); transition: opacity 180ms ease, visibility 180ms; }
-.help-tip:hover .help-popover, .help-tip:focus-within .help-popover, .help-tip.is-open .help-popover { visibility: visible; opacity: 1; pointer-events: auto; }
+.help-popover { display: none; position: absolute; left: 50%; bottom: calc(100% + 9px); z-index: 30; visibility: hidden; opacity: 0; pointer-events: none; width: min(340px, calc(100vw - 40px)); padding: 10px 12px; color: var(--text); background: var(--glass-surface); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 7px; box-shadow: 0 8px 24px rgba(15, 23, 42, .18); font-size: 12px; font-weight: 400; line-height: 1.55; white-space: normal; transform: translateX(-50%); transition: opacity 180ms ease, visibility 180ms; }
+.help-tip:hover .help-popover, .help-tip:focus-within .help-popover, .help-tip.is-open .help-popover { display: block; visibility: visible; opacity: 1; pointer-events: auto; }
 .help-tip.edge-right .help-popover { right: 0; left: auto; transform: none; }
 .help-tip.edge-left .help-popover { right: auto; left: 0; transform: none; }
 .test-result { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

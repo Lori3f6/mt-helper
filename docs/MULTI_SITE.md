@@ -1,6 +1,6 @@
 # 多站点改造进度
 
-当前 `anchey-dev-v1.0.0` 的原有 M-Team 实例 ID 为 `mteam-default`。升级时，原有 `mt_*`、`brush_*`、Bark、Seedbox 和相关本站规则会写入设置文件的 `site_configs.mteam-default.settings`；迁移前的设置文件保存在同目录的 `.pre-sites-*.bak`。后端继续提供平面字段兼容旧调用，用户不必重新填写凭据。
+当前 `anchey-dev-v1.0.0` 的原有 M-Team 实例 ID 为 `mteam-default`。升级时，原有 `mt_*`、`brush_*`、Bark 规则、Seedbox 和相关本站规则会写入设置文件的 `site_configs.mteam-default.settings`；迁移前的设置文件保存在同目录的 `.pre-sites-*.bak`。后端继续提供平面字段兼容旧调用，用户不必重新填写凭据。Bark 总开关和 API Key 已移到通用设置并由全部站点共享；仅规则子开关与优先级归站点所有。旧配置在备份后自动迁移。
 
 ## 本阶段已接入
 

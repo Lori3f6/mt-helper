@@ -37,7 +37,7 @@ class NexusPHPSettingsTests(unittest.TestCase):
         self.assertTrue(site['secret_status']['nexusphp_cookie'])
         view = SiteSettingsView(self.store, site['site_id']).load()
         self.assertEqual(view['mt_api_key'], '')
-        self.assertEqual(view['bark_api_key'], '')
+        self.assertEqual(view['bark_api_key'], 'private-bark')
         self.assertEqual(view['brush_downloaders_to_seeders_ratio'], 0)
         self.assertEqual(view['common_free_remaining_hours'], 0)
         changed = self.store.update_site(site['site_id'], {'name': 'Renamed', 'settings': {'max_space_gb': 200}})

@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from .drivers.bark import send_bark_notification
-from .settings_schema import ACCOUNT_INFO_RETRY_COUNT
+from .settings_schema import ACCOUNT_INFO_RETRY_COUNT, GLOBAL_BARK_SETTING_KEYS
 
 BARK_NOTIFICATION_RULES = {
     "cookie_expired": {
@@ -65,17 +65,25 @@ def send_bark_rule_notification(send, values, rule_name, title, body_text):
 
 class BarkNotifier:
     def __init__(self, record_message, send=send_bark_notification, *, database=None,
-                 site_id="mteam-default", site_name="M-Team"):
+                 site_id="mteam-default", site_name="M-Team", global_settings=None):
         self.record_message = record_message
         self._send_bark_notification = send
         self.database = database
         self.site_id = site_id
         self.site_name = site_name
+        self._global_settings = global_settings
         self._notification_lock = threading.Lock()
         self._sent = set()
         self._failed_at = {}
 
+    def _current_transport(self, values):
+        if self._global_settings is None:
+            return values
+        current = self._global_settings()
+        return {**values, **{key: current[key] for key in GLOBAL_BARK_SETTING_KEYS}}
+
     def _notify_once(self, values, rule_name, identity, title, body):
+        values = self._current_transport(values)
         if not (values.get('bark_enabled') and values.get(f'bark_{rule_name}_enabled')
                 and str(values.get('bark_api_key', '')).strip()):
             return
@@ -120,6 +128,7 @@ class BarkNotifier:
                           f'{self.site_name} 新手考核通过', f'{examination["title"]}的全部考核指标已通过。')
 
     def seedbox_detected(self, values: dict[str, Any]) -> None:
+        values = self._current_transport(values)
         if not (
             values.get("bark_enabled")
             and values.get("bark_seedbox_enabled")
@@ -148,6 +157,7 @@ class BarkNotifier:
                 pass
 
     def account_failure(self, values: dict[str, Any]) -> None:
+        values = self._current_transport(values)
         if not (
             values.get("bark_enabled")
             and values.get("bark_account_info_failure_enabled")

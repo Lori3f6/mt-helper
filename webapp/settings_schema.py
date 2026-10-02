@@ -410,6 +410,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 # Site-owned fields are persisted under site_configs[mteam-default]. The
 # runtime still receives flat aliases until its legacy M-Team code is retired.
+GLOBAL_BARK_SETTING_KEYS = frozenset({"bark_enabled", "bark_api_key"})
 MTEAM_SITE_SETTING_KEYS = frozenset(
     key for key in DEFAULT_SETTINGS
     if key.startswith(("mt_", "brush_", "bark_", "seedbox_"))
@@ -420,7 +421,7 @@ MTEAM_SITE_SETTING_KEYS = frozenset(
         "common_incomplete_timeout_same_as_free_time", "common_delete_unfinished_not_free",
         "common_stall_dl_timeout_minutes", "common_stall_dl_cooldown_hours",
     }
-)
+) - GLOBAL_BARK_SETTING_KEYS
 
 GENERIC_BRUSH_DEFAULTS: dict[str, Any] = {
     "rss_url": "",
@@ -451,8 +452,6 @@ NEXUSPHP_DEFAULTS: dict[str, Any] = {
     "nexusphp_timezone": "Asia/Shanghai",
     "nexusphp_timeout_seconds": 30,
     "nexusphp_request_delay_seconds": 3.0,
-    "bark_enabled": False,
-    "bark_api_key": "",
     "bark_cookie_expired_enabled": False,
     "bark_cookie_expired_level": "active",
 }

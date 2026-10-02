@@ -42,7 +42,7 @@ from .settings_schema import DEFAULT_DATA_PATH as DEFAULT_DATA_PATH
 from .settings_schema import DEFAULT_SETTINGS as DEFAULT_SETTINGS
 from .settings_schema import DEFAULT_SETTINGS_PATH as DEFAULT_SETTINGS_PATH
 from .settings_schema import PROJECT_ROOT as PROJECT_ROOT
-from .settings_schema import MTEAM_SITE_SETTING_KEYS, SECRET_KEYS, resolve_database_path
+from .settings_schema import GLOBAL_BARK_SETTING_KEYS, MTEAM_SITE_SETTING_KEYS, SECRET_KEYS, resolve_database_path
 from .settings_schema import default_brush_torrent_dir as default_brush_torrent_dir
 from .settings_schema import default_qbit_url as default_qbit_url
 from .settings_schema import is_mt_configured as is_mt_configured
@@ -107,7 +107,7 @@ class WebBackend:
         self.reannounce = ReannounceService(
             self.settings, ReannounceStateStore(self.database), self.message_store, self._bt_client
         )
-        self.notifier = BarkNotifier(self.record_message)
+        self.notifier = BarkNotifier(self.record_message, global_settings=self.settings.load)
         self.seedbox = SeedboxGuard(self._bt_client, self.record_message, self.notifier)
         self.account = AccountService(
             self.settings,
@@ -179,7 +179,8 @@ class WebBackend:
                 data.setdefault("site_id", site_id)
                 return self.record_message(**data)
 
-            notifier = BarkNotifier(site_record_message, database=database, site_id=site_id, site_name=policy.label)
+            notifier = BarkNotifier(site_record_message, database=database, site_id=site_id,
+                                    site_name=policy.label, global_settings=self.settings.load)
             service.runtime.cookie_expired_notifier = notifier.cookie_expired
             guard = SeedboxGuard(self._bt_client, site_record_message, notifier)
             self.site_accounts[site_id] = AccountService(
@@ -337,6 +338,8 @@ class WebBackend:
             self._brush_service(site_id)
             if site_id == MTEAM_SITE.site_id:
                 settings = payload.get("settings", {}) if isinstance(payload, dict) else {}
+                if isinstance(settings, dict) and GLOBAL_BARK_SETTING_KEYS & settings.keys():
+                    raise WebAppError('Bark 总开关和 API Key 请在通用设置中修改')
                 self.save_settings(settings)
                 return next(site for site in self.settings.site_configs() if site["site_id"] == site_id)
             service = self.site_brushes.get(site_id)
@@ -713,7 +716,9 @@ class WebBackend:
         *, site_id: str = MTEAM_SITE.site_id,
     ) -> dict[str, Any]:
         if site_id == MTEAM_SITE.site_id:
-            values = self.settings.resolve_request(payload)
+            draft = {key: value for key, value in (payload or {}).items()
+                     if not service.startswith('bark-') or key not in GLOBAL_BARK_SETTING_KEYS}
+            values = self.settings.resolve_request(draft)
         else:
             if site_id not in self.site_brushes:
                 raise WebAppError("站点不存在", 404)

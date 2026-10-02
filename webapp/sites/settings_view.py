@@ -22,10 +22,10 @@ class SiteSettingsView:
         site = values["site_configs"].get(self.site_id)
         if site is None:
             raise RuntimeError(f"站点已删除：{self.site_id}")
-        # Never inherit another site's credentials, rules or notification settings.
+        # Isolate tracker credentials and rules; Bark transport is shared globally.
         for key in MTEAM_SITE_SETTING_KEYS:
             values[key] = DEFAULT_SETTINGS[key]
-        for key in ("mt_api_key", "bark_api_key", "mt_rss_url_brush", "mt_rss_url_movie"):
+        for key in ("mt_api_key", "mt_rss_url_brush", "mt_rss_url_movie"):
             values[key] = ""
         settings = site["settings"]
         if site["adapter_type"] == "mteams":
@@ -56,7 +56,6 @@ class SiteSettingsView:
                 "brush_free_only": settings["free_only"],
                 "brush_downloaders_to_seeders_ratio": settings["downloaders_to_seeders_ratio"],
                 "seedbox_auto_pause_tasks": False,
-                "bark_enabled": settings.get("bark_enabled", False),
                 "common_api_delay_min_seconds": 0,
                 "common_api_delay_max_seconds": 0,
             })

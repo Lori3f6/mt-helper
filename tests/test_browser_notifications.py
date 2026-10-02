@@ -123,27 +123,27 @@ class BrowserNotificationTests(unittest.TestCase):
         notifier.cookie_expired.assert_called_once_with(VALUES)
         notifier.account_failure.assert_not_called()
 
-    def test_bark_site_settings_are_isolated_redacted_and_testable_with_drafts(self):
+    def test_bark_transport_is_global_and_site_rules_use_saved_global_key(self):
         store = SettingsStore(Path(self.directory.name) / 'settings.json')
         store.update({'bark_api_key': 'mteam-secret', 'bark_enabled': True})
         backend = WebBackend(store)
-        nexus = backend.create_site({'name': 'Nexus', 'adapter_type': 'nexusphp', 'settings': {key: value for key, value in VALUES.items() if key != 'bark_examination_passed_enabled'}})
+        nexus = backend.create_site({'name': 'Nexus', 'adapter_type': 'nexusphp', 'settings': {key: value for key, value in VALUES.items() if key not in {'bark_examination_passed_enabled', 'bark_api_key', 'bark_enabled'}}})
         kame = backend.create_site({'name': 'Kame', 'adapter_type': 'kamept', 'settings': {
-            **VALUES, 'kamept_user_id': '42'}})
+            **{key: value for key, value in VALUES.items() if key not in {'bark_api_key', 'bark_enabled'}}, 'kamept_user_id': '42'}})
         for site in (nexus, kame):
             self.assertNotIn('bark_api_key', site['settings'])
-            self.assertTrue(site['secret_status']['bark_api_key'])
+            self.assertNotIn('bark_api_key', site['secret_status'])
             values = SiteSettingsView(store, site['site_id']).load()
-            self.assertEqual(values['bark_api_key'], 'fixture-bark')
+            self.assertEqual(values['bark_api_key'], 'mteam-secret')
             self.assertTrue(values['bark_enabled'])
         with patch('webapp.backend.send_bark_notification') as send:
             backend.test_service('bark-cookie_expired', {'bark_api_key': 'draft', 'bark_cookie_expired_level': 'passive'}, site_id=nexus['site_id'])
-            self.assertEqual(send.call_args.args[0]['bark_api_key'], 'draft')
+            self.assertEqual(send.call_args.args[0]['bark_api_key'], 'mteam-secret')
             self.assertEqual(send.call_args.kwargs['level'], 'passive')
             backend.test_service('bark-examination_passed', site_id=kame['site_id'])
             with self.assertRaises(WebAppError):
                 backend.test_service('bark-examination_passed', site_id=nexus['site_id'])
-        self.assertEqual(SiteSettingsView(store, nexus['site_id']).load()['bark_api_key'], 'fixture-bark')
+        self.assertEqual(SiteSettingsView(store, nexus['site_id']).load()['bark_api_key'], 'mteam-secret')
         self.assertIsNotNone(backend.site_brushes[nexus['site_id']].runtime.cookie_expired_notifier)
         for bad in ({'bark_cookie_expired_level': 'bad'}, {'bark_examination_passed_level': 'bad'}):
             with self.assertRaises(WebAppError):

@@ -26,6 +26,7 @@ from .settings_schema import (
     DEFAULT_SETTINGS_PATH,
     FLOAT_SETTINGS,
     GENERIC_BRUSH_DEFAULTS,
+    GLOBAL_BARK_SETTING_KEYS,
     INTEGER_SETTINGS,
     MTEAM_SITE_SETTING_KEYS,
     NEXUSPHP_DEFAULTS,
@@ -97,6 +98,7 @@ class SettingsStore:
                 if not isinstance(site_settings, dict):
                     raise WebAppError("M-Team 设置格式无效，已保留原文件", 500)
                 values.update({key: value for key, value in site_settings.items() if key in MTEAM_SITE_SETTING_KEYS})
+            migrated_bark = self._migrate_bark_globals(values, loaded, sites)
             migrated_adapter = False
             for site in sites.values():
                 if site.get("adapter_type") == "nexusphp" and not site.get("deleted"):
@@ -108,7 +110,7 @@ class SettingsStore:
             values["site_configs"] = sites
             if sites is not None and not migrate_legacy:
                 self._apply_legacy_common_values(values, loaded)
-            if migrate_legacy or migrated_adapter:
+            if migrate_legacy or migrated_adapter or migrated_bark:
                 backup = self.path.with_name(f"{self.path.name}.pre-sites-{time.time_ns()}.bak")
                 descriptor = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 with os.fdopen(descriptor, "wb") as handle:
@@ -123,6 +125,34 @@ class SettingsStore:
             self._cached = values
             self._signature = signature
             return copy.deepcopy(values)
+
+    @staticmethod
+    def _migrate_bark_globals(values, loaded, sites) -> bool:
+        """Move the shared Bark transport out of legacy site settings, with a backup."""
+        if not any(GLOBAL_BARK_SETTING_KEYS & site.get('settings', {}).keys() for site in sites.values()):
+            return False
+        active = [site for site in sites.values() if not site.get('deleted')]
+        if 'bark_enabled' not in loaded:
+            values['bark_enabled'] = any(site['settings'].get('bark_enabled', False) for site in active)
+        if 'bark_api_key' not in loaded and not str(values.get('bark_api_key') or '').strip():
+            # Prefer the original M-Team key, then a previously enabled site.
+            candidates = sorted(active, key=lambda site: (
+                site['site_id'] != 'mteam-default', not site['settings'].get('bark_enabled', False),
+            ))
+            values['bark_api_key'] = next((str(site['settings'].get('bark_api_key') or '').strip()
+                                          for site in candidates if str(site['settings'].get('bark_api_key') or '').strip()), '')
+        for site in sites.values():
+            settings = site['settings']
+            if settings.get('bark_enabled') is False:
+                # An old disabled parent must not silently enable its children.
+                for key in settings:
+                    if key.startswith('bark_') and key.endswith('_enabled') and key != 'bark_enabled':
+                        settings[key] = False
+            for key in GLOBAL_BARK_SETTING_KEYS:
+                settings.pop(key, None)
+        values.update({key: value for key, value in sites['mteam-default']['settings'].items()
+                       if key in MTEAM_SITE_SETTING_KEYS})
+        return True
 
     @staticmethod
     def _apply_legacy_common_values(values: dict[str, Any], loaded: dict[str, Any]) -> None:
@@ -306,7 +336,7 @@ class SettingsStore:
         if values["site_configs"]["mteam-default"].get("deleted"):
             values["brush_enabled"] = False
             values["magic_enabled"] = False
-            for key in ("mt_api_key", "bark_api_key", "mt_rss_url_brush", "mt_rss_url_movie"):
+            for key in ("mt_api_key", "mt_rss_url_brush", "mt_rss_url_movie"):
                 values[key] = ""
         if values != previous or not self.path.is_file():
             values["site_configs"]["mteam-default"]["settings"] = {
@@ -341,7 +371,6 @@ class SettingsStore:
             )
             if adapter_type == "mteams":
                 defaults["mt_api_key"] = ""
-                defaults["bark_api_key"] = ""
                 defaults["mt_rss_url_brush"] = ""
                 defaults["mt_rss_url_movie"] = ""
                 defaults["brush_enabled"] = False
@@ -389,7 +418,7 @@ class SettingsStore:
             site["settings"] = {}
             if site_id == "mteam-default":
                 site["settings"] = {key: DEFAULT_SETTINGS[key] for key in MTEAM_SITE_SETTING_KEYS}
-                for key in ("mt_api_key", "bark_api_key", "mt_rss_url_brush", "mt_rss_url_movie"):
+                for key in ("mt_api_key", "mt_rss_url_brush", "mt_rss_url_movie"):
                     site["settings"][key] = ""
                 site["settings"].update(brush_enabled=False, magic_enabled=False)
                 values.update(site["settings"])
