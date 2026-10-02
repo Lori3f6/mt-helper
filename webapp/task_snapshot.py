@@ -9,6 +9,25 @@ from typing import Any
 
 from .formatting import to_int
 
+# These count running download/seeding modes, including stalled transfers and
+# metadata retrieval. Queued, checking and errored tasks only count in the total.
+DOWNLOADING_STATES = frozenset({
+    "downloading", "stalleddl", "forceddl", "metadl", "forcedmetadl", "allocating",
+})
+SEEDING_STATES = frozenset({"uploading", "stalledup", "forcedup"})
+# qBittorrent 5 renamed the paused states to stopped.
+PAUSED_STATES = frozenset({"pausedup", "pauseddl", "stoppedup", "stoppeddl"})
+
+
+def _nonnegative_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number >= 0 else None
+
 
 class TaskSnapshot:
     def __init__(self, client_factory, ttl: float = 2.0):
@@ -41,14 +60,22 @@ class TaskSnapshot:
         client = self.client_factory(values)
         connection = client.test_connection()
         tasks = sorted(client.list_tasks(), key=lambda item: item.get("added_on", 0), reverse=True)
+        states = [str(task.get("state") or "").strip().lower() for task in tasks]
+        states_available = all(states)
         qbit_status: dict[str, Any] = {
             "configured": True,
             "connected": True,
             "version": str(getattr(connection, "version", "") or ""),
             "stats_available": False,
             "task_counts_available": True,
+            "task_count": len(tasks),
+            "downloading_count": sum(state in DOWNLOADING_STATES for state in states) if states_available else None,
+            "seeding_count": sum(state in SEEDING_STATES for state in states) if states_available else None,
+            "paused_count": sum(state in PAUSED_STATES for state in states) if states_available else None,
             "seeds": sum(max(0, to_int(task.get("num_seeds"))) for task in tasks),
             "peers": sum(max(0, to_int(task.get("num_leechs"))) for task in tasks),
+            "free_space_available": False,
+            "free_space_bytes": None,
         }
         transfer_info = getattr(client, "transfer_info", None)
         if callable(transfer_info):
@@ -58,14 +85,24 @@ class TaskSnapshot:
                     {
                         "stats_available": True,
                         "connection_status": str(transfer.get("connection_status", "") or ""),
-                        "upload_speed": to_int(transfer.get("up_info_speed")),
-                        "download_speed": to_int(transfer.get("dl_info_speed")),
-                        "uploaded": to_int(transfer.get("up_info_data")),
-                        "downloaded": to_int(transfer.get("dl_info_data")),
+                        "upload_speed": _nonnegative_int(transfer.get("up_info_speed")),
+                        "download_speed": _nonnegative_int(transfer.get("dl_info_speed")),
+                        "uploaded": _nonnegative_int(transfer.get("up_info_data")),
+                        "downloaded": _nonnegative_int(transfer.get("dl_info_data")),
                     }
                 )
             except Exception:
                 # Keep task management available if this qBittorrent version or
                 # proxy does not expose global transfer statistics.
+                pass
+        free_space = getattr(client, "free_space", None)
+        if callable(free_space):
+            try:
+                remaining = _nonnegative_int(free_space())
+                if remaining is not None:
+                    qbit_status.update(free_space_available=True, free_space_bytes=remaining)
+            except Exception:
+                # Disk statistics are optional and share this cached snapshot;
+                # their failure must not hide the task list or transfer data.
                 pass
         return tasks, qbit_status

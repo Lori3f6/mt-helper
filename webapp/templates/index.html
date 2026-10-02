@@ -39,119 +39,28 @@
 
   <main class="container">
     <section class="view active" id="view-tasks">
-      <div class="notice error qbit-connection-banner" id="qbit-connection-banner" role="alert" aria-live="assertive" hidden></div>
-      <div class="notice warning brush-config-banner" id="brush-config-banner" role="status" aria-live="polite" hidden></div>
-      <div class="notice warning seedbox-banner" id="seedbox-banner" role="alert" aria-live="assertive" hidden></div>
-      <div class="section-heading">
-        <div>
-          <h2>任务管理</h2>
-        </div>
-        <div class="actions">
-          <button class="button start service-toggle" id="toggle-brush" type="button" aria-describedby="brush-status-text">开始刷流</button>
-          <button class="button start service-toggle" id="toggle-magic" type="button" aria-describedby="magic-status-text">开始刷魔</button>
-          <button class="button secondary" id="refresh-tasks">刷新</button>
-        </div>
-      </div>
-      <div class="notice" id="tasks-notice" hidden></div>
-
-      <div class="status-summary-grid">
-        <section class="status-card panel brush-dashboard" id="brush-status">
-          <button type="button" class="status-card-header brush-dashboard-summary" id="brush-details-toggle" aria-expanded="false" aria-controls="brush-site-list brush-total-metrics" aria-label="刷流服务：展开所有站点详情">
-            <span class="status-title-group">
-              <strong>刷流服务</strong>
-              <span id="brush-status-text" class="task-meta">正在读取站点状态…</span>
-            </span>
-            <span id="brush-count" class="task-meta"></span>
-          </button>
-          <div class="brush-dashboard-details">
-            <div id="brush-site-list" class="brush-site-list" aria-label="各站点刷流进度">
-              <p class="task-meta">正在读取站点…</p>
-            </div>
-            <div class="status-metrics-grid brush-total-metrics" id="brush-total-metrics" hidden>
-              <div><span>全部站点任务</span><strong id="brush-count-val">0 个</strong></div>
-              <div title="所有站点刷流任务的估算已下载大小 / 任务完整大小；按大小 × 进度估算，不代表磁盘容量或真实物理占用。"><span>总磁盘占用（估算已下载 / 完整大小）</span><strong id="brush-disk-stats">0 B / 0 B</strong></div>
-              <div><span>总实时带宽</span><strong id="brush-speed-stats"><span class="speed-arrow up">↑</span>0 B/s <span class="speed-arrow down">↓</span>0 B/s</strong></div>
-            </div>
-          </div>
-        </section>
-
-        <div class="status-card panel" id="magic-dashboard">
+      <details class="status-card panel qbit-dashboard" id="qbit-dashboard" open>
+        <summary class="qbit-dashboard-summary">
+          <strong>qBittorrent</strong>
+          <span id="qbit-summary-line" class="qbit-summary-line">正在读取状态…</span>
+        </summary>
+        <div class="qbit-dashboard-details">
+          <div class="notice error qbit-connection-banner" id="qbit-connection-banner" role="alert" aria-live="assertive" hidden></div>
           <div class="status-card-header">
-            <div class="status-title-group">
-              <strong>刷魔服务</strong>
-              <span id="magic-status-text" class="task-meta">正在读取状态…</span>
-            </div>
-            <button class="button secondary small" id="refresh-magic" type="button">刷新刷魔</button>
+            <span id="qbit-status-text" class="task-meta qbit-connection-state">正在读取状态…</span>
+            <button class="button secondary small" id="refresh-tasks" type="button">刷新数据</button>
           </div>
-          <div class="status-metrics-grid">
-            <div><span>网站最终值</span><strong id="magic-remote-final">—</strong></div>
-            <div><span>本地估算值</span><strong id="magic-local-final">—</strong></div>
-            <div><span>差异</span><strong id="magic-final-delta">—</strong></div>
+          <div class="status-metrics-grid qbit-metrics-grid">
+            <div class="qbit-traffic"><span>↑ 上传</span><strong id="qbit-upload-speed">—</strong><small title="qBittorrent 本次会话累计上传量">本次会话 <span id="qbit-uploaded">—</span><span title="当前各任务已连接的下载者总数">（<span id="qbit-peers">—</span> Peers）</span></small></div>
+            <div class="qbit-traffic"><span>↓ 下载</span><strong id="qbit-download-speed">—</strong><small title="qBittorrent 本次会话累计下载量">本次会话 <span id="qbit-downloaded">—</span><span title="当前各任务已连接的做种者总数">（<span id="qbit-seeds">—</span> Seeds）</span></small></div>
+            <div><span>全部任务</span><strong id="qbit-task-count">—</strong><small>包含所有分类</small></div>
+            <div><span>下载中 / 做种中</span><strong><span id="qbit-downloading-count">—</span> / <span id="qbit-seeding-count">—</span></strong><small>含等待连接的任务</small></div>
+            <div><span>已暂停 / 停止</span><strong id="qbit-paused-count">—</strong><small>未运行的任务</small></div>
+            <div title="qBittorrent 默认保存路径所在磁盘的实际可用空间"><span>磁盘可用空间</span><strong id="qbit-free-space">—</strong><small>默认保存路径所在磁盘</small></div>
           </div>
-          <details class="magic-sub-details">
-            <summary class="task-meta">查看详细刷魔指标</summary>
-            <div class="magic-metrics" id="magic-metrics">
-              <div><span>网站公式基础值</span><strong id="magic-formula-b">—</strong></div>
-              <div><span>网站做种奖励</span><strong id="magic-count-b">—</strong></div>
-              <div><span>网站 A</span><strong id="magic-site-a">—</strong></div>
-              <div><span>本地 A</span><strong id="magic-local-a">—</strong></div>
-              <div><span>目标 A</span><strong id="magic-target-a">—</strong></div>
-              <div><span>A 缺口</span><strong id="magic-a-gap">—</strong></div>
-              <div><span>网站做种数</span><strong id="magic-site-count">—</strong></div>
-              <div><span>自动任务数</span><strong id="magic-task-count">—</strong></div>
-            </div>
-            <div class="magic-meta-line" id="magic-snapshot-meta">尚未读取网站快照。</div>
-            <div class="magic-replacement-summary" id="magic-replacement-summary" hidden>
-              <span>替换预留：<strong id="magic-replacement-reserve">—</strong></span>
-              <span>可替换空间：<strong id="magic-replacement-capacity">—</strong></span>
-              <span>待验证：<strong id="magic-replacement-pending">0</strong></span>
-            </div>
-          </details>
         </div>
-
-        <details class="status-card panel qbit-dashboard" id="qbit-dashboard" open>
-          <summary class="qbit-dashboard-summary">
-            <strong>qBittorrent</strong>
-            <span id="qbit-summary-line" class="qbit-summary-line">正在读取状态…</span>
-          </summary>
-          <div class="qbit-dashboard-details">
-            <div class="status-card-header">
-              <span id="qbit-status-text" class="task-meta">正在读取状态…</span>
-            </div>
-            <div class="status-metrics-grid qbit-metrics-grid">
-              <div class="qbit-traffic"><span>↑ 上传</span><strong id="qbit-upload-speed">—</strong><small><span id="qbit-uploaded">—</span><span title="当前各任务已连接的下载者总数">（<span id="qbit-peers">—</span> Peers）</span></small></div>
-              <div class="qbit-traffic"><span>↓ 下载</span><strong id="qbit-download-speed">—</strong><small><span id="qbit-downloaded">—</span><span title="当前各任务已连接的做种者总数">（<span id="qbit-seeds">—</span> Seeds）</span></small></div>
-            </div>
-          </div>
-        </details>
-      </div>
-      <div class="notice" id="magic-status-notice" hidden></div>
-
-      <div class="account-and-exam-area">
-        <div class="account-info panel" id="account-info" hidden>
-          <div class="account-info-main">
-            <span class="account-info-label">账号信息</span>
-            <button class="account-refresh" id="refresh-account-info" type="button" aria-label="立即刷新账号信息" title="立即从 M-Team 刷新账号信息"></button>
-            <div class="account-info-values" id="account-info-values"></div>
-          </div>
-          <div class="account-profile-details" id="account-profile-details" hidden></div>
-          <details class="account-client-list" id="account-client-list" aria-label="活动客户端" hidden>
-            <summary>活动客户端 <span class="account-client-count" id="account-client-count"></span></summary>
-            <div class="account-client-items" id="account-client-items"></div>
-          </details>
-        </div>
-        <div class="notice" id="account-info-notice" hidden></div>
-
-        <section class="examinations-panel panel" id="examinations-panel" hidden>
-          <div class="section-heading subsection-heading">
-            <div>
-              <h2>新手考核</h2>
-            </div>
-          </div>
-          <div class="notice" id="examinations-notice" hidden></div>
-          <div class="examinations-list" id="examinations-list"></div>
-        </section>
-      </div>
+      </details>
+      <div class="notice" id="tasks-notice" hidden></div>
 
       <div class="task-tabs" id="task-tabs">
         <div class="task-tab-list" role="tablist" aria-label="任务分类">
@@ -160,49 +69,139 @@
           <button id="task-tab-other" class="task-tab" type="button" role="tab" aria-selected="false" aria-controls="task-panel-other" data-task-tab="other" tabindex="-1">其他</button>
         </div>
         <div id="task-panel-brush" class="task-tab-panel" role="tabpanel" aria-labelledby="task-tab-brush" tabindex="0">
-          <div id="brush-task-site-tabs" class="task-tab-list brush-task-site-tabs" role="tablist" aria-label="刷流站点"></div>
-          <section id="brush-site-task-panel" class="panel-details task-group brush-site-task-panel" role="tabpanel" tabindex="0">
-            <header class="task-group-heading">
-              <div class="summary-left">
-                <span id="brush-task-site-name" class="brush-task-site-name">M-Team</span><span class="task-path-separator" aria-hidden="true">/</span><h2>刷流任务</h2>
-                <span id="brush-task-count" class="task-meta"></span>
-              </div>
-            </header>
-            <div class="brush-task-selection">
-              <span id="brush-task-selection-count" class="task-meta">已选 0 项</span>
-              <button class="button secondary small" id="brush-reannounce-selected" type="button" disabled>重新汇报 tracker</button>
+          <div class="notice warning brush-config-banner" id="brush-config-banner" role="status" aria-live="polite" hidden></div>
+          <section class="status-card panel brush-dashboard" id="brush-status">
+            <div class="service-dashboard-heading">
+              <button type="button" class="status-card-header brush-dashboard-summary" id="brush-details-toggle" aria-expanded="false" aria-controls="brush-site-list brush-total-metrics" aria-label="刷流服务：展开所有站点详情">
+                <span class="status-title-group">
+                  <strong>刷流服务</strong>
+                  <span id="brush-status-text" class="task-meta">正在读取站点状态…</span>
+                </span>
+                <span id="brush-count" class="task-meta"></span>
+              </button>
+              <button class="button start service-toggle" id="toggle-brush" type="button" aria-describedby="brush-status-text">开始刷流</button>
             </div>
-            <div class="table-wrap">
-              <table>
-                <thead data-sort-table="brush">
-                  <tr>
-                    <th><input id="brush-select-page" class="table-checkbox" type="checkbox" aria-label="选择本页刷流任务"></th>
-                    <th data-sort-key="name">任务</th>
-                    <th data-sort-key="score">收益分</th>
-                    <th data-sort-key="progress">进度 / 状态</th>
-                    <th data-sort-key="size">大小</th>
-                    <th data-sort-key="upspeed">上传速度（总量）</th>
-                    <th data-sort-key="dlspeed">下载速度（总量）</th>
-                    <th>操作</th>
-                  </tr>
-                </thead>
-                <tbody id="brush-tasks-body">
-                  <tr><td colspan="8" class="empty">正在加载任务…</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <div class="brush-task-pager" id="brush-task-pager" hidden>
-              <label>每页<select id="brush-task-page-size"><option value="5">5 条</option><option value="10" selected>10 条</option><option value="20">20 条</option></select></label>
-              <div class="pager-controls">
-                <button class="button secondary small" id="brush-task-prev" type="button">上一页</button>
-                <span class="page-number-group"><input id="brush-task-page" class="page-number" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="1" aria-label="刷流任务页码" title="回车或移出输入框跳转"> / <span id="brush-task-pages">1</span></span>
-                <button class="button secondary small" id="brush-task-next" type="button">下一页</button>
+            <div class="brush-dashboard-details">
+              <div id="brush-site-list" class="brush-site-list" aria-label="各站点刷流进度">
+                <p class="task-meta">正在读取站点…</p>
               </div>
-              <span id="brush-task-page-info" class="task-meta"></span>
+              <div class="status-metrics-grid brush-total-metrics" id="brush-total-metrics" hidden>
+                <div><span>全部站点任务</span><strong id="brush-count-val">0 个</strong></div>
+                <div title="所有站点刷流任务的估算已下载大小 / 任务完整大小；按大小 × 进度估算，不代表磁盘容量或真实物理占用。"><span>总磁盘占用（估算已下载 / 完整大小）</span><strong id="brush-disk-stats">0 B / 0 B</strong></div>
+                <div><span>总实时带宽</span><strong id="brush-speed-stats"><span class="speed-arrow up">↑</span>0 B/s <span class="speed-arrow down">↓</span>0 B/s</strong></div>
+              </div>
             </div>
           </section>
+          <div id="brush-task-site-tabs" class="task-tab-list brush-task-site-tabs" role="tablist" aria-label="刷流站点"></div>
+          <div id="brush-site-task-panel" class="brush-site-task-panel" role="tabpanel" tabindex="0">
+            <div class="account-and-exam-area">
+              <div class="notice warning seedbox-banner" id="seedbox-banner" role="alert" aria-live="assertive" hidden></div>
+              <div class="account-info panel" id="account-info" hidden>
+                <div class="account-info-main">
+                  <div class="account-info-heading">
+                    <span class="account-info-label">账号信息</span>
+                    <button class="account-refresh" id="refresh-account-info" type="button" aria-label="立即刷新账号信息" title="立即刷新当前站点账号信息"></button>
+                  </div>
+                  <div class="account-info-values" id="account-info-values"></div>
+                </div>
+                <div class="account-profile-details" id="account-profile-details" hidden></div>
+                <details class="account-client-list" id="account-client-list" aria-label="活动客户端" hidden>
+                  <summary>活动客户端 <span class="account-client-count" id="account-client-count"></span></summary>
+                  <div class="account-client-items" id="account-client-items"></div>
+                </details>
+              </div>
+              <div class="notice" id="account-info-notice" hidden></div>
+
+              <section class="examinations-panel panel" id="examinations-panel" hidden>
+                <div class="section-heading subsection-heading">
+                  <div>
+                    <h2>新手考核</h2>
+                  </div>
+                </div>
+                <div class="notice" id="examinations-notice" hidden></div>
+                <div class="examinations-list" id="examinations-list"></div>
+              </section>
+            </div>
+            <section class="panel-details task-group">
+              <header class="task-group-heading">
+                <div class="summary-left">
+                  <span id="brush-task-site-name" class="brush-task-site-name">M-Team</span><span class="task-path-separator" aria-hidden="true">/</span><h2>刷流任务</h2>
+                  <span id="brush-task-count" class="task-meta"></span>
+                </div>
+              </header>
+              <div class="brush-task-selection">
+                <span id="brush-task-selection-count" class="task-meta">已选 0 项</span>
+                <button class="button secondary small" id="brush-reannounce-selected" type="button" disabled>重新汇报 tracker</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead data-sort-table="brush">
+                    <tr>
+                      <th><input id="brush-select-page" class="table-checkbox" type="checkbox" aria-label="选择本页刷流任务"></th>
+                      <th data-sort-key="name">任务</th>
+                      <th data-sort-key="score">收益分</th>
+                      <th data-sort-key="progress">进度 / 状态</th>
+                      <th data-sort-key="size">大小</th>
+                      <th data-sort-key="upspeed">上传速度（总量）</th>
+                      <th data-sort-key="dlspeed">下载速度（总量）</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="brush-tasks-body">
+                    <tr><td colspan="8" class="empty">正在加载任务…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="brush-task-pager" id="brush-task-pager" hidden>
+                <label>每页<select id="brush-task-page-size"><option value="5">5 条</option><option value="10" selected>10 条</option><option value="20">20 条</option></select></label>
+                <div class="pager-controls">
+                  <button class="button secondary small" id="brush-task-prev" type="button">上一页</button>
+                  <span class="page-number-group"><input id="brush-task-page" class="page-number" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="1" aria-label="刷流任务页码" title="回车或移出输入框跳转"> / <span id="brush-task-pages">1</span></span>
+                  <button class="button secondary small" id="brush-task-next" type="button">下一页</button>
+                </div>
+                <span id="brush-task-page-info" class="task-meta"></span>
+              </div>
+            </section>
+          </div>
         </div>
         <div id="task-panel-magic" class="task-tab-panel" role="tabpanel" aria-labelledby="task-tab-magic" tabindex="0" hidden>
+          <div class="status-card panel" id="magic-dashboard">
+            <div class="status-card-header">
+              <div class="status-title-group">
+                <strong>刷魔服务</strong>
+                <span id="magic-status-text" class="task-meta">正在读取状态…</span>
+              </div>
+              <div class="actions">
+                <button class="button start service-toggle" id="toggle-magic" type="button" aria-describedby="magic-status-text">开始刷魔</button>
+                <button class="button secondary small" id="refresh-magic" type="button">刷新刷魔</button>
+              </div>
+            </div>
+            <div class="status-metrics-grid">
+              <div><span>网站最终值</span><strong id="magic-remote-final">—</strong></div>
+              <div><span>本地估算值</span><strong id="magic-local-final">—</strong></div>
+              <div><span>差异</span><strong id="magic-final-delta">—</strong></div>
+            </div>
+            <details class="magic-sub-details">
+              <summary class="task-meta">查看详细刷魔指标</summary>
+              <div class="magic-metrics" id="magic-metrics">
+                <div><span>网站公式基础值</span><strong id="magic-formula-b">—</strong></div>
+                <div><span>网站做种奖励</span><strong id="magic-count-b">—</strong></div>
+                <div><span>网站 A</span><strong id="magic-site-a">—</strong></div>
+                <div><span>本地 A</span><strong id="magic-local-a">—</strong></div>
+                <div><span>目标 A</span><strong id="magic-target-a">—</strong></div>
+                <div><span>A 缺口</span><strong id="magic-a-gap">—</strong></div>
+                <div><span>网站做种数</span><strong id="magic-site-count">—</strong></div>
+                <div><span>自动任务数</span><strong id="magic-task-count">—</strong></div>
+              </div>
+              <div class="magic-meta-line" id="magic-snapshot-meta">尚未读取网站快照。</div>
+              <div class="magic-replacement-summary" id="magic-replacement-summary" hidden>
+                <span>替换预留：<strong id="magic-replacement-reserve">—</strong></span>
+                <span>可替换空间：<strong id="magic-replacement-capacity">—</strong></span>
+                <span>待验证：<strong id="magic-replacement-pending">0</strong></span>
+              </div>
+            </details>
+          </div>
+          <div class="notice" id="magic-status-notice" hidden></div>
           <section class="panel-details task-group">
             <header class="task-group-heading">
               <div class="summary-left">

@@ -1,14 +1,17 @@
-import { loadMTeamInfo } from "./account.js";
+import { loadMTeamInfo, selectAccountSite } from "./account.js";
 import { requestJson } from "./api.js";
 import { brushSites, brushTasksForSite, ensureBrushTaskSite, renderBrushSiteMetrics, taskSiteId } from "./brush-sites.js";
 import { renderCycleReport } from "./cycle-report.js";
 import { openDialog } from "./dialogs.js";
 import { $, showNotice, showToast } from "./dom.js";
-import { discountBadge, escapeHtml, formatBytes, formatMagicCount, formatSpeed, scoreText } from "./format.js";
+import { discountBadge, escapeHtml, formatBytes, formatSpeed, scoreText } from "./format.js";
 import { errorText, notifyErrorToast } from "./messages.js";
 import { updatePagination } from "./pagination.js";
+import { renderQbitStatus } from "./qbit-dashboard.js";
 import { TASK_GROUPS, state } from "./state.js";
 import { updateSortIndicators } from "./sorting.js";
+
+export { renderQbitStatus } from "./qbit-dashboard.js";
 
 export function renderBrushSiteTabs() {
   ensureBrushTaskSite();
@@ -33,6 +36,7 @@ export function renderBrushSiteTabs() {
   }
   const name = $("#brush-task-site-name");
   if (name) name.textContent = sites.find((site) => site.site_id === state.brushTaskSiteId)?.site_name || "站点";
+  void selectAccountSite(state.brushTaskSiteId);
 }
 
 export function selectBrushTaskSite(siteId, { focus = false } = {}) {
@@ -360,53 +364,6 @@ export function renderTasks(data) {
     renderCycleReport($("#brush-cycle-report"), state.brushCycleReport, {
       liveTasks: Object.values(state.taskItems).flat(), liveTasksAt: state.tasksReadAt,
     });
-  }
-}
-
-export function renderQbitStatus(data) {
-  const status = data || {};
-  const label = $("#qbit-status-text");
-  if (!label) return;
-  label.classList.remove("connected", "disconnected");
-  let compactConnection = "未配置";
-  if (!status.configured) {
-    label.textContent = "未配置";
-    label.classList.add("disconnected");
-  } else if (!status.connected) {
-    label.textContent = "连接失败";
-    label.classList.add("disconnected");
-    compactConnection = "连接失败";
-  } else {
-    const peerState = {
-      connected: "P2P 已连接",
-      firewalled: "P2P 受限",
-      disconnected: "P2P 未连接",
-    }[status.connection_status] || "P2P 状态未知";
-    compactConnection = `WebUI 已连接 · ${peerState}`;
-    label.textContent = `${compactConnection}${status.version ? ` · ${status.version}` : ""}`;
-    label.classList.add("connected");
-  }
-  const values = {
-    "#qbit-upload-speed": status.stats_available ? formatSpeed(status.upload_speed) : "—",
-    "#qbit-download-speed": status.stats_available ? formatSpeed(status.download_speed) : "—",
-    "#qbit-uploaded": status.stats_available ? formatBytes(status.uploaded) : "—",
-    "#qbit-downloaded": status.stats_available ? formatBytes(status.downloaded) : "—",
-    "#qbit-seeds": status.connected && status.task_counts_available ? formatMagicCount(status.seeds) : "—",
-    "#qbit-peers": status.connected && status.task_counts_available ? formatMagicCount(status.peers) : "—",
-  };
-  for (const [selector, value] of Object.entries(values)) {
-    const element = $(selector);
-    if (element) element.textContent = value;
-  }
-  const summary = $("#qbit-summary-line");
-  if (summary) {
-    const uploadSpeed = values["#qbit-upload-speed"];
-    const downloadSpeed = values["#qbit-download-speed"];
-    const uploaded = values["#qbit-uploaded"];
-    const downloaded = values["#qbit-downloaded"];
-    const seeds = values["#qbit-seeds"];
-    const peers = values["#qbit-peers"];
-    summary.textContent = `${compactConnection} · ↑ ${uploadSpeed} · ${uploaded}（${peers} Peers） · ↓ ${downloadSpeed} · ${downloaded}（${seeds} Seeds）`;
   }
 }
 
