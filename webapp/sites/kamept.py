@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
@@ -9,7 +10,7 @@ from urllib.parse import urlencode
 from ..errors import WebAppError
 from .nexusphp import (
     NexusPHPDriver, NexusPHPPolicy, SiteStructureChanged,
-    _id_from_link, _labeled, _number,
+    _id_from_link, _labeled, _number, parse_size,
 )
 
 
@@ -60,10 +61,52 @@ class KamePTDriver(NexusPHPDriver):
         details['join_time'] = _labeled(doc, {'加入日期', 'join date'}) or None
         details['last_login'] = _labeled(doc, {'最近动向', '最近動向', 'last seen'}) or None
         result['site_details'] = {'kamept': details}
+        details['examinations'] = self.parse_examinations(doc)
         clients = self.parse_active_clients(doc)
         if clients is not None:
             result['active_clients'] = clients
         return result
+
+    def get_active_examinations(self) -> list[dict[str, Any]]:
+        return self.get_account_status()['site_details']['kamept']['examinations']
+
+    @staticmethod
+    def parse_examinations(doc) -> list[dict[str, Any]]:
+        """Read the authenticated examination banner, without guessing from its absence."""
+        items = []
+        for banner in doc.select('.msg-alert'):
+            text = banner.get_text('\n', strip=True)
+            title = re.search(r'名称[：:]\s*([^\n]+)', text)
+            if not title or '考核' not in title[1]:
+                continue
+            dates = re.search(r'时间[：:]\s*(\d{4}-\d{2}-\d{2} [\d:]+)\s*~\s*(\d{4}-\d{2}-\d{2} [\d:]+)', text)
+            # Inline status spans can insert a newline; keep each indicator intact.
+            flattened = banner.get_text(' ', strip=True)
+            indicators = re.findall(
+                r'指标\s*\d+[：:]\s*(.+?),\s*要求[：:]\s*(.+?),\s*当前[：:]\s*(.+?),\s*结果[：:]\s*([^\s]+)', flattened,
+            )
+            if not dates or not indicators or len(indicators) != len(re.findall(r'指标\s*\d+[：:]', flattened)):
+                raise SiteStructureChanged('KamePT 新手考核')
+            goals = []
+            for label, target, current, outcome in indicators:
+                def numeric(value):
+                    size = parse_size(value)
+                    if size is not None:
+                        return size
+                    if re.fullmatch(r'[\d,]+(?:\.\d+)?', value.strip()):
+                        return _number(value)
+                    return None
+
+                passed = (True if outcome.rstrip('!！。') in {'通过', '已通过'} else
+                          False if outcome.rstrip('!！。') in {'未通过', '不通过'} else None)
+                goals.append({'label': label.strip(), 'current': numeric(current), 'target': numeric(target),
+                              'current_text': current.strip(), 'target_text': target.strip(), 'passed': passed})
+            items.append({
+                'id': f'{title[1]}:{dates[1]}:{dates[2]}', 'title': title[1].strip(),
+                'start_at': dates[1], 'end_at': dates[2], 'goals': goals,
+                'status': 'PASSED' if all(goal['passed'] is True for goal in goals) else 'ONGOING',
+            })
+        return items
 
     @staticmethod
     def profile_cell(doc, label):
@@ -122,6 +165,7 @@ class KamePTDriver(NexusPHPDriver):
 class KamePTPolicy(NexusPHPPolicy):
     adapter_type: str = 'kamept'
     supports_active_clients: bool = True
+    supports_examinations: bool = True
 
     def account_cache_key(self, values: dict[str, Any]) -> tuple[str, ...]:
         return (*super().account_cache_key(values), str(values.get('kamept_user_id') or ''))

@@ -17,6 +17,10 @@ The parser's DOM conventions were checked against the official upstream project:
   and `#peercount`.
 - `public/userdetails.php` and `lang/{chs,cht,en}`: current-user profile headings
   and uploaded/downloaded/bonus field labels.
+- `nexus/Exam/Exam.php` and `include/functions.php`: the authenticated `.msg-alert`
+  examination banner, title and date range, and each indicator's target, current
+  value and explicit pass result. The KamePT adapter and tests independently parse
+  these conventions; an absent banner never implies a passed examination.
 
 Only interoperability facts (selectors, labels and meanings) were used. The
 parser and test pages are independently written; no upstream PHP implementation

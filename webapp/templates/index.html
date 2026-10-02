@@ -691,6 +691,24 @@
           <p class="field-help" data-nexusphp-setting hidden>NexusPHP 使用无头 Chromium 和本站 Cookie 读取页面。Cookie 失效或需要验证时会停止本次读取；无法识别的账号字段显示横杠。</p>
           <div class="test-line" data-nexusphp-setting hidden><button class="button secondary" type="button" data-test="nexusphp">测试站点连接</button><span id="test-nexusphp" class="test-result" role="status"></span></div>
         </fieldset>
+        <fieldset data-nexusphp-setting hidden>
+          <legend>Bark 推送</legend>
+          <label class="check"><input name="bark_enabled" type="checkbox" disabled> 启用本站 Bark 推送</label>
+          <label>Bark API Key<span class="secret-control"><input name="bark_api_key" type="password" data-secret-name="bark_api_key" autocomplete="off" disabled><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容">显示</button></span><small class="field-help" id="browser-bark-api-key-status">API Key 尚未设置</small></label>
+          <div class="settings-suboptions bark-rules">
+            <div class="bark-rule">
+              <label class="check"><input name="bark_cookie_expired_enabled" type="checkbox" disabled> Cookie 过期</label>
+              <label class="bark-level-control">通知优先级<select name="bark_cookie_expired_level" disabled><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select></label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-cookie_expired">测试此规则</button><span id="test-bark-cookie_expired" class="test-result" role="status"></span></div>
+            </div>
+            <div class="bark-rule" data-kamept-setting hidden>
+              <label class="check"><input name="bark_examination_passed_enabled" type="checkbox" disabled> 新手考核通过</label>
+              <label class="bark-level-control">通知优先级<select name="bark_examination_passed_level" disabled><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select></label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-examination_passed">测试此规则</button><span id="test-bark-examination_passed" class="test-result" role="status"></span></div>
+            </div>
+          </div>
+          <p class="field-help">本站单独配置推送。仅确认登录失效时发送 Cookie 通知；KamePT 全部考核指标明确通过时发送通过通知。同一 Cookie 或同一次考核只推送一次。</p>
+        </fieldset>
         <div class="form-actions" data-autosave-feedback hidden>
           <span class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
           <button class="button primary" type="submit" data-settings-save>确认保存</button>

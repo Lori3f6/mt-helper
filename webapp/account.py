@@ -15,6 +15,7 @@ from .settings_schema import (
 )
 from .sites import MTEAM_SITE
 from .sites.base import SitePolicy
+from .sites.nexusphp import SiteLoginRequired
 from .workers import worker_thread
 
 
@@ -35,6 +36,7 @@ class AccountService:
         self.guard = guard
         self.evaluate = guard.evaluate
         self.account_failure = notifier.account_failure
+        self.notifier = notifier
         self._snapshot_provider = snapshot_provider
         self._account_cache_lock = threading.RLock()
         self._account_refresh_lock = threading.Lock()
@@ -121,7 +123,11 @@ class AccountService:
                 )
             except Exception:
                 pass
-            self.account_failure(values)
+            if self.site_policy.adapter_type in {"nexusphp", "kamept"}:
+                if isinstance(exc, SiteLoginRequired):
+                    self.notifier.cookie_expired(values)
+            else:
+                self.account_failure(values)
 
     def _fetch_account_info(self, *, force: bool = True) -> dict[str, Any]:
         values = self.settings.load()
@@ -148,9 +154,11 @@ class AccountService:
                                 site = self._site_driver(values, cancellation=self.cancellation)
                             if hasattr(site, "cookie_saver"):
                                 site.cookie_saver = getattr(self.settings, "save_site_cookie", None)
+                            if hasattr(site, "login_failure_callback"):
+                                site.login_failure_callback = lambda: self.notifier.cookie_expired(values)
                             result = site.get_account_status()
                             break
-                        except OperationCancelled:
+                        except (OperationCancelled, SiteLoginRequired):
                             raise
                         except Exception:
                             if attempt >= ACCOUNT_INFO_RETRY_COUNT:
@@ -167,6 +175,10 @@ class AccountService:
                                 **values, "nexusphp_cookie": site.persisted_cookie,
                             })
             self.evaluate(result, values)
+            if self.site_policy.adapter_type == "kamept":
+                for examination in result.get('site_details', {}).get('kamept', {}).get('examinations', []):
+                    if examination.get('status') == 'PASSED':
+                        self.notifier.examination_passed(values, result.get('uid'), examination)
             with self._account_cache_lock:
                 self._account_cache = dict(result)
                 self._account_cache_key = key
@@ -220,6 +232,10 @@ class AccountService:
         values = self.settings.load()
         if not self.site_policy.supports_examinations or not self.site_policy.account_configured(values):
             return {"items": []}
+        if self.site_policy.adapter_type == 'kamept':
+            account = self.account_info()
+            return {"site_id": self.site_policy.site_id,
+                    "items": account.get('site_details', {}).get('kamept', {}).get('examinations', [])}
         site = self._site_driver(values, cancellation=self.cancellation)
         try:
             return {"site_id": self.site_policy.site_id, "items": site.get_active_examinations()}

@@ -135,19 +135,12 @@ export function bindEvents() {
     });
   });
   $("#account-info").addEventListener("click", (event) => {
-    const button = event.target.closest(".masked-address, .privacy-reveal");
+    const button = event.target.closest(".privacy-reveal");
     if (!button) return;
     const revealed = button.classList.toggle("is-revealed");
-    if (button.matches(".privacy-reveal")) {
-      button.setAttribute("aria-expanded", String(revealed));
-      button.setAttribute("aria-label", `${revealed ? "隐藏" : "显示"} UID`);
-      button.title = revealed ? "点击隐藏 UID" : "点击显示 UID";
-      return;
-    }
-    const family = button.dataset.family;
     button.setAttribute("aria-expanded", String(revealed));
-    button.setAttribute("aria-label", `${revealed ? "隐藏" : "显示"}完整 ${family} 地址`);
-    button.title = revealed ? "点击隐藏地址" : "点击显示完整地址";
+    button.setAttribute("aria-label", `${revealed ? "隐藏" : "显示"} UID`);
+    button.title = revealed ? "点击隐藏 UID" : "点击显示 UID";
   });
   bindPagination("brush-task", page => {
     state.brushTaskPage = page;

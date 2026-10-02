@@ -262,3 +262,42 @@ test("KamePT profile fields belong to its adapter block and disappear on other t
     assert.ok(!env.element("account-info-values").innerHTML.includes(label));
   }
 });
+
+test("KamePT examination goals use site metrics and explicit passed results stay visible", async () => {
+  const env = await createAccountApp();
+  env.state.brushSites.push({ site_id: "kame", adapter_type: "kamept", capabilities: { account: true, examinations: true } });
+  const pending = env.select("kame");
+  env.requests[0].resolve(account("Kame"));
+  await pending;
+  await flush();
+  env.requests[1].resolve({ items: [{ title: "新手考核", status: "PASSED", start_at: "2026-10-01", end_at: "2026-10-31",
+    goals: [{ label: "做种积分增量", current: 3001, target: 3000, current_text: "3,001", target_text: "3,000", passed: true }] }] });
+  await flush();
+  const html = env.element("examinations-list").innerHTML;
+  assert.match(html, /做种积分增量/);
+  assert.match(html, /3,001 \/ 3,000/);
+  assert.match(html, /100.0%/);
+  assert.match(html, /已通过/);
+  assert.doesNotMatch(html, /魔力值|下载量|上传量/);
+  assert.equal(env.element("examinations-panel").hidden, false);
+  assert.equal(env.app.examinationWasCompleted("100", "kame"), false);
+});
+
+test("missing KamePT examination does not permanently suppress subsequent reads", async () => {
+  const env = await createAccountApp();
+  env.state.brushSites.push({ site_id: "kame", adapter_type: "kamept", capabilities: { account: true, examinations: true } });
+  const pending = env.select("kame");
+  env.requests[0].resolve(account("Kame"));
+  await pending;
+  await flush();
+  env.requests[1].resolve({ items: [] });
+  await flush();
+  assert.equal(env.app.examinationWasCompleted("100", "kame"), false);
+  env.advance(181_000);
+  const exams = env.app.loadExaminations("100", { siteId: "kame" });
+  assert.equal(env.requests[2].url, "/api/sites/kame/examinations");
+  env.requests[2].resolve({ items: [{ title: "新手考核", status: "ONGOING", goals: [{ label: "积分", current: null, target: 100, current_text: "未知", target_text: "100" }] }] });
+  await exams;
+  assert.match(env.element("examinations-list").innerHTML, /未知 \/ 100/);
+  assert.doesNotMatch(env.element("examinations-list").innerHTML, /0.0%/);
+});

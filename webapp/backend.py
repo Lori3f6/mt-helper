@@ -179,7 +179,8 @@ class WebBackend:
                 data.setdefault("site_id", site_id)
                 return self.record_message(**data)
 
-            notifier = BarkNotifier(site_record_message)
+            notifier = BarkNotifier(site_record_message, database=database, site_id=site_id, site_name=policy.label)
+            service.runtime.cookie_expired_notifier = notifier.cookie_expired
             guard = SeedboxGuard(self._bt_client, site_record_message, notifier)
             self.site_accounts[site_id] = AccountService(
                 view,
@@ -355,6 +356,7 @@ class WebBackend:
                 service.runtime.site_policy = service.site_policy
                 if site_id in self.site_accounts:
                     self.site_accounts[site_id].site_policy = service.site_policy
+                    self.site_accounts[site_id].notifier.site_name = result['name']
             if site_id in self.site_accounts:
                 self.site_accounts[site_id].settings_changed(after, changes)
             if before["brush_enabled"] != after["brush_enabled"]:
@@ -726,11 +728,21 @@ class WebBackend:
                     return driver.test_connection()
                 finally:
                     driver.close()
-            if self.site_brushes[site_id].site_policy.adapter_type != "mteams":
+            adapter = self.site_brushes[site_id].site_policy.adapter_type
+            if adapter in {"nexusphp", "kamept"} and (service == 'bark' or service.startswith('bark-')):
+                from .settings_schema import NEXUSPHP_DEFAULTS, KAMEPT_DEFAULTS
+                values = self.site_brushes[site_id].settings.load()
+                allowed_rules = {'cookie_expired'} | ({'examination_passed'} if adapter == 'kamept' else set())
+                if service.startswith('bark-') and service.removeprefix('bark-') not in allowed_rules:
+                    raise WebAppError('此站点不支持该推送规则', 400)
+                allowed = KAMEPT_DEFAULTS if adapter == 'kamept' else NEXUSPHP_DEFAULTS
+            elif adapter == "mteams":
+                values = self.site_brushes[site_id].settings.load()
+                allowed = MTEAM_SITE_SETTING_KEYS
+            else:
                 raise WebAppError("通用 RSS 站点不提供此项测试", 400)
-            values = self.site_brushes[site_id].settings.load()
             for key, value in (payload or {}).items():
-                if key in MTEAM_SITE_SETTING_KEYS and (key not in SECRET_KEYS or str(value).strip()):
+                if key in allowed and (key not in SECRET_KEYS or str(value).strip()):
                     values[key] = value
         if service.startswith("bark-"):
             rule_name = service.removeprefix("bark-")

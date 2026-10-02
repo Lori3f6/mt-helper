@@ -184,6 +184,7 @@ class NexusPHPDriver(SiteDriver):
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise WebAppError("NexusPHP 时区无效；Windows 请确认已安装 tzdata") from exc
         self.cookie_saver = None
+        self.login_failure_callback = None
         self.saved_cookie = False
         self.persisted_cookie = ""
         self.original_cookie = cookie
@@ -234,20 +235,20 @@ class NexusPHPDriver(SiteDriver):
         if rendered:
             self._session_verified = False
         response = self.browser.request(url, rendered=rendered)
+        self._url(response.url)
         if response.status >= 400:
             self._session_verified = False
         if response.status == 429:
             raise SiteRateLimited()
         if response.status == 401:
-            raise SiteLoginRequired()
+            self._login_required()
         if response.status >= 400:
             if rendered:
                 self._document(response)
             raise ApiError("NexusPHP 页面请求失败", upstream_status=response.status)
         if urlsplit(response.url).path.rsplit("/", 1)[-1] in {"login.php", "takelogin.php"}:
             self._session_verified = False
-            raise SiteLoginRequired()
-        self._url(response.url)
+            self._login_required()
         if rendered:
             try:
                 doc = self._document(response)
@@ -260,11 +261,19 @@ class NexusPHPDriver(SiteDriver):
                 raise
         return response
 
-    @staticmethod
-    def _document(response: BrowserResponse) -> BeautifulSoup:
+    def _login_required(self) -> None:
+        self._session_verified = False
+        if self.login_failure_callback:
+            try:
+                self.login_failure_callback()
+            except Exception:
+                pass  # A push failure must not replace the authentication error.
+        raise SiteLoginRequired()
+
+    def _document(self, response: BrowserResponse) -> BeautifulSoup:
         doc = BeautifulSoup(response.html, "html.parser")
         if doc.select_one("input[type=password], form[action*='takelogin.php']"):
-            raise SiteLoginRequired()
+            self._login_required()
         if doc.select_one("#challenge-form, .cf-turnstile, .g-recaptcha, iframe[src*='captcha']"):
             raise SiteChallengeRequired()
         title = doc.title.get_text(" ", strip=True).lower() if doc.title else ""

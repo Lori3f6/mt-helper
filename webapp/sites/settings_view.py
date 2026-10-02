@@ -56,7 +56,7 @@ class SiteSettingsView:
                 "brush_free_only": settings["free_only"],
                 "brush_downloaders_to_seeders_ratio": settings["downloaders_to_seeders_ratio"],
                 "seedbox_auto_pause_tasks": False,
-                "bark_enabled": False,
+                "bark_enabled": settings.get("bark_enabled", False),
                 "common_api_delay_min_seconds": 0,
                 "common_api_delay_max_seconds": 0,
             })

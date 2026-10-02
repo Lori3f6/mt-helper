@@ -75,16 +75,18 @@ export function formatExaminationNumber(value) {
   return Number.isInteger(amount) ? String(amount) : amount.toFixed(1);
 }
 
-export function examinationGoal(label, current, target, formatter) {
+export function examinationGoal(label, current, target, formatter, display = {}) {
   const currentNumber = Number(current);
   const targetNumber = Number(target);
-  const percent = Number.isFinite(currentNumber) && Number.isFinite(targetNumber) && targetNumber > 0
+  const known = current !== null && current !== undefined && target !== null && target !== undefined
+    && Number.isFinite(currentNumber) && Number.isFinite(targetNumber) && targetNumber > 0;
+  const percent = known
     ? Math.max(0, Math.min(100, currentNumber / targetNumber * 100))
     : 0;
   return `<span class="examination-goal-item">
     <span class="examination-goal-label">${escapeHtml(label)}：</span>
-    <span class="examination-goal-value">${escapeHtml(formatter(current))} / ${escapeHtml(formatter(target))}</span>
-    <span class="examination-goal-percent">（${percent.toFixed(1)}%）</span>
+    <span class="examination-goal-value">${escapeHtml(display.current_text ?? formatter(current))} / ${escapeHtml(display.target_text ?? formatter(target))}</span>
+    <span class="examination-goal-percent">（${known ? `${percent.toFixed(1)}%` : "—"}）${display.passed === true ? " 已通过" : display.passed === false ? " 未通过" : ""}</span>
   </span>`;
 }
 
@@ -138,7 +140,7 @@ export function renderExaminations(data) {
   panel.hidden = false;
   notice.hidden = true;
   list.innerHTML = items.map((item) => {
-    const status = { ONGOING: "进行中", COMPLETED: "已完成", EXPIRED: "已结束" }[item.status] || item.status || "进行中";
+    const status = { ONGOING: "进行中", COMPLETED: "已完成", PASSED: "已通过", EXPIRED: "已结束" }[item.status] || item.status || "进行中";
     return `<article class="examination-card">
       <div class="examination-heading"><h3>${escapeHtml(item.title)}</h3><span class="examination-status">${escapeHtml(status)}</span></div>
       <div class="examination-meta">
@@ -147,9 +149,10 @@ export function renderExaminations(data) {
       </div>
       ${item.description ? `<p class="examination-description">${escapeHtml(item.description)}</p>` : ""}
       <div class="examination-goals">
+        ${Array.isArray(item.goals) ? item.goals.map(goal => examinationGoal(goal.label, goal.current, goal.target, formatExaminationNumber, goal)).join("") : `
         ${examinationGoal("上传量", item.uploaded, item.upload_target, formatExaminationBytes)}
         ${examinationGoal("下载量", item.downloaded, item.download_target, formatExaminationBytes)}
-        ${examinationGoal("魔力值", item.bonuses, item.bonus_target, formatExaminationNumber)}
+        ${examinationGoal("魔力值", item.bonuses, item.bonus_target, formatExaminationNumber)}`}
       </div>
     </article>`;
   }).join("");
@@ -169,6 +172,7 @@ function showExaminationError(error) {
 
 export function loadExaminations(uid = state.accountUid, { siteId = currentSiteId(), forceRefresh = false } = {}) {
   const accountUid = String(uid || "").trim();
+  const kamept = state.brushSites.find(site => site.site_id === siteId)?.adapter_type === "kamept";
   if (!siteSupports(siteId, "examinations")) {
     if (isCurrentSite(siteId)) hideExaminations();
     return Promise.resolve(null);
@@ -180,7 +184,7 @@ export function loadExaminations(uid = state.accountUid, { siteId = currentSiteI
     if (isCurrentSite(siteId)) showExaminationError(entry.examinationError);
     return Promise.resolve(null);
   }
-  if (!forceRefresh && examinationWasCompleted(accountUid, siteId)) {
+  if (!kamept && !forceRefresh && examinationWasCompleted(accountUid, siteId)) {
     if (isCurrentSite(siteId)) hideExaminations();
     return Promise.resolve(null);
   }
@@ -197,7 +201,7 @@ export function loadExaminations(uid = state.accountUid, { siteId = currentSiteI
       entry.examinationsAt = Date.now();
       entry.examinationError = null;
       const items = Array.isArray(data.items) ? data.items : [];
-      if (!items.length || items.some(examinationIsCompleted)) {
+      if (!kamept && (!items.length || items.some(examinationIsCompleted))) {
         rememberCompletedExamination(accountUid, siteId);
         if (isCurrentSite(siteId) && state.accountUid === accountUid) hideExaminations();
       } else {
@@ -260,7 +264,7 @@ export function maskedAddressMarkup(address, family) {
   const formatted = maskStart < maskEnd
     ? `${parts.slice(0, maskStart).map(escapeHtml).join("")}<span class="masked-address-segment">${parts.slice(maskStart, maskEnd).map(escapeHtml).join("")}</span>${parts.slice(maskEnd).map(escapeHtml).join("")}`
     : escapeHtml(value);
-  return `<button class="masked-address" type="button" data-family="${family}" aria-expanded="false" aria-label="显示完整 ${family} 地址" title="点击显示完整地址"><span>${formatted}</span></button>`;
+  return `<button class="masked-address" type="button" data-family="${family}" aria-label="悬浮或键盘聚焦显示完整 ${family} 地址" title="鼠标悬浮显示完整地址，移开后恢复模糊"><span>${formatted}</span></button>`;
 }
 
 export function renderAccountInfo(data) {

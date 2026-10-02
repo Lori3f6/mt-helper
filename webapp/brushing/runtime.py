@@ -31,6 +31,7 @@ class BrushRuntime:
         self.site_policy = site_policy
         self.global_hash_provider = None
         self.download_admission = None
+        self.cookie_expired_notifier = None
         # reconcile 会对比「当前 qBittorrent 任务列表」和数据库记录，删掉对不上的那
         # 些。两个线程各拿一份快照去调它，就会用旧快照删掉对方刚写入的记录，所以统一
         # 串行化。
@@ -119,6 +120,8 @@ class BrushRuntime:
         client = self.site_factory(values, self._current_http_cancellation())
         if hasattr(client, "cookie_saver"):
             client.cookie_saver = getattr(self.settings, "save_site_cookie", None)
+        if hasattr(client, "login_failure_callback") and self.cookie_expired_notifier:
+            client.login_failure_callback = lambda: self.cookie_expired_notifier(values)
         resources = getattr(self._http_cancellation_local, "resources", None)
         if resources is not None:
             resources.append(client)

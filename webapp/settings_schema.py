@@ -27,6 +27,8 @@ BARK_NOTIFICATION_LEVEL_SETTINGS = frozenset(
         "bark_account_info_failure_level",
         "bark_brush_failure_level",
         "bark_download_complete_level",
+        "bark_cookie_expired_level",
+        "bark_examination_passed_level",
     }
 )
 
@@ -68,6 +70,8 @@ BOOLEAN_SETTINGS = frozenset(
         "bark_account_info_failure_enabled",
         "bark_brush_failure_enabled",
         "bark_download_complete_enabled",
+        "bark_cookie_expired_enabled",
+        "bark_examination_passed_enabled",
         "brush_incomplete_timeout_same_as_free_time",
         "brush_delete_unfinished_not_free",
         "brush_check_tracker_status",
@@ -447,9 +451,17 @@ NEXUSPHP_DEFAULTS: dict[str, Any] = {
     "nexusphp_timezone": "Asia/Shanghai",
     "nexusphp_timeout_seconds": 30,
     "nexusphp_request_delay_seconds": 3.0,
+    "bark_enabled": False,
+    "bark_api_key": "",
+    "bark_cookie_expired_enabled": False,
+    "bark_cookie_expired_level": "active",
 }
 
-KAMEPT_DEFAULTS: dict[str, Any] = {**NEXUSPHP_DEFAULTS, "nexusphp_url": "https://kamept.com", "kamept_user_id": ""}
+KAMEPT_DEFAULTS: dict[str, Any] = {
+    **NEXUSPHP_DEFAULTS, "nexusphp_url": "https://kamept.com", "kamept_user_id": "",
+    "bark_examination_passed_enabled": False,
+    "bark_examination_passed_level": "active",
+}
 
 COMMON_LEGACY_KEYS: dict[str, tuple[str, ...]] = {
     "common_save_path": ("brush_save_path", "magic_save_path"),

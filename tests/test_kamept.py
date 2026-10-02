@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
+from bs4 import BeautifulSoup
 
 from webapp.drivers.browser import BrowserResponse
 from webapp.drivers.factory import SiteFactory
@@ -29,8 +30,48 @@ PROFILE = '''<div id="info_block"><a href="userdetails.php?id=42">fixture-user</
 <tr><td class="rowhead">当前做种</td><td><a><img class="plus"></a><u>23</u><div></div></td></tr>
 <tr><td class="rowhead">当前下载</td><td><u>4</u></td></tr></table>'''
 
+EXAM = '''<div class="msg-alert"><b><a href="messages.php"><font>名称：新手考核测试版<br>
+时间：2026-10-01 00:00:00 ~ 2026-10-31 00:00:00<br>
+指标1：做种积分增量, 要求：3,000 , 当前：1, 结果：<span>未通过！</span></font></a></b></div>'''
+
 
 class KamePTTests(unittest.TestCase):
+    def test_exam_banner_is_normalized_without_changing_generic_account_fields(self):
+        driver = self.driver()
+        with patch.object(driver.browser, 'request', return_value=self.response(PROFILE + EXAM)):
+            result = driver.get_account_status()
+        exam = result['site_details']['kamept']['examinations'][0]
+        self.assertEqual(exam['title'], '新手考核测试版')
+        self.assertEqual(exam['status'], 'ONGOING')
+        self.assertEqual(exam['goals'][0]['target'], 3000)
+        self.assertEqual(exam['goals'][0]['current'], 1)
+        self.assertFalse(exam['goals'][0]['passed'])
+        self.assertNotIn('seeding_points', result)
+        self.assertTrue(SiteRegistry.create({'site_id': 'kame', 'name': 'Kame', 'adapter_type': 'kamept'}).supports_examinations)
+
+    def test_exam_requires_all_explicit_pass_results_and_keeps_unknowns(self):
+        passed = EXAM.replace('当前：1,', '当前：3,001,').replace('未通过！', '通过！')
+        mixed = passed.replace('</font>', '<br>指标2：上传量增量, 要求：10 GiB, 当前：5 GiB, 结果：未通过！</font>')
+        unknown = passed.replace('通过！', '暂未统计').replace('当前：3,001,', '当前：未知,')
+        for html, expected in [(passed, 'PASSED'), (mixed, 'ONGOING'), (unknown, 'ONGOING')]:
+            with self.subTest(expected=expected):
+                result = KamePTDriver.parse_examinations(BeautifulSoup(html, 'html.parser'))[0]
+                self.assertEqual(result['status'], expected)
+                if html == mixed:
+                    self.assertEqual(result['goals'][1]['current'], 5 * 1024**3)
+                if html == unknown:
+                    self.assertIsNone(result['goals'][0]['current'])
+                    self.assertIsNone(result['goals'][0]['passed'])
+
+    def test_absent_exam_is_empty_and_partial_exam_is_an_error_never_passed(self):
+        from webapp.sites.nexusphp import SiteStructureChanged
+        self.assertEqual(KamePTDriver.parse_examinations(BeautifulSoup(PROFILE, 'html.parser')), [])
+        for html in (EXAM.replace('要求：3,000', '目标发生变化'),
+                     EXAM.replace('2026-10-31 00:00:00', '未知'),
+                     EXAM.replace('</font>', '<br>指标2：无法识别</font>')):
+            with self.subTest(html=html), self.assertRaises(SiteStructureChanged):
+                KamePTDriver.parse_examinations(BeautifulSoup(html, 'html.parser'))
+
     def driver(self, **values):
         driver = KamePTDriver({'nexusphp_url': 'https://kamept.com', 'nexusphp_cookie': 'session=old',
                               'nexusphp_request_delay_seconds': 0, 'kamept_user_id': '42', **values})
