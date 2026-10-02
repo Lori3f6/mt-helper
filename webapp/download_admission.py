@@ -281,6 +281,14 @@ class DownloadAdmission:
         if site_limit and site_size + entry.size_bytes > site_limit:
             raise WebAppError("本站任务空间与预留已达到容量上限")
 
+    def sync_existing_brush_task(self, state, task, torrent_id, *, candidate=None) -> bool:
+        """Serialize ownership adoption across sites and manual/worker requests."""
+        from .brushing.existing import sync_existing_task
+        with self._lock:
+            return sync_existing_task(
+                state, task, torrent_id, candidate=candidate, owners=self.ownership_provider(),
+            )
+
     def submit(
         self, *, values: Mapping[str, Any], qbit: Any, site_id: str, purpose: str,
         torrent_id: str, size_bytes: int, info_hashes: Iterable[str], name: str,
@@ -306,6 +314,11 @@ class DownloadAdmission:
                     continue
                 if set(other.info_hashes).intersection(hashes) or (other.site_id == entry.site_id and other.torrent_id == entry.torrent_id):
                     raise WebAppError("该种子正在添加或添加结果尚待确认，暂不重复提交", 409)
+            # Ownership can change while the task snapshot is in flight (for
+            # example, adopting an existing torrent). Check current owners under
+            # the same lock used by adoption before granting a new reservation.
+            snapshot.owners = [dict(owner) for owner in self.ownership_provider()
+                               if not owner.get("client_id") or owner["client_id"] == entry.client_id]
             self._check_limits(entry, snapshot, values)
             self._reservations[entry.token] = entry
             try:

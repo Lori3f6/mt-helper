@@ -22,6 +22,7 @@ from ..torrent_directory import TorrentDirectory
 from .constants import DETAIL_RETRY_COUNT, ID_IN_NAME, SHANGHAI_TIMEZONE
 from .policy import BrushPolicy
 from .eta import CandidateETA
+from .existing import sync_existing_task
 from .report import BrushCycleReport
 from .retention import BrushRetention
 from .runtime import BrushRuntime
@@ -268,6 +269,7 @@ class BrushCycle:
         ).strip()
         torrent_dir = str(values.get("common_torrent_dir", values.get("brush_torrent_dir", "")))
         added = 0
+        imported = 0
         failed_seeds: list[dict[str, str]] = []
         average_wait_seconds = max(0.0, (delay_min + delay_max) / 2)
         completed_indices: set[int] = set()
@@ -379,11 +381,52 @@ class BrushCycle:
                 updates["previous_candidate"] = candidate
             self.runtime._set_status(**updates)
 
+        def import_existing(torrent_id: str, task: dict[str, Any], candidate=None) -> bool:
+            nonlocal imported, brush_size, global_size, available, unfinished
+            admission = self.runtime.download_admission
+            with self.runtime._reconcile_lock:
+                synced = (admission.sync_existing_brush_task(self.state, task, torrent_id, candidate=candidate)
+                          if admission is not None else
+                          sync_existing_task(self.state, task, torrent_id, candidate=candidate))
+            if not synced:
+                return False
+            imported += 1
+            torrent_hash = str(task['hash']).lower()
+            task_size = BrushPolicy._task_size_bytes(task)
+            if torrent_hash not in tasks_by_hash:
+                # This task arrived after the initial snapshot; account for its
+                # pending bytes once, without treating it as a new submission.
+                tasks.append(task)
+                tasks_by_hash[torrent_hash] = task
+                available -= BrushPolicy._task_pending_bytes(task)
+            if torrent_hash not in brush_hashes_lower:
+                brush_size += task_size
+                brush_hashes_lower.add(torrent_hash)
+                if float(task.get('progress', 0) or 0) < 1:
+                    unfinished += 1
+            if torrent_hash not in all_brush_hashes:
+                global_size += task_size
+                all_brush_hashes.add(torrent_hash)
+            queued_tasks[torrent_id] = task
+            existing_task_details[torrent_id] = task_brief(
+                task, {}, observed_unix=datetime.now(timezone.utc).timestamp(),
+            )
+            self.state.record_log_event(
+                'synced_existing', run_id=run_id, source='刷流', mteam_id=torrent_id,
+                qbit_hash=torrent_hash, name=str(task.get('name') or ''),
+                category=str(task.get('category') or ''), size_bytes=task_size,
+                discount=candidate.discount if candidate else '',
+                message='qBittorrent 已有任务，已同步到刷流记录',
+            )
+            return True
+
         def mark_existing(item_index: int, torrent_id: str, name: str) -> None:
+            task = queued_tasks.get(torrent_id)
+            synced = import_existing(torrent_id, task) if task is not None else False
             set_candidate_progress(
                 item_index,
                 name,
-                "已存在：已经在 qBittorrent 任务列表",
+                "已存在：已同步到刷流任务" if synced else "已存在：已经在 qBittorrent 任务列表",
                 result="existing",
                 existing_task=existing_task_details.get(torrent_id)
                 or task_brief(
@@ -610,10 +653,11 @@ class BrushCycle:
             except BrushStopped:
                 raise
             except TorrentAlreadyExists as exc:
+                synced = import_existing(torrent_id, exc.task, candidate)
                 queued_torrent_ids.add(torrent_id)
                 set_candidate_progress(
                     item_index, name, "已存在：相同种子哈希", result="existing",
-                    reason="相同种子哈希已存在于 qBittorrent，保留原任务",
+                    reason="qBittorrent 已有任务，已同步到刷流记录，不再重复添加" if synced else "相同种子哈希已存在于 qBittorrent，保留已有归属",
                     qualified=None,
                     existing_task=task_brief(
                         exc.task, {}, observed_unix=datetime.now(timezone.utc).timestamp(),
@@ -686,6 +730,8 @@ class BrushCycle:
         self.runtime._set_status(progress_activity="cycle", cycle_eta_seconds=None)
         self.runtime._set_progress(99, "整理本轮结果")
         result_message = f"本轮添加 {added} 个刷流任务"
+        if imported:
+            result_message += f"；同步 {imported} 个 qBittorrent 已有任务"
         if failed_seeds:
             failure_lines = [
                 f"- {seed['name']}（ID {seed['id']}）：{seed['error']}" for seed in failed_seeds
@@ -712,7 +758,7 @@ class BrushCycle:
                     traceback_text=traceback_text,
                     payload={
                         "result": result_message,
-                        "added": added,
+                        "added": added, "imported": imported,
                         "failed_seeds": failed_seeds,
                         "cycle_report": {
                             **report.snapshot(),
@@ -724,7 +770,7 @@ class BrushCycle:
             except Exception:
                 # A notification write must not invalidate a completed brush cycle.
                 pass
-        return {"added": added, "message": result_message, "failed_count": len(failed_seeds)}
+        return {"added": added, "imported": imported, "message": result_message, "failed_count": len(failed_seeds)}
 
     @staticmethod
     def _download_torrent(

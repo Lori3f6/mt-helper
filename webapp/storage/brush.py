@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import math
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -281,15 +282,26 @@ class BrushStateStore(Repository):
         size_bytes: int,
         discount: str,
         discount_end_unix: float | None = None,
+        task: dict[str, Any] | None = None,
     ) -> None:
         now = utc_now()
+        observed = task or {}
+        progress = float(observed.get("progress", 0) or 0)
+        progress = min(1.0, max(0.0, progress)) if math.isfinite(progress) else 0.0
+        added_at = now
+        try:
+            added_on = float(observed.get("added_on") or 0)
+            if added_on > 0:
+                added_at = datetime.fromtimestamp(added_on, timezone.utc).isoformat()
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
         with self._lock, self._connection() as connection:
             connection.execute(
                 """
                 INSERT INTO brush_torrents
                 (mteam_id, qbit_hash, name, category, size_bytes, discount, discount_end_unix, state,
                  progress, added_at, updated_at, last_seen_at, site_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(mteam_id) DO UPDATE SET
                     qbit_hash = excluded.qbit_hash,
                     name = excluded.name,
@@ -298,7 +310,8 @@ class BrushStateStore(Repository):
                     discount = excluded.discount,
                     discount_end_unix = excluded.discount_end_unix,
                     site_id = excluded.site_id,
-                    state = 'active',
+                    state = excluded.state,
+                    progress = excluded.progress,
                     updated_at = excluded.updated_at,
                     last_seen_at = excluded.last_seen_at
                 """,
@@ -310,7 +323,9 @@ class BrushStateStore(Repository):
                     int(size_bytes),
                     discount,
                     discount_end_unix,
-                    now,
+                    str(observed.get("state") or "active"),
+                    progress,
+                    added_at,
                     now,
                     now,
                     self.site_id,

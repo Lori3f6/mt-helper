@@ -461,30 +461,6 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             raise ApiError("M-Team 账号资料缺少用户 ID")
         return str(member_id)
 
-    @staticmethod
-    def _profile_display_details(*profiles: dict[str, Any]) -> dict[str, str]:
-        """Select safe, useful profile fields without exposing contact details."""
-
-        fields = {
-            "created_at": ("createdDate", "createdAt", "registerDate", "registerTime"),
-            "member_title": ("userTitle", "className", "groupName", "title"),
-            "country": ("countryName", "country"),
-            "last_login": ("lastLoginTime", "lastLoginDate", "lastActiveDate"),
-        }
-        details: dict[str, str] = {}
-        for output_key, candidates in fields.items():
-            for profile in profiles:
-                value = next(
-                    (profile.get(key) for key in candidates if profile.get(key) not in (None, "")),
-                    None,
-                )
-                if isinstance(value, (str, int, float)) and not isinstance(value, bool):
-                    rendered = str(value).strip()
-                    if rendered:
-                        details[output_key] = rendered[:160]
-                        break
-        return details
-
     def get_active_clients(self, uid: int | str) -> list[dict[str, Any]]:
         """Return the current peer clients and their addresses for a member."""
 
@@ -588,7 +564,6 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             "downloaded": downloaded,
             "uploading": self._number_value(peer_status, "seeder", "seeders", "uploading"),
             "downloading": self._number_value(peer_status, "leecher", "leechers", "downloading"),
-            "profile_details": self._profile_display_details(profile, extended_profile),
         }
         if active_clients is not None:
             result["active_clients"] = active_clients

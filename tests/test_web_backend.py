@@ -1448,6 +1448,8 @@ class WebBackendTests(unittest.TestCase):
         self.assertEqual(account["share_rate"], "inf")
         self.assertEqual(account["uploaded"], 32812084202)
         self.assertEqual(account["downloading"], 8)
+        self.assertNotIn("profile_details", account)
+        self.assertNotIn("seeding_points", account)
         self.assertEqual(client.session.request.call_count, 2)
 
     def test_diagnostics_redact_credentials_and_signed_rss_values(self) -> None:

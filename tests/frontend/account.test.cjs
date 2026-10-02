@@ -87,7 +87,8 @@ test("unsupported and unknown sites keep complete placeholders without fetching 
   const html = env.element("account-info-values").innerHTML;
   for (const label of ["用户名", "UID", "魔力值", "时魔", "分享率", "当前活动"]) assert.ok(html.includes(label), label);
   assert.ok((html.match(/—/g) || []).length >= 9);
-  assert.match(env.element("account-profile-details").innerHTML, /用户等级.*—/);
+  assert.equal(env.element("account-profile-details").innerHTML, "");
+  assert.equal(env.element("account-profile-details").hidden, true);
   assert.match(env.element("account-client-items").innerHTML, /IPv4.*—/);
   assert.equal(env.element("account-info").hidden, false);
   assert.equal(env.element("refresh-account-info").disabled, true);
@@ -237,4 +238,27 @@ test("pages without the account panel do not issue account requests", async () =
   env.registry.delete("#account-info");
   await env.app.selectAccountSite("mteam-default");
   assert.equal(env.requests.length, 0);
+});
+
+test("KamePT profile fields belong to its adapter block and disappear on other tabs", async () => {
+  const env = await createAccountApp();
+  env.state.brushSites.push({ site_id: "kame", adapter_type: "kamept", capabilities: { account: true, active_clients: true, examinations: false } });
+  const pending = env.select("kame");
+  env.requests[0].resolve(account("Kame account", {
+    site_details: { kamept: { member_title: "Power User", last_login: "2026-10-02", join_time: "2025-01-01", seeding_points: 678 } },
+    active_clients: [{ agent: "qBittorrent 5", ip: "192.0.2.10", ipv6: "2001:db8::10", port: 51413 }],
+  }));
+  await pending;
+  const profile = env.element("account-profile-details");
+  assert.equal(profile.hidden, false);
+  for (const label of ["用户等级", "最近登录", "加入日期", "做种积分"]) assert.ok(profile.innerHTML.includes(label));
+  assert.match(profile.innerHTML, /678/);
+  assert.match(env.element("account-client-items").innerHTML, /端口.*51413/);
+  assert.match(env.element("account-client-items").innerHTML, /Seedbox 标识.*—/);
+  await env.select("rss");
+  assert.equal(profile.hidden, true);
+  assert.equal(profile.innerHTML, "");
+  for (const label of ["用户等级", "最近登录", "加入日期", "做种积分"]) {
+    assert.ok(!env.element("account-info-values").innerHTML.includes(label));
+  }
 });

@@ -51,10 +51,10 @@ class KamePTTests(unittest.TestCase):
         self.assertEqual(result['uploaded'], 20 * 1024**3)
         self.assertEqual(result['downloaded'], 10 * 1024**3)
         self.assertEqual(result['bonus'], 1234.5)
-        self.assertEqual(result['seeding_points'], 678.9)
+        self.assertEqual(result['site_details']['kamept']['seeding_points'], 678.9)
         self.assertEqual(result['hourly_bonus'], 45.6)
         self.assertEqual((result['uploading'], result['downloading']), (23, 4))
-        self.assertEqual(result['profile_details']['member_title'], 'Power User')
+        self.assertEqual(result['site_details']['kamept']['member_title'], 'Power User')
 
     def test_automatic_uid_discovery_and_missing_statistics_remain_unknown(self):
         driver = self.driver(kamept_user_id='')
@@ -72,6 +72,25 @@ class KamePTTests(unittest.TestCase):
             result = driver.get_account_status()
         self.assertEqual(result['share_rate'], 'inf')
         self.assertEqual((result['uploading'], result['downloading']), (10, 4))
+
+    def test_client_table_maps_addresses_ports_and_deduplicates_identical_rows(self):
+        driver = self.driver()
+        table = '<tr><td class="rowhead">BT客户端</td><td><table><tr><td>Agent</td><td>IPV4</td><td>IPV6</td><td>Port</td></tr>'
+        row = '<tr><td>qBittorrent/5.0</td><td><span class="hidden-text">192.0.2.10</span></td><td><span class="hidden-text">2001:db8::10</span></td><td>51413</td></tr>'
+        table += row * 2 + '<tr><td>Transmission/4</td><td>—</td><td>2001:db8::20</td><td>invalid-123</td></tr>'
+        table += '<tr><td>Invalid</td><td>bad-address</td><td>—</td><td>0</td></tr></table></td></tr>'
+        html = PROFILE + '<table>' + table + '</table>'
+        with patch.object(driver.browser, 'request', return_value=self.response(html)):
+            result = driver.get_account_status()
+        self.assertEqual(len(result['active_clients']), 2)
+        client = result['active_clients'][0]
+        self.assertEqual((client['agent'], client['ip'], client['ipv6'], client['port']),
+                         ('qBittorrent/5.0', '192.0.2.10', '2001:db8::10', 51413))
+        self.assertNotIn('ip_seedbox', client)
+        self.assertIsNone(result['active_clients'][1]['port'])
+        self.assertTrue(SiteRegistry.create({'site_id': 'kame', 'name': 'Kame', 'adapter_type': 'kamept'}).supports_active_clients)
+        self.assertNotIn('profile_details', result)
+        self.assertNotIn('seeding_points', result)
 
     def test_wrong_uid_and_logged_out_pages_never_save_cookie(self):
         for html, expected in [(PROFILE.replace('id=42', 'id=99'), WebAppError),

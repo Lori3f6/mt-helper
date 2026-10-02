@@ -407,7 +407,6 @@ class NexusPHPDriver(SiteDriver):
             "downloaded": parse_size(_labeled(user, {"下载量", "下載量", "downloaded"})),
             "bonus": _number(_labeled(user, {"魔力值", "karma points", "bonus"})),
             "share_rate": None, "uploading": None, "downloading": None,
-            "profile_details": {},
         }
         for key, marker in (("uploaded", "color_uploaded"), ("downloaded", "color_downloaded")):
             if result[key] is None:
@@ -418,13 +417,6 @@ class NexusPHPDriver(SiteDriver):
         result["share_rate"] = "inf" if re.search(r"∞|\binf\b|无限|無限", ratio, re.I) else _number(ratio)
         for key, marker in (("uploading", "arrowup"), ("downloading", "arrowdown")):
             result[key] = _number(_after(info.select_one(f"img.{marker}")))
-        for key, labels in (
-            ("member_title", {"等级", "等級", "class"}),
-            ("last_login", {"最近动向", "最近動向", "last seen"}),
-        ):
-            value = _labeled(user, labels)
-            if value:
-                result["profile_details"][key] = value
         if all(result[key] is None for key in ("uploaded", "downloaded", "bonus")):
             raise SiteStructureChanged("账号统计")
         return result

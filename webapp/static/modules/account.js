@@ -292,22 +292,24 @@ export function renderAccountInfo(data) {
     `<span>UID：${uid ? `<button class="privacy-reveal" type="button" aria-expanded="false" aria-label="显示 UID" title="点击显示 UID"><span class="privacy-hidden-value">${escapeHtml(uid)}</span></button>` : `<strong class="account-value">—</strong>`}</span>`,
     `<span>魔力值：<strong class="account-value">${escapeHtml(formatAccountNumber(data.bonus))}</strong></span>`,
     hourlyBonus,
-    `<span>做种积分：<strong class="account-value">${escapeHtml(formatAccountNumber(data.seeding_points))}</strong></span>`,
+
     `<span>分享率 / 上传 / 下载：<strong class="account-value">${escapeHtml(shareRate)} / <span class="account-transfer"><span class="speed-arrow up" role="img" aria-label="上传">↑</span>${escapeHtml(formatAccountBytes(data.uploaded))}</span> / <span class="account-transfer"><span class="speed-arrow down" role="img" aria-label="下载">↓</span>${escapeHtml(formatAccountBytes(data.downloaded))}</span></strong></span>`,
     `<span>当前活动：<strong class="account-value"><span class="account-transfer"><span class="speed-arrow up" role="img" aria-label="上传">↑</span>${escapeHtml(formatAccountNumber(data.uploading))}</span> / <span class="account-transfer"><span class="speed-arrow down" role="img" aria-label="下载">↓</span>${escapeHtml(formatAccountNumber(data.downloading))}</span></strong></span>`,
   ].filter(Boolean).join("");
 
+  const kameDetails = data.site_details?.kamept;
   const profileLabels = {
     member_title: "用户等级",
     last_login: "最近登录",
     join_time: "加入日期",
+    seeding_points: "做种积分",
   };
-  const details = Object.entries(profileLabels).map(([key, label]) => {
-    const value = data.profile_details?.[key];
+  const details = kameDetails ? Object.entries(profileLabels).map(([key, label]) => {
+    const value = key === "seeding_points" ? formatAccountNumber(kameDetails[key]) : kameDetails[key];
     return `<span>${label}：<strong class="account-value">${escapeHtml(value === undefined || value === null || !String(value).trim() ? "—" : value)}</strong></span>`;
-  });
+  }) : [];
   profileDetails.innerHTML = details.join("");
-  profileDetails.hidden = false;
+  profileDetails.hidden = !kameDetails;
 
   const activeClients = Array.isArray(data.active_clients) ? data.active_clients : [];
   const seedboxDetected = activeClients.some((client) =>
@@ -317,6 +319,7 @@ export function renderAccountInfo(data) {
       const ipv4 = String(client?.ip || "").trim();
       const ipv6 = String(client?.ipv6 || "").trim();
       const seedbox = Boolean(client?.ip_seedbox || client?.ipv6_seedbox);
+      const seedboxKnown = typeof client?.ip_seedbox === "boolean" || typeof client?.ipv6_seedbox === "boolean";
       if (!ipv4 && !ipv6 && !seedbox) return "";
       const agent = String(client?.agent || `客户端 ${index + 1}`).trim();
       const addresses = [
@@ -326,7 +329,8 @@ export function renderAccountInfo(data) {
       return `<div class="account-client-item">
         <span>客户端：<strong class="account-value">${escapeHtml(agent)}</strong></span>
         ${addresses}
-        <span>Seedbox 标识：<strong class="account-value">${seedbox ? "有" : "无"}</strong></span>
+        ${client.port != null ? `<span>端口：<strong class="account-value">${escapeHtml(client.port)}</strong></span>` : ""}
+        <span>Seedbox 标识：<strong class="account-value">${seedbox ? "有" : seedboxKnown ? "无" : "—"}</strong></span>
       </div>`;
     })
     .filter(Boolean);

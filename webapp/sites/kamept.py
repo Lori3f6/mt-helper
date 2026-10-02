@@ -1,6 +1,7 @@
 """KamePT's NexusPHP profile and session conventions."""
 from __future__ import annotations
 
+import ipaddress
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
@@ -41,7 +42,7 @@ class KamePTDriver(NexusPHPDriver):
             count = _number(_labeled(doc, labels))
             if count is not None:
                 result[key] = count
-        result['seeding_points'] = _number(_labeled(doc, {'做种积分', '做種積分'}))
+        details = {'seeding_points': _number(_labeled(doc, {'做种积分', '做種積分'}))}
         hourly_cell = self.profile_cell(doc, '时魔')
         result['hourly_bonus'] = None
         if hourly_cell is not None:
@@ -52,12 +53,16 @@ class KamePTDriver(NexusPHPDriver):
                 cells = rows[1].find_all(['td', 'th'], recursive=False)
                 if '合计' in headers and headers.index('合计') < len(cells):
                     result['hourly_bonus'] = _number(cells[headers.index('合计')].get_text(' ', strip=True))
-        details = result['profile_details']
         level = self.profile_cell(doc, '等级')
         image = level.find('img') if level else None
         if image:
             details['member_title'] = str(image.get('title') or image.get('alt') or '')
         details['join_time'] = _labeled(doc, {'加入日期', 'join date'}) or None
+        details['last_login'] = _labeled(doc, {'最近动向', '最近動向', 'last seen'}) or None
+        result['site_details'] = {'kamept': details}
+        clients = self.parse_active_clients(doc)
+        if clients is not None:
+            result['active_clients'] = clients
         return result
 
     @staticmethod
@@ -65,6 +70,48 @@ class KamePTDriver(NexusPHPDriver):
         node = next((node for node in doc.select('td.rowhead')
                      if node.get_text(' ', strip=True).strip(' :：') == label), None)
         return node.find_next_sibling('td') if node else None
+
+    @classmethod
+    def parse_active_clients(cls, doc) -> list[dict[str, Any]] | None:
+        cell = cls.profile_cell(doc, 'BT客户端')
+        if cell is None:
+            return None
+        table = cell.find('table')
+        if table is None:
+            return [] if cell.get_text(' ', strip=True) in {'', '-', '—', '无', '暂无'} else None
+        rows = [row for row in table.find_all('tr') if row.find_parent('table') is table]
+        if not rows:
+            return []
+        headers = [node.get_text(' ', strip=True).strip().casefold()
+                   for node in rows[0].find_all(['td', 'th'], recursive=False)]
+        required = {'agent', 'ipv4', 'ipv6', 'port'}
+        if not required.issubset(headers):
+            return None
+        indices = {name: headers.index(name) for name in required}
+        clients, seen = [], set()
+        for row in rows[1:]:
+            cells = row.find_all(['td', 'th'], recursive=False)
+            if len(cells) <= max(indices.values()):
+                continue
+            values = {name: cells[index].get_text(' ', strip=True) for name, index in indices.items()}
+            addresses = {}
+            for field, version in (('ipv4', 4), ('ipv6', 6)):
+                try:
+                    address = ipaddress.ip_address(values[field])
+                    addresses['ip' if version == 4 else 'ipv6'] = str(address) if address.version == version else ''
+                except ValueError:
+                    addresses['ip' if version == 4 else 'ipv6'] = ''
+            if not any(addresses.values()):
+                continue
+            raw_port = values['port']
+            port = int(raw_port) if raw_port.isascii() and raw_port.isdigit() else None
+            port = port if port is not None and 1 <= port <= 65535 else None
+            identity = (values['agent'], addresses['ip'], addresses['ipv6'], port)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            clients.append({'agent': values['agent'], **addresses, 'port': port})
+        return clients
 
     def test_connection(self) -> dict[str, Any]:
         account = self.get_account_status()
@@ -74,6 +121,7 @@ class KamePTDriver(NexusPHPDriver):
 @dataclass(frozen=True)
 class KamePTPolicy(NexusPHPPolicy):
     adapter_type: str = 'kamept'
+    supports_active_clients: bool = True
 
     def account_cache_key(self, values: dict[str, Any]) -> tuple[str, ...]:
         return (*super().account_cache_key(values), str(values.get('kamept_user_id') or ''))

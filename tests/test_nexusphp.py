@@ -179,6 +179,9 @@ class NexusPHPTests(unittest.TestCase):
         self.assertEqual(result["bonus"], 345.5)
         self.assertEqual(result["uploading"], 4)
         self.assertEqual(result["downloading"], 2)
+        self.assertNotIn("profile_details", result)
+        self.assertNotIn("site_details", result)
+        self.assertNotIn("seeding_points", result)
 
     def test_external_links_cannot_receive_site_cookies(self):
         with self.assertRaises(WebAppError):
