@@ -98,6 +98,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             if route == "/api/settings":
                 self._send_json(self.backend.public_settings())
                 return
+            if route == "/api/sites":
+                self._send_json(self.backend.sites())
+                return
             if route == "/api/settings/secrets":
                 name = parse_qs(parsed.query).get("name", [""])[0]
                 self._send_json(self.backend.setting_secret(name))

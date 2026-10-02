@@ -10,20 +10,25 @@ from typing import Any
 
 from ..cancellation import BrushStopped, CancellationToken
 from ..diagnostics import exception_diagnostics
-from ..drivers import MTeamClient, QBitClient
+from ..drivers import QBitClient, SiteDriver
 from ..errors import WebAppError
 from ..settings_schema import is_qbit_configured
+from ..sites import MTEAM_SITE
+from ..sites.base import SitePolicy
 from .rss import utc_now
 
 
 class BrushRuntime:
     """Shared cancellation and progress state, independent of scheduling."""
 
-    def __init__(self, settings, state, qbit_factory, site_factory):
+    def __init__(
+        self, settings, state, qbit_factory, site_factory, *, site_policy: SitePolicy = MTEAM_SITE
+    ):
         self.settings = settings
         self.state = state
         self.qbit_factory = qbit_factory
         self.site_factory = site_factory
+        self.site_policy = site_policy
         # reconcile 会对比「当前 qBittorrent 任务列表」和数据库记录，删掉对不上的那
         # 些。两个线程各拿一份快照去调它，就会用旧快照删掉对方刚写入的记录，所以统一
         # 串行化。
@@ -98,17 +103,14 @@ class BrushRuntime:
     def _qbit_client(self, values: dict[str, Any]) -> QBitClient:
         return self.qbit_factory(values, self._current_http_cancellation())
 
-    def _mteam_client(self, values: dict[str, Any]) -> MTeamClient:
+    def _site_client(self, values: dict[str, Any]) -> SiteDriver:
         return self.site_factory(values, self._current_http_cancellation())
 
-    @staticmethod
-    def missing_required_configuration(values: dict[str, Any]) -> list[str]:
-        required = [
-            ("mt_host", "M-Team API 地址"),
-            ("mt_api_key", "M-Team API key"),
-            ("mt_rss_url_brush", "刷流 RSS 地址"),
-        ]
-        missing = [label for key, label in required if not str(values.get(key, "")).strip()]
+    def _mteam_client(self, values: dict[str, Any]) -> SiteDriver:
+        return self._site_client(values)
+
+    def missing_required_configuration(self, values: dict[str, Any]) -> list[str]:
+        missing = self.site_policy.missing_brush_configuration(values)
         if not is_qbit_configured(values):
             missing.insert(0, "qBittorrent WebUI 地址")
         return missing
@@ -160,6 +162,8 @@ class BrushRuntime:
         scheduler_ready = enabled and self._configuration_complete(values)
         result.update(
             {
+                "site_id": self.site_policy.site_id,
+                "site_name": self.site_policy.label,
                 "enabled": enabled,
                 "interval_seconds": int(values.get("brush_interval_seconds", 120)),
                 "tracked_count": self.state.count(),
@@ -183,9 +187,8 @@ class BrushRuntime:
             progress_activity=activity,
         )
 
-    @staticmethod
-    def _configuration_complete(values: dict[str, Any]) -> bool:
-        return not BrushRuntime.missing_required_configuration(values)
+    def _configuration_complete(self, values: dict[str, Any]) -> bool:
+        return not self.missing_required_configuration(values)
 
     def _set_next_brush_at(self, deadline: float | None) -> None:
         with self._status_lock:

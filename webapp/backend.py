@@ -29,6 +29,7 @@ from .magic import MagicService
 from .notifications import BARK_NOTIFICATION_RULES, BarkNotifier, send_bark_rule_notification
 from .reannounce import ReannounceService
 from .seedbox import SeedboxGuard
+from .sites import MTEAM_SITE, SiteRegistry
 from .settings import SettingsStore
 from .settings_schema import ACCOUNT_CACHE_INTERVAL_SECONDS as ACCOUNT_CACHE_INTERVAL_SECONDS
 from .settings_schema import ACCOUNT_INFO_RETRY_COUNT as ACCOUNT_INFO_RETRY_COUNT
@@ -75,15 +76,21 @@ class WebBackend:
         self, settings: SettingsStore | None = None, *, database: Database | None = None
     ) -> None:
         self.settings = settings or SettingsStore()
+        self.site_policy = SiteRegistry.get(MTEAM_SITE.site_id)
         self._settings_update_lock = threading.RLock()
         self._startup_cache_prepared = False
         self.database = database or Database(resolve_database_path(self.settings.path))
         self.message_store = MessageStore(self.database)
-        self.brush = BrushService(self.settings, state=BrushStateStore(database=self.database))
+        self.brush = BrushService(
+            self.settings,
+            state=BrushStateStore(database=self.database, site_id=self.site_policy.site_id),
+            site_policy=self.site_policy,
+        )
         self.magic = MagicService(
             self.settings,
             message_store=self.message_store,
             state=MagicStateStore(database=self.database),
+            site_policy=self.site_policy,
         )
         self.history_retention = HistoryRetentionService(
             self.settings, self.brush.state, self.magic.state
@@ -100,6 +107,7 @@ class WebBackend:
             self.seedbox,
             self.notifier,
             self.magic.state.latest_snapshot,
+            site_policy=self.site_policy,
         )
         self.tasks = TaskService(
             self.settings,
@@ -138,6 +146,29 @@ class WebBackend:
 
     def public_settings(self) -> dict[str, Any]:
         return self.settings.public()
+
+    def sites(self) -> dict[str, Any]:
+        values = self.settings.load()
+        site = self.site_policy
+        global_limit = float(values.get("common_brush_max_space_gb", 0) or 0)
+        site_limit = float(values.get("brush_max_space_gb", 0) or 0)
+        finite_limits = [limit for limit in (global_limit, site_limit) if limit > 0]
+        return {
+            "items": [{
+                "site_id": site.site_id,
+                "name": site.label,
+                "adapter_type": site.adapter_type,
+                "configured": site.account_configured(values),
+                "capabilities": {
+                    "examinations": site.supports_examinations,
+                    "magic": site.supports_magic,
+                    "active_clients": site.supports_active_clients,
+                },
+                "brush_space_limit_gb": site_limit,
+            }],
+            "global_brush_space_limit_gb": global_limit,
+            "effective_brush_space_limit_gb": min(finite_limits) if finite_limits else 0,
+        }
 
     def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._settings_update_lock:
@@ -187,7 +218,8 @@ class WebBackend:
 
     def _site_driver(self, values: dict[str, Any] | None = None, *, cancellation=None):
         return SiteFactory.create(
-            values or self.settings.load(), "mteams", cancellation=cancellation
+            values or self.settings.load(), self.site_policy.adapter_type,
+            cancellation=cancellation,
         )
 
     def brush_status(self) -> dict[str, Any]:

@@ -82,6 +82,7 @@ from .magic_score import target_a_for_final_bonus as target_a_for_final_bonus
 from .magic_score import torrent_contribution as torrent_contribution
 from .settings_schema import DEFAULT_BRUSH_DATABASE_PATH as DEFAULT_BRUSH_DATABASE_PATH
 from .settings_schema import is_qbit_configured, resolve_database_path
+from .sites import MTEAM_SITE
 from .storage.magic import MagicStateStore
 from .workers import worker_thread
 
@@ -95,8 +96,10 @@ class MagicService:
         message_store: Any | None = None,
         *,
         state: MagicStateStore | None = None,
+        site_policy=MTEAM_SITE,
     ) -> None:
         self.settings = settings
+        self.site_policy = site_policy
         self.message_store = message_store
         self.state = state or MagicStateStore(
             resolve_database_path(getattr(settings, "path", None))
@@ -109,8 +112,9 @@ class MagicService:
             message_store,
             lambda values: QBitClient(values, cancellation=self.runtime.cancellation),
             lambda values: MagicDriverFactory.create(
-                values, "mteams", cancellation=self.runtime.cancellation
+                values, self.site_policy.adapter_type, cancellation=self.runtime.cancellation
             ),
+            site_id=self.site_policy.site_id,
         )
         self.budget = MagicBudget(self.runtime)
         self.site = MagicSite(self.runtime)
@@ -164,6 +168,7 @@ class MagicService:
                     severity="info",
                     title="刷魔服务状态",
                     message="刷魔已启用" if enabled else "刷魔已停止",
+                    site_id=self.site_policy.site_id,
                 )
             except Exception:
                 pass  # A notification write must not prevent service control.
@@ -179,6 +184,7 @@ class MagicService:
             result = dict(self.runtime._status)
         result.update(
             {
+                "site_id": self.site_policy.site_id,
                 "enabled": bool(values.get("magic_enabled", False)),
                 "controller_state": self.runtime._controller_state,
                 "tracked_count": self.state.count(),

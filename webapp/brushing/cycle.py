@@ -11,16 +11,15 @@ from typing import Any
 
 from ..cancellation import BrushStopped
 from ..diagnostics import exception_diagnostics
-from ..drivers import MTeamClient, find_added_task
+from ..drivers import find_added_task
 from ..drivers.http_audit import request_scope
 from ..errors import ApiError, WebAppError
 from ..formatting import format_bytes, format_discount, make_torrent_name
 from ..settings_schema import is_qbit_configured
-from .constants import DETAIL_RETRY_COUNT, FREE_DISCOUNTS, ID_IN_NAME, SHANGHAI_TIMEZONE
+from .constants import DETAIL_RETRY_COUNT, ID_IN_NAME, SHANGHAI_TIMEZONE
 from .policy import BrushPolicy
 from .report import BrushCycleReport
 from .retention import BrushRetention
-from .rss import parse_datetime
 from .runtime import BrushRuntime
 from .task_details import task_brief
 
@@ -83,11 +82,7 @@ class BrushCycle:
         self.runtime._check_stopped()
         self.runtime._set_progress(3, "校验刷流配置")
         values = self.settings.load()
-        required = {
-            "mt_api_key": "M-Team API key",
-            "mt_rss_url_brush": "刷流 RSS 地址",
-        }
-        missing = [label for key, label in required.items() if not str(values.get(key, "")).strip()]
+        missing = self.runtime.site_policy.missing_brush_configuration(values)
         if not is_qbit_configured(values):
             missing.insert(0, "qBittorrent WebUI 地址")
         if missing:
@@ -206,9 +201,9 @@ class BrushCycle:
             for torrent_id, task in queued_tasks.items()
         }
 
-        self.runtime._set_progress(28, "读取 M-Team RSS")
-        mt = self.runtime._mteam_client(values)
-        rss_url = str(values["mt_rss_url_brush"]).strip()
+        self.runtime._set_progress(28, f"读取 {self.runtime.site_policy.label} RSS")
+        mt = self.runtime._site_client(values)
+        rss_url = self.runtime.site_policy.brush_rss_url(values)
         cache_day = None
 
         def prepare_candidate_cache() -> datetime:
@@ -244,11 +239,6 @@ class BrushCycle:
         min_size_bytes = int(min_size * 1024**3)
         max_size_bytes = int(max_size * 1024**3)
         publish_before = int(values.get("brush_seed_publish_before_hours", 24)) * 3600
-        free_time_hours = int(
-            values.get("common_free_remaining_hours", values.get("brush_seed_free_time_hours", 8))
-            or 0
-        )
-        ratio_limit = float(values.get("brush_downloaders_to_seeders_ratio", 1.0))
         rejection_cache_minutes = int(values.get("brush_candidate_reject_cache_minutes", 480) or 0)
         rejection_cache_enabled = bool(values.get("brush_rss_cache_enabled", True))
         cache_condition_settings = {
@@ -496,55 +486,14 @@ class BrushCycle:
 
             self.runtime._check_stopped()
             now = prepare_candidate_cache()
-            status = details.get("status") if isinstance(details.get("status"), dict) else {}
-            name = str(details.get("name") or details.get("smallDescr") or "未知名称")
-            size = int(details.get("size") or 0)
-            discount = str(status.get("discount") or details.get("discount") or "").upper()
-            seeders = int(status.get("seeders", details.get("seeders", 0)) or 0)
-            leechers = int(status.get("leechers", details.get("leechers", 0)) or 0)
-            reasons: list[str] = []
-            cacheable_reasons: list[tuple[str, str]] = []
-            size_reason = BrushPolicy._candidate_size_reason(size, min_size_bytes, max_size_bytes)
-            if size_reason:
-                reasons.append(size_reason)
-                if size > 0:
-                    cacheable_reasons.append(("size", size_reason))
-            if discount not in FREE_DISCOUNTS:
-                reasons.append("非免费")
-                cacheable_reasons.append(("free_status", "非免费"))
-            free_end = parse_datetime(status.get("discountEndTime"))
-            if free_end and free_end <= now:
-                free_time_reason = (
-                    f"免费期已结束（{free_end.astimezone(SHANGHAI_TIMEZONE):%m-%d %H:%M} GMT+8）"
-                )
-                reasons.append(free_time_reason)
-                cacheable_reasons.append(("free_time", free_time_reason))
-            elif free_end and (free_end - now).total_seconds() < free_time_hours * 3600:
-                remaining_hours = max(0, (free_end - now).total_seconds() / 3600)
-                free_time_reason = (
-                    f"剩余免费时间不足（{remaining_hours:.2f} 小时 < {free_time_hours:g} 小时）"
-                )
-                reasons.append(free_time_reason)
-                cacheable_reasons.append(("free_time", free_time_reason))
-            swarm_reason = f"{seeders} 做种 / {leechers} 下载"
-            if seeders > 0:
-                # With no downloaders the download-to-seeder ratio is unbounded,
-                # so it must pass the minimum ratio check instead of being cached.
-                ratio = float("inf") if leechers == 0 else leechers / seeders
-                if ratio < ratio_limit:
-                    ratio_reason = (
-                        f"下载比例不足（{swarm_reason}；下载/做种 {ratio:.3f} < {ratio_limit:g}）"
-                    )
-                    reasons.append(ratio_reason)
-                    cacheable_reasons.append(("download_ratio", ratio_reason))
-                ratio_display = "∞" if leechers == 0 else f"{ratio:.3f}"
-                swarm_reason += f"，下载/做种 {ratio_display}（要求 ≥ {ratio_limit:g}）"
-            else:
-                swarm_reason += "，零做种免检下载比例"
+            candidate = self.runtime.site_policy.normalize_candidate(torrent_id, details)
+            decision = self.runtime.site_policy.evaluate_candidate(candidate, values, now)
+            name, size, discount = candidate.name, candidate.size_bytes, candidate.discount
+            free_end = decision.discount_end
 
-            if reasons:
-                reason_text = "、".join(reasons)
-                cache_candidate_rejection(torrent_id, cacheable_reasons)
+            if decision.reasons:
+                reason_text = "、".join(decision.reasons)
+                cache_candidate_rejection(torrent_id, list(decision.cacheable_reasons))
                 set_candidate_progress(
                     item_index,
                     name,
@@ -559,10 +508,7 @@ class BrushCycle:
             if space_reason:
                 set_candidate_progress(item_index, name, f"不符合：{space_reason}")
                 continue
-            qualification_reason = (
-                f"{format_discount(discount)}，大小 {format_bytes(size)}；"
-                f"{swarm_reason}，已通过筛选条件"
-            )
+            qualification_reason = decision.summary
             set_candidate_progress(
                 item_index,
                 name,
@@ -699,7 +645,7 @@ class BrushCycle:
 
     @staticmethod
     def _download_torrent(
-        mt: MTeamClient,
+        mt: Any,
         url: str,
         target_dir: Path,
         name: str,

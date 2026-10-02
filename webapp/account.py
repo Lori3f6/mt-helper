@@ -12,8 +12,9 @@ from .settings_schema import (
     ACCOUNT_CACHE_INTERVAL_SECONDS,
     ACCOUNT_INFO_RETRY_COUNT,
     ACCOUNT_INFO_RETRY_DELAY_SECONDS,
-    is_mt_configured,
 )
+from .sites import MTEAM_SITE
+from .sites.base import SitePolicy
 from .workers import worker_thread
 
 
@@ -22,10 +23,14 @@ class AccountRefreshStopped(OperationCancelled):
 
 
 class AccountService:
-    def __init__(self, settings, site_driver, record_message, guard, notifier, snapshot_provider):
+    def __init__(
+        self, settings, site_driver, record_message, guard, notifier, snapshot_provider,
+        *, site_policy: SitePolicy = MTEAM_SITE,
+    ):
         self.cancellation = CancellationToken()
         self.settings = settings
         self._site_driver = site_driver
+        self.site_policy = site_policy
         self.record_message = record_message
         self.guard = guard
         self.evaluate = guard.evaluate
@@ -36,11 +41,11 @@ class AccountService:
         self._account_refresh_stop = threading.Event()
         self._account_refresh_thread: threading.Thread | None = None
         self._account_cache: dict[str, Any] | None = None
-        self._account_cache_key: tuple[str, str] | None = None
+        self._account_cache_key: tuple[str, ...] | None = None
         self._account_cache_updated_at = 0.0
         self._account_cache_attempted_at = 0.0
         self._account_cache_error: str | None = None
-        self._account_cache_error_key: tuple[str, str] | None = None
+        self._account_cache_error_key: tuple[str, ...] | None = None
 
     def start(self) -> None:
         if self._account_refresh_thread and self._account_refresh_thread.is_alive():
@@ -48,7 +53,8 @@ class AccountService:
         self.cancellation = CancellationToken()
         self._account_refresh_stop.clear()
         self._account_refresh_thread = worker_thread(
-            "mteam-account-cache", self._refresh_account_info_loop, self._account_refresh_stop
+            f"{self.site_policy.site_id}-account-cache", self._refresh_account_info_loop,
+            self._account_refresh_stop
         )
         self._account_refresh_thread.start()
 
@@ -58,10 +64,9 @@ class AccountService:
         if self._account_refresh_thread and self._account_refresh_thread.is_alive():
             self._account_refresh_thread.join(timeout=2)
 
-    @staticmethod
-    def _account_settings_key(values: dict[str, Any]) -> tuple[str, str]:
+    def _account_settings_key(self, values: dict[str, Any]) -> tuple[str, ...]:
         # Keep the API key only in memory; it is never sent to the browser.
-        return str(values.get("mt_host", "")), str(values.get("mt_api_key", ""))
+        return self.site_policy.account_cache_key(values)
 
     @staticmethod
     def _empty_account_info(hourly: Any = 0.0) -> dict[str, Any]:
@@ -100,13 +105,14 @@ class AccountService:
         if should_log:
             try:
                 self.record_message(
-                    source="M-Team 账号信息",
+                    source=f"{self.site_policy.label} 账号信息",
                     event_type="account_refresh_failed",
                     severity="error",
                     title="账号信息刷新失败",
                     message=message,
                     error_type=type(exc).__name__,
-                    payload={"account_cache": True},
+                    payload={"account_cache": True, "site_id": self.site_policy.site_id},
+                    site_id=self.site_policy.site_id,
                 )
             except Exception:
                 pass
@@ -126,7 +132,7 @@ class AccountService:
                 ):
                     return dict(self._account_cache)
                 self._account_cache_attempted_at = time.monotonic()
-            if not is_mt_configured(values):
+            if not self.site_policy.account_configured(values):
                 result = self._empty_account_info()
             else:
                 site = None
@@ -187,15 +193,18 @@ class AccountService:
 
         snapshot = self._snapshot_provider() or {}
         info = dict(cached if cached is not None else self._empty_account_info())
+        info["site_id"] = self.site_policy.site_id
+        info["site_name"] = self.site_policy.label
         if snapshot.get("site_final_bs") is not None:
             info["hourly_bonus"] = snapshot.get("site_final_bs")
         return info
 
     def active_examinations(self) -> dict[str, Any]:
         values = self.settings.load()
-        if not is_mt_configured(values):
+        if not self.site_policy.account_configured(values):
             return {"items": []}
         return {
+            "site_id": self.site_policy.site_id,
             "items": self._site_driver(
                 values, cancellation=self.cancellation
             ).get_active_examinations()

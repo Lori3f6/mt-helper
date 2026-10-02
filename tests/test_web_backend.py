@@ -472,7 +472,7 @@ class WebBackendTests(unittest.TestCase):
                 mt.session.request.return_value = (200, "rss")
                 with patch("webapp.brush.QBitClient", return_value=qbit), \
                     patch("webapp.brush.MTeamClient", return_value=mt), \
-                    patch("webapp.brush.parse_rss_items", return_value=[]):
+                    patch("webapp.sites.mteam_rss.parse_rss_items", return_value=[]):
                     passed = service._execute_cycle()
 
                 self.assertEqual(passed["message"], "RSS 中没有可处理的种子")
@@ -482,7 +482,7 @@ class WebBackendTests(unittest.TestCase):
                 else:
                     os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
 
-    def test_brush_creation_prioritizes_two_x_free(self) -> None:
+    def test_brush_creation_follows_rss_order(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
             os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
@@ -532,13 +532,13 @@ class WebBackendTests(unittest.TestCase):
 
                 with patch("webapp.brush.QBitClient", return_value=qbit), \
                     patch("webapp.brush.MTeamClient", return_value=mt), \
-                    patch("webapp.brush.parse_rss_items", return_value=rss_items), \
+                    patch("webapp.sites.mteam_rss.parse_rss_items", return_value=rss_items), \
                     patch.object(service.cycle, "_download_torrent", return_value=Path(directory) / "test.torrent"):
                     result = service._execute_cycle()
 
                 self.assertEqual(result["added"], 2)
                 added_names = [call.args[3] for call in qbit.add_torrent_file.call_args_list]
-                self.assertEqual(added_names, ["[2][刷流][Two-X]", "[1][刷流][Free]"])
+                self.assertEqual(added_names, ["[1][刷流][Free]", "[2][刷流][Two-X]"])
                 self.assertEqual(mt.detail.call_args_list[0].args[0], "1")
                 self.assertEqual(mt.detail.call_args_list[1].args[0], "2")
             finally:
@@ -656,7 +656,7 @@ class WebBackendTests(unittest.TestCase):
             "num_complete": 100, "num_incomplete": 1,
         }
         reason = BrushService._retention_reason(crowded, {"added_at": ""}, [], values, now)
-        self.assertIn("下载人数/做种人数", reason)
+        self.assertIn("Tracker 下载 1 人 / 做种 100 人", reason)
 
         # swarm 数据还没回报：不删。
         unknown = {"progress": 1.0, "state": "uploading", "num_seeds": 1, "num_leechs": 5}

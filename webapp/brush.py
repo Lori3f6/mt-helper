@@ -33,7 +33,7 @@ from .brushing.rss import parse_rss_items, utc_now
 from .brushing.runtime import BrushRuntime
 from .cancellation import BrushStopped, CancellationToken
 from .diagnostics import exception_diagnostics
-from .drivers import MTeamClient, QBitClient
+from .drivers import MTeamClient, QBitClient, SiteFactory
 from .drivers import find_added_task as find_added_task
 from .errors import ApiError, WebAppError
 from .formatting import format_bytes as format_bytes
@@ -42,6 +42,8 @@ from .formatting import make_torrent_name as make_torrent_name
 from .settings import SettingsStore
 from .settings_schema import DEFAULT_BRUSH_DATABASE_PATH as DEFAULT_BRUSH_DATABASE_PATH
 from .settings_schema import is_qbit_configured, resolve_database_path
+from .sites import MTEAM_SITE
+from .sites.base import SitePolicy
 from .storage.brush import BrushStateStore
 from .workers import worker_thread
 
@@ -49,20 +51,38 @@ from .workers import worker_thread
 class BrushService:
     """Brush scheduling and service control; workers have explicit dependencies."""
 
-    def __init__(self, settings: SettingsStore, *, state: BrushStateStore | None = None) -> None:
+    def __init__(
+        self,
+        settings: SettingsStore,
+        *,
+        state: BrushStateStore | None = None,
+        site_policy: SitePolicy = MTEAM_SITE,
+        site_client_factory=None,
+    ) -> None:
         self.settings = settings
+        self.site_policy = site_policy
         self.state = state or BrushStateStore(
             resolve_database_path(getattr(settings, "path", None))
         )
+        if site_client_factory is None:
+            if site_policy is MTEAM_SITE:
+                site_client_factory = (
+                    lambda values, cancellation: MTeamClient(values, cancellation=cancellation)
+                )
+            else:
+                site_client_factory = lambda values, cancellation: SiteFactory.create(
+                    values, site_policy.adapter_type, cancellation=cancellation
+                )
         self.runtime = BrushRuntime(
             settings,
             self.state,
             lambda values, cancellation: QBitClient(values, cancellation=cancellation),
-            lambda values, cancellation: MTeamClient(values, cancellation=cancellation),
+            site_client_factory,
+            site_policy=site_policy,
         )
         self.retention = BrushRetention(self.runtime)
-        self.cycle = BrushCycle(self.runtime, self.retention, lambda xml: parse_rss_items(xml))
-        self.discounts = DiscountRefresh(self.runtime)
+        self.cycle = BrushCycle(self.runtime, self.retention, site_policy.parse_brush_rss)
+        self.discounts = site_policy.create_discount_refresh(self.runtime)
         self._run_lock = threading.Lock()
         self._retention_lock = threading.Lock()
         self._stop = self.runtime._stop
@@ -338,7 +358,7 @@ class BrushService:
         while not self._stop.is_set():
             values = self.settings.load()
             qbit_ok = is_qbit_configured(values)
-            mt_ok = bool(str(values.get("mt_api_key", "")).strip())
+            mt_ok = self.site_policy.account_configured(values)
             config_complete = qbit_ok and mt_ok
 
             if not config_complete:
@@ -495,7 +515,8 @@ class BrushService:
     def _mteam_client(self, values: dict[str, Any]) -> MTeamClient:
         return self.runtime._mteam_client(values)
 
-    missing_required_configuration = staticmethod(BrushRuntime.missing_required_configuration)
+    def missing_required_configuration(self, values: dict[str, Any]) -> list[str]:
+        return self.runtime.missing_required_configuration(values)
 
     def _qbit_connection_failure(self, exc: Exception, context: str) -> WebAppError:
         return self.runtime._qbit_connection_failure(exc, context)
@@ -571,10 +592,12 @@ class BrushService:
     _add_response_ok = staticmethod(BrushCycle._add_response_ok)
 
     def _run_discount_refresh(self) -> None:
-        return self.discounts._run_discount_refresh()
+        if self.discounts is not None:
+            return self.discounts._run_discount_refresh()
 
     def _run_discount_refresh_inner(self) -> None:
-        return self.discounts._run_discount_refresh_inner()
+        if self.discounts is not None:
+            return self.discounts._run_discount_refresh_inner()
 
     _is_torrent_not_found_error = staticmethod(DiscountRefresh._is_torrent_not_found_error)
 

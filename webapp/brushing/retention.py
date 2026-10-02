@@ -137,7 +137,9 @@ class BrushRetention:
                 ):
                     reason = "Tracker 报告 Not registered"
             if not reason:
-                reason = BrushPolicy._retention_reason(task, record, history, values, now)
+                reason = BrushPolicy._retention_reason(
+                    task, record, history, values, now, self.runtime.site_policy
+                )
             if not reason:
                 continue
             is_score_delete = reason.startswith(SCORE_REASON_PREFIX)
