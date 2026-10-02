@@ -98,7 +98,11 @@ class BrushService:
             return
         self._stop.clear()
         self._cycle_stop.clear()
-        self._thread = worker_thread("web-brush", self._run_loop, self._stop)
+        worker_name = (
+            "web-brush" if self.site_policy.site_id == MTEAM_SITE.site_id
+            else f"web-brush-{self.site_policy.site_id}"
+        )
+        self._thread = worker_thread(worker_name, self._run_loop, self._stop)
         self._retention_thread = (
             worker_thread(f"{self.site_policy.site_id}-retention", self._retention_loop, self._stop)
             if self.site_policy.supports_retention else None
