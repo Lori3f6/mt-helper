@@ -765,7 +765,28 @@ dialog.delete-task-dialog { width: min(520px, calc(100vw - 32px)); }
 
 .settings-status.warning { color: var(--warning-text); }
 .settings-form [aria-invalid="true"] { border-color: var(--danger); }
-.settings-form .form-actions { position: sticky; bottom: 0; z-index: 3; padding: 12px 0; background: var(--surface); border-top: 1px solid var(--border); }
+.settings-form .form-actions {
+  position: sticky;
+  bottom: 12px;
+  z-index: 3;
+  min-height: 72px;
+  margin: 24px 0 12px;
+  padding: 14px 20px;
+  flex-wrap: wrap;
+  background: var(--topbar-glass);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, .04);
+}
+.settings-form .form-actions .settings-status { flex: 1; min-width: 120px; }
+.settings-form [data-settings-save] { background: var(--primary); border-color: var(--primary); color: var(--surface); }
+.site-disabled-label { margin-left: 6px; padding: 2px 6px; border-radius: 4px; background: var(--surface-muted); color: var(--muted); font-size: 11px; }
+.brush-site-card[data-activity="stopped"] .brush-site-name { color: var(--muted); }
+@media (max-width: 600px) {
+  .settings-form .form-actions { bottom: 8px; margin: 16px 0 8px; padding: 12px 14px; gap: 10px; }
+}
 [data-autosave-feedback][hidden], [data-autosave-retry][hidden] { display: none; }
 [data-auth-enabled][hidden], #auth-passkey-help[hidden], #auth-passkey-controls[hidden] { display: none; }
 .cycle-report-summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }

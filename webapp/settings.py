@@ -165,7 +165,7 @@ class SettingsStore:
             previous = {}
             for site_id in site_ids:
                 site = values["site_configs"].get(site_id)
-                if site is None:
+                if site is None or site.get("deleted", False):
                     raise WebAppError("站点不存在", 404)
                 key = "brush_enabled" if site["adapter_type"] == "mteams" else "enabled"
                 previous[site_id] = bool(site["settings"].get(key, False))
@@ -294,6 +294,11 @@ class SettingsStore:
         ):
             raise WebAppError("刷魔最小种子大小不能大于最大种子大小")
 
+        if values["site_configs"]["mteam-default"].get("deleted"):
+            values["brush_enabled"] = False
+            values["magic_enabled"] = False
+            for key in ("mt_api_key", "bark_api_key", "mt_rss_url_brush", "mt_rss_url_movie"):
+                values[key] = ""
         if values != previous or not self.path.is_file():
             values["site_configs"]["mteam-default"]["settings"] = {
                 key: values[key] for key in MTEAM_SITE_SETTING_KEYS
@@ -304,7 +309,7 @@ class SettingsStore:
     def site_configs(self, *, include_secrets: bool = False) -> list[dict[str, Any]]:
         sites = self.load()["site_configs"]
         return [copy.deepcopy(site) if include_secrets else self._public_site(site)
-                for site in sites.values()]
+                for site in sites.values() if not site.get("deleted", False)]
 
     def create_site(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
@@ -315,7 +320,7 @@ class SettingsStore:
                 raise WebAppError("站点类型只支持 NexusPHP、M-Team 或通用 RSS")
             name = self._site_name(payload.get("name"))
             values = self.load()
-            if any(site.get("name", "").casefold() == name.casefold()
+            if any(not site.get("deleted", False) and site.get("name", "").casefold() == name.casefold()
                    for site in values["site_configs"].values()):
                 raise WebAppError("站点名称已存在")
             site_id = f"site-{uuid4().hex[:12]}"
@@ -344,11 +349,30 @@ class SettingsStore:
             self._save(values)
             return self._public_site(values["site_configs"][site_id])
 
+    def delete_site(self, site_id: str) -> None:
+        with self._lock:
+            values = self.load()
+            site = values["site_configs"].get(site_id)
+            if site is None or site.get("deleted", False):
+                raise WebAppError("站点不存在", 404)
+            # Keep identity for task ownership and historical databases, but
+            # remove credentials and all connection settings.
+            site["deleted"] = True
+            site["settings"] = {}
+            if site_id == "mteam-default":
+                site["settings"] = {key: DEFAULT_SETTINGS[key] for key in MTEAM_SITE_SETTING_KEYS}
+                for key in ("mt_api_key", "bark_api_key", "mt_rss_url_brush", "mt_rss_url_movie"):
+                    site["settings"][key] = ""
+                site["settings"].update(brush_enabled=False, magic_enabled=False)
+                values.update(site["settings"])
+                values["magic_enabled"] = False
+            self._save(values)
+
     def update_site(self, site_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             values = self.load()
             site = values["site_configs"].get(site_id)
-            if not isinstance(site, dict):
+            if not isinstance(site, dict) or site.get("deleted", False):
                 raise WebAppError("站点不存在", 404)
             if not isinstance(payload, dict):
                 raise WebAppError("站点内容必须是 JSON 对象")
@@ -398,7 +422,7 @@ class SettingsStore:
             raise WebAppError("每个站点须使用一个独立的 qBittorrent 标签")
         tags = {value.strip() for value in tag.split(",") if value.strip()}
         for other_id, other in sites.items():
-            if other_id == site_id:
+            if other_id == site_id or other.get("deleted", False):
                 continue
             other_settings = other.get("settings", {})
             other_tag = str(other_settings.get("qbit_tag") if other.get("adapter_type") != "mteams"

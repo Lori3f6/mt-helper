@@ -185,7 +185,8 @@ class TaskService:
                 torrent_hash = str(row.get("qbit_hash", "")).lower()
                 if torrent_hash:
                     brush_records[torrent_hash] = {
-                        **row, "site_id": site_id, "site_name": site_names.get(site_id, site_id)
+                        **row, "site_id": site_id, "site_name": site_names.get(site_id, site_id),
+                        "site_deleted": bool(values.get("site_configs", {}).get(site_id, {}).get("deleted"))
                     }
         magic_records = self.magic_state.record_map()
         brush_hashes = set(brush_records)
@@ -403,6 +404,7 @@ class TaskService:
             "origin": "magic" if is_magic else "brush" if is_brush else "other",
             "site_id": stored.get("site_id", ""),
             "site_name": stored.get("site_name", ""),
+            "site_deleted": stored.get("site_deleted", False),
             "discount": discount,
             "discount_display": format_discount(discount) if discount else "",
             "discount_expired": discount_expired,

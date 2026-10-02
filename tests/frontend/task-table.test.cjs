@@ -123,6 +123,7 @@ async function createApp(fetch = undefined) {
     selectBrushTaskSite: namespace("tasks").selectBrushTaskSite,
     updateBrushTaskSelectionUi: namespace("tasks").updateBrushTaskSelectionUi,
     brushTasksForSite: namespace("brush-sites").brushTasksForSite,
+    brushSites: namespace("brush-sites").brushSites,
     brushNextRunText: namespace("brush").brushNextRunText,
     brushSummaryStatus: namespace("brush").brushSummaryStatus,
     brushLastRunText: namespace("brush").brushLastRunText,
@@ -296,7 +297,7 @@ test("折叠摘要分别显示等待倒计时、运行和停止状态，使用�
   const { app } = await createApp();
   assert.equal(app.brushSummaryStatus({ enabled: true, scheduler_ready: true, next_run_in_seconds: 75 }, 5), "等待刷流（70秒后）");
   assert.equal(app.brushSummaryStatus({ enabled: true, running: true, progress_activity: "cycle" }), "正在刷流");
-  assert.equal(app.brushSummaryStatus({ enabled: false, running: false }), "刷流已停止");
+  assert.equal(app.brushSummaryStatus({ enabled: false, running: false }), "已停用");
   assert.equal(app.brushSummaryStatus({ enabled: true, scheduler_ready: false }), "等待配置");
   const now = Date.parse("2026-10-02T12:00:00Z");
   assert.equal(app.brushLastRunText({ last_cycle_finished: "2026-10-02T11:55:00Z", last_finished: "2026-10-02T11:59:59Z" }, now), "上次刷流：5分钟前");
@@ -586,4 +587,19 @@ test("formatBytes 与后端 format_bytes 输出一致", async () => {
   assert.equal(app.formatBytes(1024 * 1024 * 1024), "1.00 GB");
   assert.equal(app.formatSpeed(1024 * 1024), "1.00 MB/s");
   assert.equal(app.formatSpeed(0), "0 B/s");
+});
+
+test("停用站点稳定排序到最后，状态变化后重新排序且不改变选中站点", async () => {
+  const { app } = await createApp();
+  app.state.brushSites = [
+    { site_id: "off-a", enabled: false },
+    { site_id: "on-a", enabled: true },
+    { site_id: "off-b", enabled: false },
+    { site_id: "on-b", enabled: true },
+  ];
+  app.state.brushTaskSiteId = "off-a";
+  assert.deepEqual(Array.from(app.brushSites(), (site) => site.site_id), ["on-a", "on-b", "off-a", "off-b"]);
+  app.state.brushSites[0].enabled = true;
+  assert.deepEqual(Array.from(app.brushSites(), (site) => site.site_id), ["off-a", "on-a", "on-b", "off-b"]);
+  assert.equal(app.state.brushTaskSiteId, "off-a");
 });

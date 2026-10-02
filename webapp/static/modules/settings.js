@@ -76,17 +76,22 @@ let settingsLoad = null;
 let sites = [];
 let activeSiteId = "mteam-default";
 
+function siteEnabled(site) {
+  return Boolean(site.settings?.[site.adapter_type === "mteams" ? "brush_enabled" : "enabled"]);
+}
+
 function renderSiteTabs() {
   const tabs = $("#site-brush-tabs");
   tabs.replaceChildren();
-  for (const site of sites) {
+  const orderedSites = [...sites].sort((a, b) => Number(!siteEnabled(a)) - Number(!siteEnabled(b)));
+  for (const site of orderedSites) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "button secondary site-brush-tab";
     button.dataset.siteId = site.site_id;
     button.setAttribute("role", "tab");
     button.setAttribute("aria-selected", String(site.site_id === activeSiteId));
-    button.textContent = site.name;
+    button.textContent = `${site.name}${siteEnabled(site) ? "" : " · 已停用"}`;
     tabs.append(button);
   }
   const globalLimit = Number(state.settings.common_brush_max_space_gb || 0);
@@ -94,8 +99,9 @@ function renderSiteTabs() {
   const summary = $("#site-space-summary");
   const selected = sites.find((site) => site.site_id === activeSiteId);
   const status = selected?.brush_status || {};
+  $("#delete-site").disabled = !selected;
   $("#site-brush-runtime-status").textContent = `${selected?.name || "站点"}：${
-    !status.enabled ? "刷流已关闭" : status.running ? "正在运行" : status.scheduler_ready ? "等待下一轮" : "等待配置"
+    !siteEnabled(selected || {}) ? "已停用" : status.running ? "正在运行" : status.scheduler_ready ? "等待下一轮" : "等待配置"
   }；已追踪 ${Number(status.tracked_count || 0)} 个任务。`;
   if (!globalLimit || finite.some((limit) => !limit)) {
     summary.textContent = "总上限或部分站点上限未设置；添加任务时仍分别检查已设置的上限。";
@@ -122,6 +128,28 @@ export function bindSiteSettingsUi() {
     activeSiteId = button.dataset.siteId;
     fillSettings(state.settings);
     renderSiteTabs();
+  });
+  const deleteButton = $("#delete-site");
+  let deletePending = false;
+  deleteButton.addEventListener("click", async () => {
+    if (deletePending || hasPendingSiteChanges()) return;
+    const selected = sites.find((site) => site.site_id === activeSiteId);
+    if (!selected || !window.confirm(`删除站点“${selected.name}”？该站点服务将停止，连接配置将移除。已有下载任务和历史数据会保留。`)) return;
+    deletePending = true;
+    deleteButton.disabled = true;
+    try {
+      const result = await requestJson(`/api/sites/${encodeURIComponent(selected.site_id)}`, { method: "DELETE" });
+      sites = sites.filter((site) => site.site_id !== selected.site_id);
+      activeSiteId = sites.find(siteEnabled)?.site_id || sites[0]?.site_id || "";
+      await loadSettings();
+      await loadBrushStatus({ force: true });
+      showToast(result.message);
+    } catch (error) {
+      notifyErrorToast(error);
+    } finally {
+      deletePending = false;
+      deleteButton.disabled = sites.length === 0;
+    }
   });
   const createForm = $("#site-create-form");
   createForm.elements.namedItem("adapter_type").addEventListener("change", () => {
@@ -229,7 +257,7 @@ export async function loadSettings() {
   ]).then(([data, siteData]) => {
     state.settings = data;
     sites = siteData.items || [];
-    if (!sites.some((site) => site.site_id === activeSiteId)) activeSiteId = "mteam-default";
+    if (!sites.some((site) => site.site_id === activeSiteId)) activeSiteId = sites.find(siteEnabled)?.site_id || sites[0]?.site_id || "";
     fillSettings(data);
     renderSiteTabs();
     void loadPendingDownloads();
@@ -284,7 +312,7 @@ export function fillSettings(data) {
   const currentSite = sites.find((site) => site.site_id === activeSiteId);
   const brushData = activeSiteId === "mteam-default" ? data : currentSite?.settings || {};
   const browserSite = currentSite?.adapter_type === "nexusphp";
-  brushForm.hidden = currentSite && currentSite.adapter_type !== "mteams";
+  brushForm.hidden = !currentSite || currentSite.adapter_type !== "mteams";
   genericForm.hidden = !currentSite || currentSite.adapter_type === "mteams";
   genericForm.querySelectorAll("[data-nexusphp-setting], [data-rss-setting]").forEach((element) => {
     const hidden = element.hasAttribute("data-nexusphp-setting") ? !browserSite : browserSite;
@@ -444,6 +472,10 @@ export function bindSettingsAutoSave() {
           if (index >= 0) sites[index] = { ...sites[index], ...response };
         } else {
           state.settings = data;
+          if (id === "brush-settings-form") {
+            const selected = sites.find((site) => site.site_id === "mteam-default");
+            if (selected) selected.settings = { ...selected.settings, ...data };
+          }
           renderTorrentDirectoryStatus(data);
         }
         for (const name of Object.keys(submitted)) {

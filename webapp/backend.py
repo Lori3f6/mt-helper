@@ -130,6 +130,7 @@ class WebBackend:
         )
         self.site_brushes: dict[str, BrushService] = {}
         self.site_accounts: dict[str, AccountService] = {}
+        self.retired_brush_states: dict[str, BrushStateStore] = {}
         self.download_admission = DownloadAdmission(
             ownership_provider=self._download_ownership,
             state_path=self.settings.path.with_name("download_admission.json"),
@@ -142,6 +143,18 @@ class WebBackend:
         for site in self.settings.site_configs(include_secrets=True):
             if site["site_id"] != MTEAM_SITE.site_id:
                 self._add_site_brush(site)
+
+        for site_id, site in self.settings.load()["site_configs"].items():
+            if site.get("deleted") and site_id != MTEAM_SITE.site_id:
+                path = self.settings.path.with_name(f"brush_{site_id}.sqlite3")
+                if path.exists():
+                    self.retired_brush_states[site_id] = BrushStateStore(database=Database(path), site_id=site_id)
+
+    def _active_brush_services(self) -> dict[str, BrushService]:
+        active = {site["site_id"] for site in self.settings.site_configs()}
+        with self._site_registry_lock:
+            return {site_id: service for site_id, service in
+                    {MTEAM_SITE.site_id: self.brush, **self.site_brushes}.items() if site_id in active}
 
     def _add_site_brush(self, site: dict[str, Any]) -> BrushService:
         site_id = site["site_id"]
@@ -191,12 +204,10 @@ class WebBackend:
         hashes = set()
         tasks_by_name = {str(task.get("name") or ""): str(task.get("hash") or "").lower()
                          for task in tasks if task.get("hash")}
-        with self._site_registry_lock:
-            services = (self.brush, *tuple(self.site_brushes.values()))
-        for service in services:
+        for state in self._brush_state_map().values():
             hashes.update(
                 str(row.get("qbit_hash") or tasks_by_name.get(str(row.get("name") or ""), "")).lower()
-                for row in service.state.rows()
+                for row in state.rows()
                 if row.get("qbit_hash") or tasks_by_name.get(str(row.get("name") or ""))
             )
         return hashes
@@ -206,6 +217,7 @@ class WebBackend:
             return {
                 MTEAM_SITE.site_id: self.brush.state,
                 **{site_id: service.state for site_id, service in self.site_brushes.items()},
+                **self.retired_brush_states,
             }
 
     def start(self) -> None:
@@ -220,7 +232,8 @@ class WebBackend:
                         force_reset=True,
                     )
                 self._startup_cache_prepared = True
-        self.brush.start()
+        if MTEAM_SITE.site_id in self._active_brush_services():
+            self.brush.start()
         for service in self.site_brushes.values():
             site_values = service.settings.load()
             if site_values.get("brush_rss_cache_reset_on_start", False):
@@ -231,9 +244,10 @@ class WebBackend:
             service.start()
         for account in self.site_accounts.values():
             account.start()
-        self.magic.start()
+        if MTEAM_SITE.site_id in self._active_brush_services():
+            self.magic.start()
+            self.account.start()
         self.reannounce.start()
-        self.account.start()
         self.history_retention.start()
         self._started = True
 
@@ -293,8 +307,33 @@ class WebBackend:
                     self.site_accounts[site["site_id"]].start()
             return site
 
+    def delete_site(self, site_id: str) -> dict[str, Any]:
+        with self._settings_update_lock:
+            service = self._brush_service(site_id)
+            # Save disabled switches first, so even a slow cancellation cannot
+            # start another cycle. Keep configuration until workers are stopped.
+            service.set_enabled(False)
+            service.stop()
+            if any(thread is not None and thread.is_alive()
+                   for thread in (service._thread, service._retention_thread)):
+                raise WebAppError("站点刷流仍在结束，请稍后重试删除", 409)
+            account = self.account if site_id == MTEAM_SITE.site_id else self.site_accounts.get(site_id)
+            if account is not None:
+                account.stop()
+            if site_id == MTEAM_SITE.site_id:
+                self.magic.set_enabled(False)
+                self.magic.stop()
+            self.settings.delete_site(site_id)
+            with self._site_registry_lock:
+                if site_id != MTEAM_SITE.site_id:
+                    self.retired_brush_states[site_id] = service.state
+                    self.site_brushes.pop(site_id, None)
+                    self.site_accounts.pop(site_id, None)
+            return {"message": "站点已删除，已有下载任务与历史数据已保留", "site_id": site_id}
+
     def update_site(self, site_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self._settings_update_lock:
+            self._brush_service(site_id)
             if site_id == MTEAM_SITE.site_id:
                 settings = payload.get("settings", {}) if isinstance(payload, dict) else {}
                 self.save_settings(settings)
@@ -324,12 +363,14 @@ class WebBackend:
             return result
 
     def site_account_info(self, site_id: str, *, force_refresh: bool = False) -> dict[str, Any]:
+        self._brush_service(site_id)
         account = self.account if site_id == MTEAM_SITE.site_id else self.site_accounts.get(site_id)
         if account is None:
             raise WebAppError("此站点不支持账号信息", 404)
         return account.account_info(force_refresh=force_refresh)
 
     def site_examinations(self, site_id: str) -> dict[str, Any]:
+        self._brush_service(site_id)
         account = self.account if site_id == MTEAM_SITE.site_id else self.site_accounts.get(site_id)
         if account is None:
             raise WebAppError("此站点不支持考核信息", 404)
@@ -421,7 +462,7 @@ class WebBackend:
         # Preserve the default site's fields for CLI and existing API clients.
         default_status = self.brush.status()
         with self._site_registry_lock:
-            services = {MTEAM_SITE.site_id: self.brush, **self.site_brushes}
+            services = self._active_brush_services()
         sites = []
         for site in self.settings.site_configs():
             service = services.get(site["site_id"])
@@ -571,7 +612,7 @@ class WebBackend:
     def _brush_service(self, site_id: str) -> BrushService:
         with self._site_registry_lock:
             service = self.brush if site_id == MTEAM_SITE.site_id else self.site_brushes.get(site_id)
-        if service is None:
+        if service is None or site_id not in self._active_brush_services():
             raise WebAppError("站点不存在", 404)
         return service
 
@@ -580,7 +621,7 @@ class WebBackend:
             if site_id is not None:
                 return self._brush_service(site_id).start_brush()
             with self._site_registry_lock:
-                services = {MTEAM_SITE.site_id: self.brush, **self.site_brushes}
+                services = self._active_brush_services()
             started = []
             errors = []
             for service in services.values():
@@ -602,7 +643,7 @@ class WebBackend:
             if site_id is not None:
                 return self._brush_service(site_id).set_enabled(False)
             with self._site_registry_lock:
-                services = {MTEAM_SITE.site_id: self.brush, **self.site_brushes}
+                services = self._active_brush_services()
             previous = {}
             try:
                 previous = self.settings.set_brush_enabled(False, site_ids=tuple(services))
@@ -620,7 +661,7 @@ class WebBackend:
 
     def trigger_brush(self) -> dict[str, Any]:
         try:
-            return self.brush.trigger()
+            return self._brush_service(MTEAM_SITE.site_id).trigger()
         except WebAppError as exc:
             if exc.status == 409:
                 try:

@@ -19,11 +19,11 @@ export function renderBrushSiteTabs() {
   const tabs = $("#brush-task-site-tabs");
   if (!tabs) return;
   const signature = JSON.stringify(sites.map((site) => [
-    site.site_id, site.site_name, brushTasksForSite(site.site_id).length,
+    site.site_id, site.site_name, site.enabled, brushTasksForSite(site.site_id).length,
   ]));
   if (tabs.dataset.signature !== signature) {
     const focused = tabs.contains(document.activeElement) ? document.activeElement?.dataset.brushTaskSite : null;
-    tabs.innerHTML = sites.map((site) => `<button id="brush-task-site-${escapeHtml(encodeURIComponent(site.site_id))}" class="task-tab brush-site-tab" type="button" role="tab" aria-controls="brush-site-task-panel" data-brush-task-site="${escapeHtml(site.site_id)}">${escapeHtml(site.site_name)}<span class="brush-site-tab-count">${brushTasksForSite(site.site_id).length}</span></button>`).join("");
+    tabs.innerHTML = sites.map((site) => `<button id="brush-task-site-${escapeHtml(encodeURIComponent(site.site_id))}" class="task-tab brush-site-tab" type="button" role="tab" aria-controls="brush-site-task-panel" data-brush-task-site="${escapeHtml(site.site_id)}">${escapeHtml(site.site_name)}${site.enabled === false ? '<span class="site-disabled-label">已停用</span>' : ""}<span class="brush-site-tab-count">${brushTasksForSite(site.site_id).length}</span></button>`).join("");
     tabs.dataset.signature = signature;
     if (focused) [...tabs.querySelectorAll("[data-brush-task-site]")]
       .find((tab) => tab.dataset.brushTaskSite === focused)?.focus();

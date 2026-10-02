@@ -305,6 +305,21 @@ class NexusPHPDriver(SiteDriver):
         heading = doc.select_one("h1#top")
         download = next((link for link in doc.select("a[href]")
                          if _id_from_link(str(link["href"]), "download.php") == torrent_id), None)
+        if download is None and heading is not None:
+            # Some NexusPHP sites use an opaque authenticated download token.
+            # Accept it only on the requested detail page and only when every
+            # token link identifies one unique, same-origin download resource.
+            detail_id = _id_from_link(response.url, "details.php")
+            token_links = []
+            for link in doc.select("a[href]"):
+                parts = urlsplit(str(link["href"]))
+                query = parse_qs(parts.query)
+                if parts.path.rsplit("/", 1)[-1] == "download.php" and query.get("downhash"):
+                    if query.get("id", [torrent_id])[0] != torrent_id:
+                        continue
+                    token_links.append((self._url(urljoin(response.url, str(link["href"]))), link))
+            if detail_id == torrent_id and len({url for url, _link in token_links}) == 1:
+                download = token_links[0][1]
         if heading is None or download is None:
             raise SiteStructureChanged("种子详情")
         self._downloads[torrent_id] = self._url(urljoin(response.url, str(download["href"])))

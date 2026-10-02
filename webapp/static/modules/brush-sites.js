@@ -4,6 +4,10 @@ import { state } from "./state.js";
 
 export const DEFAULT_BRUSH_SITE_ID = "mteam-default";
 
+export function sortBrushSites(sites) {
+  return [...sites].sort((a, b) => Number(a.enabled === false) - Number(b.enabled === false));
+}
+
 export function taskSiteId(task) {
   return String(task.site_id || DEFAULT_BRUSH_SITE_ID);
 }
@@ -13,17 +17,17 @@ export function brushTasksForSite(siteId = state.brushTaskSiteId) {
 }
 
 export function brushSites() {
-  const sites = state.brushSites.length ? [...state.brushSites] : [
+  const sites = state.brushSites.length || state.brushSitesReceivedAt ? [...state.brushSites] : [
     { site_id: DEFAULT_BRUSH_SITE_ID, site_name: "M-Team" },
   ];
   // Tasks can arrive before the first status event or a newly created site's status.
   for (const task of state.taskItems.brush) {
     const siteId = taskSiteId(task);
     if (!sites.some((site) => site.site_id === siteId)) {
-      sites.push({ site_id: siteId, site_name: task.site_name || siteId });
+      sites.push({ site_id: siteId, site_name: task.site_name || siteId, enabled: false, deleted: task.site_deleted === true });
     }
   }
-  return sites;
+  return sortBrushSites(sites);
 }
 
 export function ensureBrushTaskSite() {

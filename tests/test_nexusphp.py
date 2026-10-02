@@ -61,6 +61,24 @@ class NexusPHPTests(unittest.TestCase):
         self.assertEqual(items[0]["size"], int(1.25 * 1024 ** 3))
         self.assertEqual(items[0]["publish_time"].isoformat(), "2026-10-02T00:00:00+00:00")
 
+    def test_opaque_download_token_matches_current_detail_identity(self):
+        driver = self.driver()
+        html = fixture("details.html").replace("download.php?id=701", "download.php?downhash=synthetic-token")
+        self.mock_page(driver, html)
+        candidate = driver.get_torrent("701")
+        self.assertEqual(candidate.download_multiplier, 0)
+        self.assertIn("downhash=synthetic-token", driver._downloads["701"])
+
+    def test_token_download_rejects_wrong_page_or_ambiguous_links(self):
+        for url, extra in (("https://tracker.invalid/details.php?id=999", ""),
+                           ("https://tracker.invalid/details.php?id=701", '<a href="download.php?downhash=another-token">other</a>')):
+            with self.subTest(url=url, extra=extra):
+                driver = self.driver()
+                html = fixture("details.html").replace("download.php?id=701", "download.php?downhash=synthetic-token") + extra
+                self.mock_page(driver, html, url=url)
+                with self.assertRaises(SiteStructureChanged):
+                    driver.get_torrent("701")
+
     def test_detail_parses_only_explicit_promotion_and_utc_deadline(self):
         driver = self.driver()
         self.mock_page(driver, fixture("details.html"))

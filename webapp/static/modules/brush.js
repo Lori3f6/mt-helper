@@ -37,7 +37,7 @@ export function brushStatusText(site) {
   if (site.running) return !site.enabled ? "正在停止"
     : site.progress_activity === "retention" ? "正在保种检查" : "正在刷流";
   if (site.last_error) return "上轮刷流失败，详情请查看通知中心";
-  if (!site.enabled) return "已关闭";
+  if (!site.enabled) return "已停用";
   return site.scheduler_ready ? "已启用，等待下一轮" : "已启用，等待配置";
 }
 
@@ -79,7 +79,7 @@ export function renderBrushStatus(data, { afterControl = false } = {}) {
   state.brushGlobalEnabled = typeof data.global_enabled === "boolean"
     ? data.global_enabled : state.brushSites.some((site) => site.enabled);
   ensureBrushTaskSite();
-  const sites = brushSites();
+  const sites = brushSites().filter((site) => !site.deleted);
   const running = sites.filter((site) => site.running).length;
   const enabled = sites.filter((site) => site.enabled).length;
   $("#brush-status-text").textContent = `${sites.length} 个站点 · ${running} 个运行中 · ${enabled} 个已启用`;
@@ -94,7 +94,7 @@ export function renderBrushStatus(data, { afterControl = false } = {}) {
   }
   const configBanner = $("#brush-config-banner");
   if (configBanner) {
-    const missing = sites.filter((site) => site.missing_required_configuration?.length)
+    const missing = sites.filter((site) => site.enabled && site.missing_required_configuration?.length)
       .map((site) => `${site.site_name}：${site.missing_required_configuration.join("、")}`);
     configBanner.textContent = missing.length ? `刷流尚未就绪，请先配置：${missing.join("；")}` : "";
     configBanner.hidden = !missing.length;
@@ -202,7 +202,7 @@ export function brushSummaryStatus(site, elapsed = 0) {
   if (site.enabled === undefined) return "正在读取状态…";
   if (site.running) return !site.enabled ? "正在停止刷流"
     : site.progress_activity === "retention" ? "正在保种检查" : "正在刷流";
-  if (!site.enabled) return "刷流已停止";
+  if (!site.enabled) return site.deleted ? "已删除 · 已停用" : "已停用";
   if (!site.scheduler_ready) return "等待配置";
   if (site.next_run_in_seconds == null || !Number.isFinite(Number(site.next_run_in_seconds))) return "等待刷流（即将开始）";
   const seconds = Math.max(0, Math.ceil(Number(site.next_run_in_seconds) - elapsed));

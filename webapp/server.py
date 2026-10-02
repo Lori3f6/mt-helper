@@ -261,6 +261,10 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         try:
             if parsed.path.startswith("/api/") and not self._authorize_api_request(is_write=True):
                 return
+            if parsed.path.startswith("/api/sites/"):
+                site_id = unquote(parsed.path.removeprefix("/api/sites/")).strip("/")
+                self._send_json(self.backend.delete_site(site_id))
+                return
             if not parsed.path.startswith("/api/tasks/"):
                 raise WebAppError(f"接口不存在：{parsed.path}", 404)
             hash_value = unquote(parsed.path[len("/api/tasks/") :]).strip("/")
