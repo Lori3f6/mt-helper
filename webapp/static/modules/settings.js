@@ -6,12 +6,20 @@ import { appAccessGranted, state } from "./state.js";
 
 export const CONNECTION_SETTING_FIELDS = [
   "web_host", "web_allowed_subnets", "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
-  "qbit_default_category", "qbit_default_tags", "qbit_verify_cert",
-  "mt_host", "mt_api_key", "mt_rss_url_brush", "mt_rss_url_movie",
-  "use_ipv6_download",
+  "qbit_verify_cert",
 ];
 
 export const BRUSH_SETTING_FIELDS = [
+  "mt_host", "mt_api_key", "mt_rss_url_brush", "mt_rss_url_movie", "use_ipv6_download",
+  "qbit_default_category", "qbit_default_tags",
+  "seedbox_auto_pause_tasks",
+  "bark_enabled", "bark_api_key", "bark_seedbox_enabled", "bark_account_info_failure_enabled",
+  "bark_seedbox_level", "bark_account_info_failure_level", "bark_brush_failure_enabled",
+  "bark_brush_failure_level", "bark_download_complete_enabled", "bark_download_complete_level",
+  "common_api_delay_min_seconds", "common_api_delay_max_seconds",
+  "common_free_remaining_hours", "common_incomplete_timeout_hours",
+  "common_incomplete_timeout_same_as_free_time", "common_delete_unfinished_not_free",
+  "common_stall_dl_timeout_minutes", "common_stall_dl_cooldown_hours",
   "brush_enabled", "brush_interval_seconds", "brush_category", "brush_tags",
   "brush_candidate_reject_cache_minutes", "brush_rss_cache_enabled",
   "brush_rss_cache_free_status_enabled", "brush_rss_cache_download_ratio_enabled",
@@ -32,14 +40,13 @@ export const COMMON_SETTING_FIELDS = [
   "common_auto_reannounce_enabled", "common_auto_reannounce_age_minutes",
   "common_auto_reannounce_interval_min_seconds", "common_auto_reannounce_interval_max_seconds",
   "common_auto_reannounce_peer_growth_percent", "common_auto_reannounce_max_attempts",
-  "seedbox_auto_pause_tasks",
-  "bark_enabled", "bark_api_key", "bark_seedbox_enabled", "bark_account_info_failure_enabled",
-  "bark_seedbox_level", "bark_account_info_failure_level", "bark_brush_failure_enabled",
-  "bark_brush_failure_level", "bark_download_complete_enabled", "bark_download_complete_level",
-  "common_qbit_healthy_empty_confirmations", "common_api_delay_min_seconds", "common_api_delay_max_seconds",
-  "common_free_remaining_hours", "common_incomplete_timeout_hours",
-  "common_incomplete_timeout_same_as_free_time", "common_delete_unfinished_not_free",
-  "common_stall_dl_timeout_minutes", "common_stall_dl_cooldown_hours", "common_log_retention_days",
+  "common_qbit_healthy_empty_confirmations", "common_log_retention_days",
+];
+
+export const GENERIC_SETTING_FIELDS = [
+  "enabled", "interval_seconds", "name", "qbit_tag", "rss_url",
+  "max_space_gb", "min_torrent_size_gb", "max_torrent_size_gb",
+  "publish_before_hours", "max_unfinished_downloads",
 ];
 
 export const MAGIC_SETTING_FIELDS = [
@@ -61,14 +68,106 @@ export const PERCENT_SETTING_FIELDS = new Set([
   "magic_replacement_max_size_growth_ratio",
 ]);
 
-const SETTINGS_FORMS = ["connection-settings-form", "common-settings-form", "brush-settings-form", "magic-settings-form"];
+const SETTINGS_FORMS = ["connection-settings-form", "common-settings-form", "brush-settings-form", "generic-brush-settings-form", "magic-settings-form"];
 let settingsLoad = null;
+let sites = [];
+let activeSiteId = "mteam-default";
+
+function renderSiteTabs() {
+  const tabs = $("#site-brush-tabs");
+  tabs.replaceChildren();
+  for (const site of sites) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button secondary site-brush-tab";
+    button.dataset.siteId = site.site_id;
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-selected", String(site.site_id === activeSiteId));
+    button.textContent = site.name;
+    tabs.append(button);
+  }
+  const globalLimit = Number(state.settings.common_brush_max_space_gb || 0);
+  const finite = sites.map((site) => Number(site.brush_space_limit_gb || 0));
+  const summary = $("#site-space-summary");
+  const selected = sites.find((site) => site.site_id === activeSiteId);
+  const status = selected?.brush_status || {};
+  $("#site-brush-runtime-status").textContent = `${selected?.name || "站点"}：${
+    !status.enabled ? "刷流已关闭" : status.running ? "正在运行" : status.scheduler_ready ? "等待下一轮" : "等待配置"
+  }；已追踪 ${Number(status.tracked_count || 0)} 个任务。`;
+  if (!globalLimit || finite.some((limit) => !limit)) {
+    summary.textContent = "总上限或部分站点上限未设置；添加任务时仍分别检查已设置的上限。";
+  } else {
+    const total = finite.reduce((sum, limit) => sum + limit, 0);
+    summary.textContent = globalLimit < total
+      ? `总刷流上限 ${globalLimit} GB 小于各站上限之和 ${total} GB；总额度会先限制新增任务。`
+      : `总刷流上限 ${globalLimit} GB 大于或等于各站上限之和 ${total} GB；各站独立额度会先限制新增任务。`;
+  }
+}
+
+export function bindSiteSettingsUi() {
+  $("#site-brush-tabs").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-site-id]");
+    if (!button || button.dataset.siteId === activeSiteId) return;
+    const activeForm = $(activeSiteId === "mteam-default" || sites.find((site) => site.site_id === activeSiteId)?.adapter_type === "mteams"
+      ? "#brush-settings-form" : "#generic-brush-settings-form");
+    if (autoSaveFor(activeForm)?.hasChanges()) {
+      setTestResult("site-create-status", "请等待当前站点的设置保存完成");
+      return;
+    }
+    activeSiteId = button.dataset.siteId;
+    fillSettings(state.settings);
+    renderSiteTabs();
+  });
+  const createForm = $("#site-create-form");
+  createForm.elements.namedItem("adapter_type").addEventListener("change", () => {
+    const generic = createForm.elements.namedItem("adapter_type").value === "generic";
+    createForm.querySelectorAll("[data-generic-create]").forEach((element) => { element.hidden = !generic; });
+    createForm.elements.namedItem("rss_url").required = generic;
+  });
+  createForm.elements.namedItem("rss_url").required = true;
+  createForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submit = createForm.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    const kind = createForm.elements.namedItem("adapter_type").value;
+    const name = createForm.elements.namedItem("name").value.trim();
+    const settings = kind === "generic" ? {
+      qbit_tag: createForm.elements.namedItem("qbit_tag").value.trim() || name,
+      rss_url: createForm.elements.namedItem("rss_url").value.trim(),
+    } : {};
+    setTestResult("site-create-status", "正在创建…");
+    try {
+      const created = await requestJson("/api/sites", {
+        method: "POST", body: JSON.stringify({ adapter_type: kind, name, settings }), notifyErrors: false,
+      });
+      const response = await requestJson("/api/sites", { notifyErrors: false });
+      sites = response.items || [];
+      activeSiteId = created.site_id;
+      createForm.reset();
+      createForm.elements.namedItem("adapter_type").dispatchEvent(new Event("change"));
+      createForm.closest("details").open = false;
+      fillSettings(state.settings);
+      renderSiteTabs();
+      setTestResult("site-create-status", "站点已创建", true);
+    } catch (error) {
+      setTestResult("site-create-status", errorText(error), false);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
 
 export async function loadSettings() {
   if (settingsLoad) return settingsLoad;
-  settingsLoad = requestJson("/api/settings", { notifyErrors: false }).then((data) => {
+  settingsLoad = Promise.all([
+    requestJson("/api/settings", { notifyErrors: false }),
+    requestJson("/api/sites", { notifyErrors: false }),
+  ]).then(([data, siteData]) => {
     state.settings = data;
+    sites = siteData.items || [];
+    if (!sites.some((site) => site.site_id === activeSiteId)) activeSiteId = "mteam-default";
     fillSettings(data);
+    renderSiteTabs();
   }).catch((error) => {
     for (const id of SETTINGS_FORMS) autoSaveFor($(`#${id}`))?.loadFailed(error.message);
     throw error;
@@ -84,7 +183,9 @@ export function readSettingsForm(formId) {
       ? COMMON_SETTING_FIELDS
       : formId === "brush-settings-form"
         ? BRUSH_SETTING_FIELDS
-        : MAGIC_SETTING_FIELDS;
+        : formId === "generic-brush-settings-form"
+          ? GENERIC_SETTING_FIELDS
+          : MAGIC_SETTING_FIELDS;
   const values = {};
   for (const name of fields) {
     const field = form.elements.namedItem(name);
@@ -100,21 +201,37 @@ export function fillSettings(data) {
   const connectionForm = $("#connection-settings-form");
   const commonForm = $("#common-settings-form");
   const brushForm = $("#brush-settings-form");
+  const genericForm = $("#generic-brush-settings-form");
   const magicForm = $("#magic-settings-form");
+  const currentSite = sites.find((site) => site.site_id === activeSiteId);
+  const brushData = activeSiteId === "mteam-default" ? data : currentSite?.settings || {};
+  brushForm.hidden = currentSite?.adapter_type === "generic";
+  genericForm.hidden = currentSite?.adapter_type !== "generic";
+  brushForm.querySelectorAll("[data-default-mteam-only]").forEach((element) => {
+    element.hidden = activeSiteId !== "mteam-default";
+  });
   for (const [form, fields] of [
     [connectionForm, CONNECTION_SETTING_FIELDS],
     [commonForm, COMMON_SETTING_FIELDS],
     [brushForm, BRUSH_SETTING_FIELDS],
+    [genericForm, GENERIC_SETTING_FIELDS],
     [magicForm, MAGIC_SETTING_FIELDS],
   ]) {
     if (!form) continue;
     for (const name of fields) {
       const field = form.elements.namedItem(name);
       if (!field || autoSaveFor(form)?.isDirty(name)) continue;
-      if (data[name] === undefined) continue;
-      if (field.type === "checkbox") field.checked = data[name] === true;
-      else if (PERCENT_SETTING_FIELDS.has(name)) field.value = Number(data[name] ?? 0) * 100;
-      else field.value = data[name] ?? "";
+      if (field.dataset.secretName) {
+        field.value = "";
+        field.type = "password";
+        continue;
+      }
+      const source = form === brushForm ? brushData : form === genericForm
+        ? { ...currentSite?.settings, name: currentSite?.name } : data;
+      if (source[name] === undefined) continue;
+      if (field.type === "checkbox") field.checked = source[name] === true;
+      else if (PERCENT_SETTING_FIELDS.has(name)) field.value = Number(source[name] ?? 0) * 100;
+      else field.value = source[name] ?? "";
     }
   }
   if (magicForm) {
@@ -125,20 +242,23 @@ export function fillSettings(data) {
   syncIncompleteTimeoutField();
   updateBrushSpaceLimitHint();
   const status = data.secret_status || {};
-  for (const form of [connectionForm, commonForm]) {
+  for (const form of [connectionForm, brushForm]) {
     form.querySelectorAll("[data-secret-name]").forEach((field) => {
-      const configured = status[field.dataset.secretName] === true;
+      const sourceStatus = form === brushForm && activeSiteId !== "mteam-default"
+        ? currentSite?.secret_status || {} : status;
+      const configured = sourceStatus[field.dataset.secretName] === true;
       field.dataset.hasSavedSecret = String(configured);
       field.placeholder = configured ? "********" : "未设置";
       if (!autoSaveFor(form)?.isDirty(field.name)) field.dataset.secretTouched = "false";
     });
   }
-  $("#bark-api-key-status").textContent = status.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
-  for (const form of [connectionForm, commonForm, brushForm, magicForm]) autoSaveFor(form)?.initialize();
+  const barkStatus = activeSiteId === "mteam-default" ? status : currentSite?.secret_status || {};
+  $("#bark-api-key-status").textContent = barkStatus.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
+  for (const form of [connectionForm, commonForm, brushForm, genericForm, magicForm]) autoSaveFor(form)?.initialize();
 }
 
 export function syncIncompleteTimeoutField() {
-  const form = $("#common-settings-form");
+  const form = $("#brush-settings-form");
   if (!form) return;
   const sameAsFreeTime = form.elements.namedItem("common_incomplete_timeout_same_as_free_time").checked;
   form.elements.namedItem("common_incomplete_timeout_hours").disabled = sameAsFreeTime;
@@ -148,22 +268,23 @@ export function syncIncompleteTimeoutField() {
 export function updateBrushSpaceLimitHint() {
   const globalLimit = Number($("#common-settings-form").elements.namedItem("common_brush_max_space_gb").value);
   const siteLimit = Number($("#brush-settings-form").elements.namedItem("brush_max_space_gb").value);
+  const siteName = sites.find((site) => site.site_id === activeSiteId)?.name || "M-Team";
   const hint = $("#brush-space-limit-hint");
   if (!hint) return;
   const globalValid = Number.isFinite(globalLimit) && globalLimit > 0;
   const siteValid = Number.isFinite(siteLimit) && siteLimit > 0;
   if (globalValid && siteValid && globalLimit < siteLimit) {
-    hint.textContent = `M-Team 上限 ${siteLimit} GB 高于总刷流上限 ${globalLimit} GB；实际以总刷流上限为准。`;
+    hint.textContent = `${siteName} 上限 ${siteLimit} GB 高于总刷流上限 ${globalLimit} GB；实际以总刷流上限为准。`;
   } else if (globalValid && siteValid && globalLimit > siteLimit) {
-    hint.textContent = `总刷流上限 ${globalLimit} GB 高于 M-Team 上限 ${siteLimit} GB；实际以本站上限为准。`;
+    hint.textContent = `总刷流上限 ${globalLimit} GB 高于 ${siteName} 上限 ${siteLimit} GB；实际以本站上限为准。`;
   } else if (globalValid && siteValid) {
-    hint.textContent = `总刷流上限与 M-Team 上限均为 ${siteLimit} GB。`;
+    hint.textContent = `总刷流上限与 ${siteName} 上限均为 ${siteLimit} GB。`;
   } else if (globalValid) {
-    hint.textContent = `M-Team 未设独立上限；实际以总刷流上限 ${globalLimit} GB 为准。`;
+    hint.textContent = `${siteName} 未设独立上限；实际以总刷流上限 ${globalLimit} GB 为准。`;
   } else if (siteValid) {
-    hint.textContent = `总刷流空间未设上限；实际以 M-Team 上限 ${siteLimit} GB 为准。`;
+    hint.textContent = `总刷流空间未设上限；实际以 ${siteName} 上限 ${siteLimit} GB 为准。`;
   } else {
-    hint.textContent = "总刷流空间和 M-Team 空间均未设上限；磁盘剩余空间下限仍生效。";
+    hint.textContent = `总刷流空间和 ${siteName} 空间均未设上限；磁盘剩余空间下限仍生效。`;
   }
 }
 
@@ -175,7 +296,9 @@ export async function toggleSecretField(button) {
       button.disabled = true;
       try {
         const query = new URLSearchParams({ name: input.dataset.secretName });
-        const result = await requestJson(`/api/settings/secrets?${query}`);
+        const route = input.form?.id === "brush-settings-form" && activeSiteId !== "mteam-default"
+          ? `/api/sites/${encodeURIComponent(activeSiteId)}/secrets` : "/api/settings/secrets";
+        const result = await requestJson(`${route}?${query}`);
         if (input.dataset.secretTouched !== "true") input.value = result.value || "";
       } catch (error) {
         notifyErrorToast(error);
@@ -213,11 +336,29 @@ export function bindSettingsAutoSave() {
       blurFields: ["web_host", "web_allowed_subnets"],
       read: () => readSettingsForm(id),
       validate: validateSettings,
-      save: (payload) => requestJson("/api/settings", {
-        method: "POST", body: JSON.stringify(payload), notifyErrors: false,
-      }),
-      onSaved(data, { submitted, isCurrent }) {
-        state.settings = data;
+      save: (payload) => {
+        if (id === "generic-brush-settings-form" || id === "brush-settings-form" && activeSiteId !== "mteam-default") {
+          const { name, ...settings } = payload;
+          return requestJson(`/api/sites/${encodeURIComponent(activeSiteId)}`, {
+            method: "POST",
+            body: JSON.stringify({ ...(name !== undefined ? { name } : {}), settings }),
+            notifyErrors: false,
+          });
+        }
+        return requestJson("/api/settings", {
+          method: "POST", body: JSON.stringify(payload), notifyErrors: false,
+        });
+      },
+      async onSaved(response, { submitted, isCurrent }) {
+        const siteForm = id === "brush-settings-form" && activeSiteId !== "mteam-default"
+          || id === "generic-brush-settings-form";
+        const data = siteForm
+          ? { ...response.settings, name: response.name, secret_status: response.secret_status }
+          : response;
+        if (siteForm) {
+          const index = sites.findIndex((site) => site.site_id === response.site_id);
+          if (index >= 0) sites[index] = { ...sites[index], ...response };
+        } else state.settings = data;
         for (const name of Object.keys(submitted)) {
           const field = form.elements.namedItem(name);
           if (!field || !isCurrent(name)) continue;
@@ -232,6 +373,17 @@ export function bindSettingsAutoSave() {
         }
         $("#bark-api-key-status").textContent = data.secret_status?.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
         syncIncompleteTimeoutField();
+        if (submitted.common_brush_max_space_gb !== undefined || submitted.brush_max_space_gb !== undefined
+            || submitted.max_space_gb !== undefined || submitted.name !== undefined
+            || submitted.brush_enabled !== undefined || submitted.enabled !== undefined
+            || submitted.rss_url !== undefined || submitted.mt_rss_url_brush !== undefined
+            || submitted.mt_api_key !== undefined) {
+          try {
+            sites = (await requestJson("/api/sites", { notifyErrors: false })).items || sites;
+            renderSiteTabs();
+            updateBrushSpaceLimitHint();
+          } catch (_error) { /* The saved setting remains valid. */ }
+        }
       },
     });
   }
@@ -243,6 +395,7 @@ export function validateSettings(values) {
     ["common_auto_reannounce_interval_min_seconds", "common_auto_reannounce_interval_max_seconds", "reannounce 间隔"],
     ["brush_min_torrent_size_gb", "brush_max_torrent_size_gb", "刷流种子大小"],
     ["magic_min_torrent_size_gb", "magic_max_torrent_size_gb", "刷魔种子大小"],
+    ["min_torrent_size_gb", "max_torrent_size_gb", "通用站点种子大小"],
   ]) {
     if (values[low] !== undefined && Number(values[low]) > Number(values[high])) {
       return `${label}的最小值不能大于最大值`;
@@ -282,10 +435,10 @@ export async function testService(service) {
   const resultId = service === "rss" ? "test-rss" : `test-${service}`;
   setTestResult(resultId, "测试中…");
   try {
-    const formId = service === "bark" || service.startsWith("bark-")
-      ? "common-settings-form"
-      : "connection-settings-form";
-    const data = await requestJson(`/api/test/${service}`, {
+    const formId = service === "qbit" ? "connection-settings-form" : "brush-settings-form";
+    const route = activeSiteId !== "mteam-default" && service !== "qbit"
+      ? `/api/sites/${encodeURIComponent(activeSiteId)}/test/${service}` : `/api/test/${service}`;
+    const data = await requestJson(route, {
       method: "POST",
       body: JSON.stringify(readSettingsForm(formId)),
     });

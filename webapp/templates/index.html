@@ -405,69 +405,17 @@
         </fieldset>
 
         <fieldset>
-          <legend>Seedbox 检测 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">检测到任意活动客户端带有 Seedbox 标识时暂停全部 qBittorrent 任务，避免下载流量被错误统计。</span></span></legend>
-          <label class="check"><input name="seedbox_auto_pause_tasks" type="checkbox"> 检测到 Seedbox 后自动暂停全部任务</label>
-        </fieldset>
-
-        <fieldset>
-          <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">每类通知独立设置级别并可单独测试；分组和图标由系统固定。刷流失败与种子下载完成的自动检测尚未实现。</span></span></legend>
-          <label class="check"><input name="bark_enabled" type="checkbox"> 启用 Bark 推送</label>
-          <label><span class="label-with-help">Bark API Key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改或清空后，离开输入框即自动保存。</span></span></span>
-            <span class="secret-control"><input name="bark_api_key" data-secret-name="bark_api_key" type="password" autocomplete="new-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
-            <small class="field-help field-help-inline" id="bark-api-key-status">API Key 尚未设置</small>
-          </label>
-          <div class="settings-suboptions bark-rules">
-            <div class="bark-rule">
-              <label class="check"><input name="bark_seedbox_enabled" type="checkbox"> Seedbox 检测</label>
-              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
-                <select name="bark_seedbox_level"><option value="critical">‼️重要警告</option><option value="timeSensitive" selected>⚠️时效性通知</option><option value="active">亮屏通知</option><option value="passive">安静通知</option></select>
-              </label>
-              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-seedbox">测试此规则</button><span id="test-bark-seedbox" class="test-result"></span></div>
-            </div>
-            <div class="bark-rule">
-              <label class="check"><input name="bark_account_info_failure_enabled" type="checkbox"> 账号信息读取失败</label>
-              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
-                <select name="bark_account_info_failure_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select>
-              </label>
-              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-account_info_failure">测试此规则</button><span id="test-bark-account_info_failure" class="test-result"></span></div>
-            </div>
-            <div class="bark-rule">
-              <label class="check"><input name="bark_brush_failure_enabled" type="checkbox" disabled> 刷流失败检测 <small class="field-help-inline">（检测未完成）</small></label>
-              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
-                <select name="bark_brush_failure_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select>
-              </label>
-              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-brush_failure">测试此规则</button><span id="test-bark-brush_failure" class="test-result"></span></div>
-            </div>
-            <div class="bark-rule">
-              <label class="check"><input name="bark_download_complete_enabled" type="checkbox" disabled> 种子下载完成检测 <small class="field-help-inline">（检测未完成）</small></label>
-              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
-                <select name="bark_download_complete_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active">亮屏通知</option><option value="passive" selected>安静通知</option></select>
-              </label>
-              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-download_complete">测试此规则</button><span id="test-bark-download_complete" class="test-result"></span></div>
-            </div>
-          </div>
-        </fieldset>
-
-        <fieldset>
-          <legend>M-Team 请求 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">连续请求会在设定的随机间隔内等待；User-Agent 默认使用 Firefox。</span></span></legend>
+          <legend>HTTP 请求 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">User-Agent 由 qBittorrent 与站点请求共用。</span></span></legend>
           <div class="grid two">
             <label style="grid-column: 1 / -1;"><span class="label-with-help">HTTP User-Agent <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">留空时使用默认浏览器标识。</span></span></span><input name="common_user_agent" type="text"></label>
-            <label>最小请求间隔（秒）<input name="common_api_delay_min_seconds" type="number" min="0" step="any" value="3"></label>
-            <label>最大请求间隔（秒）<input name="common_api_delay_max_seconds" type="number" min="0" step="any" value="5"></label>
           </div>
         </fieldset>
 
         <fieldset>
-          <legend>未完成任务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">时间值为 0 时关闭检查；日志保留时间为 0 时不自动清除。启用“超时与免费时间相同”后使用免费剩余时间。</span></span></legend>
+          <legend>记录清理</legend>
           <div class="grid two">
-            <label>免费剩余时间（小时）<input name="common_free_remaining_hours" type="number" min="0" step="1" value="8"></label>
-            <label>未完成任务超时（小时）<input name="common_incomplete_timeout_hours" type="number" min="0" step="1" value="8"></label>
-            <label>stallDL 连续时间（分钟）<input name="common_stall_dl_timeout_minutes" type="number" min="0" step="1" value="0"></label>
-            <label>stallDL 删除后冷却（小时）<input name="common_stall_dl_cooldown_hours" type="number" min="0" step="1" value="8"></label>
             <label><span class="label-with-help">日志、消息和历史记录保留时间（天） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">过期记录每天自动清理；设为 0 则不限制。刷魔判定所需的监控采样可能保留更久。</span></span></span><input name="common_log_retention_days" type="number" min="0" step="1" value="30"></label>
           </div>
-          <label class="check"><input name="common_incomplete_timeout_same_as_free_time" type="checkbox" checked> 未完成任务超时与免费剩余时间相同</label>
-          <label class="check"><input name="common_delete_unfinished_not_free" type="checkbox" checked> 未完成且失去免费优惠时删除</label>
         </fieldset>
 
         <div class="form-actions" data-autosave-feedback hidden>
@@ -541,28 +489,9 @@
             <label>用户名（可选）<span class="secret-control"><input name="qbit_username" data-secret-name="qbit_username" type="password" autocomplete="username" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
             <label>密码（可选）<span class="secret-control"><input name="qbit_password" data-secret-name="qbit_password" type="password" autocomplete="current-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
             <label>API key（可选）<span class="secret-control"><input name="qbit_api_key" data-secret-name="qbit_api_key" type="password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
-            <label><span class="label-with-help">默认分类 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">自动添加到 qBittorrent 的任务使用此分类。</span></span></span><input name="qbit_default_category" type="text"></label>
-            <label><span class="label-with-help">默认标签 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">多个标签用逗号分隔。</span></span></span><input name="qbit_default_tags" type="text"></label>
           </div>
           <label class="check"><input name="qbit_verify_cert" type="checkbox"> 校验 HTTPS 证书</label>
           <div class="test-line"><button type="button" class="button secondary" data-test="qbit">测试 qBittorrent</button><span id="test-qbit" class="test-result"></span></div>
-        </fieldset>
-
-        <fieldset>
-          <legend>M-Team <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">API key 显示为掩码；点眼睛查看或编辑，清空后离开输入框会自动删除。</span></span></legend>
-          <div class="grid two">
-            <label>API 地址<input name="mt_host" type="url" placeholder="https://api.m-team.cc"></label>
-            <label>API key<span class="secret-control"><input name="mt_api_key" data-secret-name="mt_api_key" type="password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
-            <label><span class="label-with-help">刷流 RSS <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">刷流服务必填。</span></span></span><input name="mt_rss_url_brush" type="url"></label>
-            <label><span class="label-with-help">新种监控 RSS <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">可选，用于新种监控。</span></span></span><input name="mt_rss_url_movie" type="url"></label>
-          </div>
-          <label class="check"><input name="use_ipv6_download" type="checkbox"> 下载链接优先使用 IPv6</label>
-          <div class="test-line">
-            <button type="button" class="button secondary" data-test="mteam">测试 M-Team API</button>
-            <button type="button" class="button secondary" data-test="rss">测试 RSS</button>
-            <span id="test-mteam" class="test-result"></span>
-            <span id="test-rss" class="test-result"></span>
-          </div>
         </fieldset>
 
         <div class="form-actions" data-autosave-feedback hidden>
@@ -575,6 +504,22 @@
     </section>
 
     <section class="view" id="view-brush-settings" hidden>
+      <div class="section-heading"><h2>站点刷流设置</h2></div>
+      <div id="site-brush-tabs" class="site-brush-tabs" role="tablist" aria-label="选择站点"></div>
+      <div id="site-space-summary" class="notice" role="status"></div>
+      <div id="site-brush-runtime-status" class="field-help" role="status"></div>
+      <details class="site-create-panel">
+        <summary>添加站点</summary>
+        <form id="site-create-form" class="settings-form">
+          <div class="grid two">
+            <label>站点类型<select name="adapter_type"><option value="generic">通用 RSS</option><option value="mteams">M-Team</option></select></label>
+            <label>站点名称<input name="name" type="text" maxlength="80" required></label>
+            <label data-generic-create>qBittorrent 标签（可选，默认站点名称）<input name="qbit_tag" type="text"></label>
+            <label data-generic-create>RSS 地址<input name="rss_url" type="url"></label>
+          </div>
+          <div class="test-line"><button class="button secondary" type="submit">创建站点</button><span id="site-create-status" class="test-result" role="status"></span></div>
+        </form>
+      </details>
       <form id="brush-settings-form" class="settings-form">
         <div class="section-heading">
           <div>
@@ -582,6 +527,89 @@
           </div>
         </div>
         <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
+
+        <fieldset>
+          <legend>M-Team <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">API key 显示为掩码；点眼睛查看或编辑，清空后离开输入框会自动删除。</span></span></legend>
+          <div class="grid two">
+            <label data-default-mteam-only><span class="label-with-help">默认分类 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">手动添加 M-Team 种子时使用。</span></span></span><input name="qbit_default_category" type="text"></label>
+            <label data-default-mteam-only><span class="label-with-help">默认标签 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">手动添加 M-Team 种子时使用。</span></span></span><input name="qbit_default_tags" type="text"></label>
+            <label>API 地址<input name="mt_host" type="url" placeholder="https://api.m-team.cc"></label>
+            <label>API key<span class="secret-control"><input name="mt_api_key" data-secret-name="mt_api_key" type="password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+            <label><span class="label-with-help">刷流 RSS <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">刷流服务必填。</span></span></span><input name="mt_rss_url_brush" type="url"></label>
+            <label data-default-mteam-only><span class="label-with-help">新种监控 RSS <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">可选，用于默认 M-Team 的新种监控。</span></span></span><input name="mt_rss_url_movie" type="url"></label>
+          </div>
+          <label class="check"><input name="use_ipv6_download" type="checkbox"> 下载链接优先使用 IPv6</label>
+          <div class="test-line">
+            <button type="button" class="button secondary" data-test="mteam">测试 M-Team API</button>
+            <button type="button" class="button secondary" data-test="rss">测试 RSS</button>
+            <span id="test-mteam" class="test-result"></span>
+            <span id="test-rss" class="test-result"></span>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Seedbox 检测 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">检测到任意活动客户端带有 Seedbox 标识时暂停全部 qBittorrent 任务，避免下载流量被错误统计。</span></span></legend>
+          <label class="check"><input name="seedbox_auto_pause_tasks" type="checkbox"> 检测到 Seedbox 后自动暂停全部任务</label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">每类通知独立设置级别并可单独测试；分组和图标由系统固定。刷流失败与种子下载完成的自动检测尚未实现。</span></span></legend>
+          <label class="check"><input name="bark_enabled" type="checkbox"> 启用 Bark 推送</label>
+          <label><span class="label-with-help">Bark API Key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改或清空后，离开输入框即自动保存。</span></span></span>
+            <span class="secret-control"><input name="bark_api_key" data-secret-name="bark_api_key" type="password" autocomplete="new-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
+            <small class="field-help field-help-inline" id="bark-api-key-status">API Key 尚未设置</small>
+          </label>
+          <div class="settings-suboptions bark-rules">
+            <div class="bark-rule">
+              <label class="check"><input name="bark_seedbox_enabled" type="checkbox"> Seedbox 检测</label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_seedbox_level"><option value="critical">‼️重要警告</option><option value="timeSensitive" selected>⚠️时效性通知</option><option value="active">亮屏通知</option><option value="passive">安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-seedbox">测试此规则</button><span id="test-bark-seedbox" class="test-result"></span></div>
+            </div>
+            <div class="bark-rule">
+              <label class="check"><input name="bark_account_info_failure_enabled" type="checkbox"> 账号信息读取失败</label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_account_info_failure_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-account_info_failure">测试此规则</button><span id="test-bark-account_info_failure" class="test-result"></span></div>
+            </div>
+            <div class="bark-rule">
+              <label class="check"><input name="bark_brush_failure_enabled" type="checkbox" disabled> 刷流失败检测 <small class="field-help-inline">（检测未完成）</small></label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_brush_failure_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-brush_failure">测试此规则</button><span id="test-bark-brush_failure" class="test-result"></span></div>
+            </div>
+            <div class="bark-rule">
+              <label class="check"><input name="bark_download_complete_enabled" type="checkbox" disabled> 种子下载完成检测 <small class="field-help-inline">（检测未完成）</small></label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_download_complete_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active">亮屏通知</option><option value="passive" selected>安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-download_complete">测试此规则</button><span id="test-bark-download_complete" class="test-result"></span></div>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>本站 API 请求间隔</legend>
+          <div class="grid two">
+            <label>最小请求间隔（秒）<input name="common_api_delay_min_seconds" type="number" min="0" step="any" value="3"></label>
+            <label>最大请求间隔（秒）<input name="common_api_delay_max_seconds" type="number" min="0" step="any" value="5"></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>未完成任务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">时间值为 0 时关闭检查；日志保留时间为 0 时不自动清除。启用“超时与免费时间相同”后使用免费剩余时间。</span></span></legend>
+          <div class="grid two">
+            <label>免费剩余时间（小时）<input name="common_free_remaining_hours" type="number" min="0" step="1" value="8"></label>
+            <label>未完成任务超时（小时）<input name="common_incomplete_timeout_hours" type="number" min="0" step="1" value="8"></label>
+            <label>stallDL 连续时间（分钟）<input name="common_stall_dl_timeout_minutes" type="number" min="0" step="1" value="0"></label>
+            <label>stallDL 删除后冷却（小时）<input name="common_stall_dl_cooldown_hours" type="number" min="0" step="1" value="8"></label>
+          </div>
+          <label class="check"><input name="common_incomplete_timeout_same_as_free_time" type="checkbox" checked> 未完成任务超时与免费剩余时间相同</label>
+          <label class="check"><input name="common_delete_unfinished_not_free" type="checkbox" checked> 未完成且失去免费优惠时删除</label>
+        </fieldset>
 
         <fieldset>
           <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">空间上限按刷流任务总大小计算；0 表示不限，通用设置的磁盘下限仍生效。</span></span></legend>
@@ -642,6 +670,29 @@
 
         <div class="form-actions" data-autosave-feedback hidden>
           <span id="settings-status-brush" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+          <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
+        </div>
+      </form>
+      <form id="generic-brush-settings-form" class="settings-form" hidden>
+        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
+        <fieldset>
+          <legend>通用 RSS 刷流</legend>
+          <div class="grid two">
+            <label class="check"><input name="enabled" type="checkbox"> 启用后台刷流</label>
+            <label>运行间隔（秒）<input name="interval_seconds" type="number" min="30" max="86400" step="1" value="240"></label>
+            <label>站点名称<input name="name" type="text" maxlength="80" required></label>
+            <label>qBittorrent 标签<input name="qbit_tag" type="text" required></label>
+            <label>RSS 地址<input name="rss_url" type="url" required></label>
+            <label>本站刷流空间上限（GB，0 不限制）<input name="max_space_gb" type="number" min="0" step="any" value="100"></label>
+            <label>最小种子大小（GB）<input name="min_torrent_size_gb" type="number" min="0" step="any" value="0.1"></label>
+            <label>最大种子大小（GB）<input name="max_torrent_size_gb" type="number" min="0" step="any" value="50"></label>
+            <label>发布时间范围（小时）<input name="publish_before_hours" type="number" min="0" step="1" value="24"></label>
+            <label>未完成任务数上限<input name="max_unfinished_downloads" type="number" min="0" step="1" value="50"></label>
+          </div>
+          <p class="field-help">通用站点从 RSS 的种子文件读取大小；不调用站点账号 API，也不检查免费优惠。</p>
+        </fieldset>
+        <div class="form-actions" data-autosave-feedback hidden>
+          <span class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>

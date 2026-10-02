@@ -303,6 +303,15 @@ tr:last-child td { border-bottom: 0; }
 .task-tab-panel:not([hidden]) { animation: view-enter 180ms ease-out both; }
 .task-tab-panel[hidden] { display: none; }
 .task-tab-panel { padding-top: 14px; }
+.site-brush-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.site-brush-tab[aria-selected="true"] { background: var(--primary); color: white; }
+.site-create-panel { margin: 8px 0 18px; }
+.site-create-panel summary { cursor: pointer; color: var(--primary); font-weight: 600; }
+.site-create-panel[open] { padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.site-create-panel .settings-form { margin-top: 12px; }
+#brush-settings-form[hidden], #generic-brush-settings-form[hidden],
+#site-create-form [hidden], #brush-settings-form [data-default-mteam-only][hidden] { display: none; }
+#brush-settings-form:not([hidden]), #generic-brush-settings-form:not([hidden]) { animation: view-enter 180ms ease-out both; }
 .task-tab-panel > .task-group { margin: 0 0 16px; }
 .task-tab-panel > .task-group:last-child { margin-bottom: 0; }
 .task-group-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 14px 16px; background: var(--surface-soft); border-bottom: 1px solid var(--border); border-radius: 6px 6px 0 0; }
