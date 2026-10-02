@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import ipaddress
+import copy
 import json
 import os
 import re
 import threading
+import time
+from uuid import uuid4
+from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +24,9 @@ from .settings_schema import (
     DEFAULT_SETTINGS,
     DEFAULT_SETTINGS_PATH,
     FLOAT_SETTINGS,
+    GENERIC_BRUSH_DEFAULTS,
     INTEGER_SETTINGS,
+    MTEAM_SITE_SETTING_KEYS,
     SECRET_KEYS,
 )
 
@@ -51,7 +57,7 @@ class SettingsStore:
             except FileNotFoundError:
                 signature = None
             if self._cached is not None and signature == self._signature:
-                return dict(self._cached)
+                return copy.deepcopy(self._cached)
             values = dict(DEFAULT_SETTINGS)
             loaded = {}
             if signature is not None:
@@ -64,16 +70,55 @@ class SettingsStore:
                 values.update(
                     {key: value for key, value in loaded.items() if key in DEFAULT_SETTINGS}
                 )
-            self._apply_legacy_common_values(values, loaded)
+            sites = loaded.get("site_configs")
+            migrate_legacy = signature is not None and sites is None
+            if sites is None:
+                self._apply_legacy_common_values(values, loaded)
+            if sites is not None and not isinstance(sites, dict):
+                raise WebAppError("站点配置格式无效，已保留原文件", 500)
+            if sites is None:
+                sites = {
+                    "mteam-default": {
+                        "site_id": "mteam-default", "adapter_type": "mteams",
+                        "name": "M-Team",
+                        "settings": {key: values[key] for key in MTEAM_SITE_SETTING_KEYS},
+                    }
+                }
+            else:
+                sites = copy.deepcopy(sites)
+                mteam = sites.get("mteam-default")
+                if not isinstance(mteam, dict):
+                    raise WebAppError("M-Team 站点配置缺失，已保留原文件", 500)
+                site_settings = mteam.get("settings")
+                if not isinstance(site_settings, dict):
+                    raise WebAppError("M-Team 设置格式无效，已保留原文件", 500)
+                values.update({key: value for key, value in site_settings.items() if key in MTEAM_SITE_SETTING_KEYS})
+            values["site_configs"] = sites
+            if sites is not None and not migrate_legacy:
+                self._apply_legacy_common_values(values, loaded)
+            if migrate_legacy:
+                backup = self.path.with_name(f"{self.path.name}.pre-sites-{time.time_ns()}.bak")
+                descriptor = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                with os.fdopen(descriptor, "wb") as handle:
+                    handle.write(self.path.read_bytes())
+                atomic_write_json(
+                    self.path,
+                    {key: value for key, value in values.items()
+                     if key not in MTEAM_SITE_SETTING_KEYS},
+                )
+                stat = self.path.stat()
+                signature = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
             self._cached = values
             self._signature = signature
-            return dict(values)
+            return copy.deepcopy(values)
 
     @staticmethod
     def _apply_legacy_common_values(values: dict[str, Any], loaded: dict[str, Any]) -> None:
         """Expose common settings when an older file only has feature keys."""
 
         for common_key, legacy_keys in COMMON_LEGACY_KEYS.items():
+            if common_key in MTEAM_SITE_SETTING_KEYS and "site_configs" in loaded:
+                continue
             if common_key in loaded:
                 continue
             for legacy_key in legacy_keys:
@@ -84,6 +129,7 @@ class SettingsStore:
     def public(self) -> dict[str, Any]:
         values = self.load()
         result = {key: value for key, value in values.items() if key not in SECRET_KEYS}
+        result.pop("site_configs", None)
         result["secret_status"] = {
             key: bool(str(values.get(key, "")).strip()) for key in sorted(SECRET_KEYS)
         }
@@ -223,10 +269,183 @@ class SettingsStore:
             raise WebAppError("刷魔最小种子大小不能大于最大种子大小")
 
         if values != previous or not self.path.is_file():
+            values["site_configs"]["mteam-default"]["settings"] = {
+                key: values[key] for key in MTEAM_SITE_SETTING_KEYS
+            }
             self._save(values)
         return self.public()
 
+    def site_configs(self, *, include_secrets: bool = False) -> list[dict[str, Any]]:
+        sites = self.load()["site_configs"]
+        return [copy.deepcopy(site) if include_secrets else self._public_site(site)
+                for site in sites.values()]
+
+    def create_site(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            if not isinstance(payload, dict):
+                raise WebAppError("站点内容必须是 JSON 对象")
+            adapter_type = str(payload.get("adapter_type") or "").strip()
+            if adapter_type not in {"mteams", "generic"}:
+                raise WebAppError("站点类型只支持 M-Team 或通用 RSS")
+            name = self._site_name(payload.get("name"))
+            values = self.load()
+            if any(site.get("name", "").casefold() == name.casefold()
+                   for site in values["site_configs"].values()):
+                raise WebAppError("站点名称已存在")
+            site_id = f"site-{uuid4().hex[:12]}"
+            defaults = (
+                {key: DEFAULT_SETTINGS[key] for key in MTEAM_SITE_SETTING_KEYS}
+                if adapter_type == "mteams" else dict(GENERIC_BRUSH_DEFAULTS)
+            )
+            if adapter_type == "mteams":
+                defaults["mt_api_key"] = ""
+                defaults["bark_api_key"] = ""
+                defaults["mt_rss_url_brush"] = ""
+                defaults["mt_rss_url_movie"] = ""
+                defaults["brush_enabled"] = False
+                defaults["brush_tags"] = site_id
+                defaults["brush_category"] = name
+            else:
+                defaults["qbit_tag"] = name
+            settings = self._validate_site_settings(adapter_type, defaults, payload.get("settings", {}))
+            self._check_site_tag(values["site_configs"], site_id, adapter_type, settings)
+            values["site_configs"][site_id] = {
+                "site_id": site_id, "adapter_type": adapter_type,
+                "name": name, "settings": settings,
+            }
+            self._save(values)
+            return self._public_site(values["site_configs"][site_id])
+
+    def update_site(self, site_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            values = self.load()
+            site = values["site_configs"].get(site_id)
+            if not isinstance(site, dict):
+                raise WebAppError("站点不存在", 404)
+            if not isinstance(payload, dict):
+                raise WebAppError("站点内容必须是 JSON 对象")
+            if "name" in payload:
+                name = self._site_name(payload["name"])
+                if site_id == "mteam-default" and name != "M-Team":
+                    raise WebAppError("默认 M-Team 站点不能重命名")
+                if any(other_id != site_id and other.get("name", "").casefold() == name.casefold()
+                       for other_id, other in values["site_configs"].items()):
+                    raise WebAppError("站点名称已存在")
+                site["name"] = name
+            site["settings"] = self._validate_site_settings(
+                site["adapter_type"], site["settings"], payload.get("settings", {})
+            )
+            self._check_site_tag(values["site_configs"], site_id, site["adapter_type"], site["settings"])
+            if site_id == "mteam-default":
+                values.update(site["settings"])
+            self._save(values)
+            return self._public_site(site)
+
+    @staticmethod
+    def _site_name(value: Any) -> str:
+        name = str(value or "").strip()
+        if not name or len(name) > 80 or any(char in name for char in "\r\n"):
+            raise WebAppError("站点名称须为 1–80 个字符且不能包含换行")
+        return name
+
+    @staticmethod
+    def _public_site(site: dict[str, Any]) -> dict[str, Any]:
+        item = copy.deepcopy(site)
+        item["settings"] = {
+            key: value for key, value in item["settings"].items() if key not in SECRET_KEYS
+        }
+        item["secret_status"] = {
+            key: bool(str(site["settings"].get(key, "")).strip())
+            for key in SECRET_KEYS if key in site["settings"]
+        }
+        return item
+
+    @staticmethod
+    def _check_site_tag(
+        sites: dict[str, Any], site_id: str, adapter_type: str, settings: dict[str, Any]
+    ) -> None:
+        tag = str(settings.get("qbit_tag") if adapter_type == "generic"
+                  else settings.get("brush_tags", "")).strip()
+        if site_id != "mteam-default" and (not tag or "," in tag or any(c in tag for c in "\r\n")):
+            raise WebAppError("每个站点须使用一个独立的 qBittorrent 标签")
+        tags = {value.strip() for value in tag.split(",") if value.strip()}
+        for other_id, other in sites.items():
+            if other_id == site_id:
+                continue
+            other_settings = other.get("settings", {})
+            other_tag = str(other_settings.get("qbit_tag") if other.get("adapter_type") == "generic"
+                            else other_settings.get("brush_tags", "")).strip()
+            if tags & {value.strip() for value in other_tag.split(",") if value.strip()}:
+                raise WebAppError(f"qBittorrent 标签已被站点 {other.get('name')} 使用")
+
+    @staticmethod
+    def _validate_site_settings(
+        adapter_type: str, previous: dict[str, Any], patch: Any
+    ) -> dict[str, Any]:
+        if not isinstance(patch, dict):
+            raise WebAppError("站点设置必须是 JSON 对象")
+        allowed = MTEAM_SITE_SETTING_KEYS if adapter_type == "mteams" else GENERIC_BRUSH_DEFAULTS.keys()
+        unknown = set(patch) - set(allowed)
+        if unknown:
+            raise WebAppError(f"未知站点设置：{', '.join(sorted(unknown))}")
+        result = dict(previous)
+        for key, value in patch.items():
+            if key in BOOLEAN_SETTINGS or key == "enabled":
+                result[key] = bool(value)
+            elif key in INTEGER_SETTINGS or key in {"interval_seconds", "publish_before_hours", "max_unfinished_downloads"}:
+                lower, upper = INTEGER_SETTINGS.get(key, {
+                    "interval_seconds": (30, 86400),
+                    "publish_before_hours": (0, 720),
+                    "max_unfinished_downloads": (0, 1_000_000),
+                }.get(key, (0, 1_000_000)))
+                try:
+                    number = int(value)
+                except (TypeError, ValueError) as exc:
+                    raise WebAppError(f"{key} 必须是整数") from exc
+                if not lower <= number <= upper:
+                    raise WebAppError(f"{key} 必须在 {lower} 到 {upper} 之间")
+                result[key] = number
+            elif key in FLOAT_SETTINGS or key in {"min_torrent_size_gb", "max_torrent_size_gb", "max_space_gb"}:
+                lower, upper = FLOAT_SETTINGS.get(key, (0, 1_000_000))
+                try:
+                    number = float(value)
+                except (TypeError, ValueError) as exc:
+                    raise WebAppError(f"{key} 必须是数字") from exc
+                if not lower <= number <= upper:
+                    raise WebAppError(f"{key} 必须在 {lower} 到 {upper} 之间")
+                result[key] = number
+            elif key in BARK_NOTIFICATION_LEVEL_SETTINGS:
+                level = str(value).strip()
+                if level not in BARK_NOTIFICATION_LEVELS:
+                    raise WebAppError(f"{key} 不是有效的 Bark 通知级别")
+                result[key] = level
+            else:
+                result[key] = str(value or "").strip()
+        if adapter_type == "generic":
+            if result["min_torrent_size_gb"] > result["max_torrent_size_gb"]:
+                raise WebAppError("最小种子大小不能大于最大种子大小")
+            rss = str(result["rss_url"])
+            if rss or result["enabled"]:
+                try:
+                    parsed = urlsplit(rss)
+                    valid_rss = parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+                except ValueError:
+                    valid_rss = False
+                if not valid_rss:
+                    raise WebAppError("请填写有效的 HTTP(S) RSS 地址")
+            if not result["qbit_tag"]:
+                raise WebAppError("qBittorrent 标签不能为空")
+        else:
+            for low, high in (
+                ("brush_min_torrent_size_gb", "brush_max_torrent_size_gb"),
+                ("common_api_delay_min_seconds", "common_api_delay_max_seconds"),
+            ):
+                if float(result[low]) > float(result[high]):
+                    raise WebAppError(f"{low} 不能大于 {high}")
+        return result
+
     def _save(self, values: dict[str, Any]) -> None:
         with self._lock:
-            atomic_write_json(self.path, values)
+            stored = {key: value for key, value in values.items() if key not in MTEAM_SITE_SETTING_KEYS}
+            atomic_write_json(self.path, stored)
             self._cached = None

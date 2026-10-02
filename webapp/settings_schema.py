@@ -31,6 +31,7 @@ BARK_NOTIFICATION_LEVEL_SETTINGS = frozenset(
 )
 
 
+
 def resolve_database_path(settings_path: Path | str | None = None) -> Path:
     settings = Path(settings_path or os.environ.get("WEB_SETTINGS_PATH") or DEFAULT_SETTINGS_PATH)
     return Path(
@@ -398,6 +399,32 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         os.environ.get("WEB_COMMON_STALL_DL_COOLDOWN_HOURS", "8")
     ),
     "common_log_retention_days": int(os.environ.get("WEB_COMMON_LOG_RETENTION_DAYS", "30")),
+}
+
+# Site-owned fields are persisted under site_configs[mteam-default]. The
+# runtime still receives flat aliases until its legacy M-Team code is retired.
+MTEAM_SITE_SETTING_KEYS = frozenset(
+    key for key in DEFAULT_SETTINGS
+    if key.startswith(("mt_", "brush_", "bark_", "seedbox_"))
+    or key in {"use_ipv6_download", "qbit_default_category", "qbit_default_tags"}
+    or key in {
+        "common_api_delay_min_seconds", "common_api_delay_max_seconds",
+        "common_free_remaining_hours", "common_incomplete_timeout_hours",
+        "common_incomplete_timeout_same_as_free_time", "common_delete_unfinished_not_free",
+        "common_stall_dl_timeout_minutes", "common_stall_dl_cooldown_hours",
+    }
+)
+
+GENERIC_BRUSH_DEFAULTS: dict[str, Any] = {
+    "rss_url": "",
+    "qbit_tag": "",
+    "enabled": False,
+    "interval_seconds": 240,
+    "min_torrent_size_gb": 0.1,
+    "max_torrent_size_gb": 50.0,
+    "max_space_gb": 100.0,
+    "publish_before_hours": 24,
+    "max_unfinished_downloads": 50,
 }
 
 
