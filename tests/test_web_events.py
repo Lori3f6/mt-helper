@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import unittest
+from itertools import count
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from webapp.server import WebRequestHandler
 
@@ -48,6 +50,47 @@ class _DisconnectingWriter:
 
 
 class WebEventTests(unittest.TestCase):
+    def test_sse_observes_other_site_progress_but_ignores_each_site_countdown(self) -> None:
+        for progress_changes in (True, False):
+            with self.subTest(progress_changes=progress_changes):
+                backend = _StatusBackend()
+                reads = count()
+
+                def brush_status():
+                    read = next(reads)
+                    return {"enabled": False, "sites": [
+                        {"site_id": "mteam-default", "progress_percent": 0,
+                         "next_run_in_seconds": 20 - read},
+                        {"site_id": "other", "progress_percent": min(read, 1) * 50 if progress_changes else 0,
+                         "next_run_in_seconds": 40 - read},
+                    ]}
+
+                backend.brush_status = brush_status
+                backend.messages_after = lambda _cursor: []
+                handler = object.__new__(WebRequestHandler)
+                handler.server = SimpleNamespace(backend=backend, auth=SimpleNamespace(enabled=False))
+                handler.headers = {}
+                handler.wfile = _DisconnectingWriter()
+
+                def flush():
+                    handler.wfile.flush_count += 1
+                    if handler.wfile.flush_count == 3:
+                        raise BrokenPipeError()
+
+                handler.wfile.flush = flush
+                handler.send_response = lambda _status: None
+                handler.send_header = lambda *_args: None
+                handler.end_headers = lambda: None
+                with patch("webapp.http_events.time.monotonic", side_effect=count(0, 2).__next__), \
+                        patch("webapp.http_events.time.sleep"):
+                    handler._stream_status_events()
+                events = [json.loads(line.removeprefix(b"data: "))
+                          for line in bytes(handler.wfile.data).splitlines()
+                          if line.startswith(b"data: ")]
+                self.assertEqual(len(events), 2 if progress_changes else 1)
+                if progress_changes:
+                    self.assertEqual(events[1]["brush"]["sites"][1]["progress_percent"], 50)
+
     def test_sse_sends_initial_status_and_exits_when_client_disconnects(self) -> None:
         handler = object.__new__(WebRequestHandler)
         handler.server = SimpleNamespace(backend=_StatusBackend(), auth=SimpleNamespace(enabled=False))

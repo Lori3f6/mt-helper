@@ -55,37 +55,25 @@
       <div class="notice" id="tasks-notice" hidden></div>
 
       <div class="status-summary-grid">
-        <div class="status-card panel" id="brush-status">
-          <div class="status-card-header">
+        <details class="status-card panel brush-dashboard" id="brush-status" open>
+          <summary class="status-card-header brush-dashboard-summary">
             <div class="status-title-group">
               <strong>刷流服务</strong>
-              <span id="brush-status-text" class="task-meta">正在读取状态…</span>
+              <span id="brush-status-text" class="task-meta">正在读取站点状态…</span>
             </div>
             <span id="brush-count" class="task-meta"></span>
+          </summary>
+          <div class="brush-dashboard-details">
+            <div id="brush-site-list" class="brush-site-list" aria-label="各站点刷流进度">
+              <p class="task-meta">正在读取站点…</p>
+            </div>
+            <div class="status-metrics-grid brush-total-metrics">
+              <div><span>全部站点任务</span><strong id="brush-count-val">0 个</strong></div>
+              <div><span>总磁盘占用</span><strong id="brush-disk-stats">0 B / 0 B</strong></div>
+              <div><span>总实时带宽</span><strong id="brush-speed-stats"><span class="speed-arrow up">↑</span>0 B/s <span class="speed-arrow down">↓</span>0 B/s</strong></div>
+            </div>
           </div>
-          <button class="brush-cycle-progress brush-candidate-trigger" id="brush-candidate-trigger" type="button" aria-haspopup="dialog" aria-controls="brush-candidate-dialog" title="查看本轮全部 RSS 候选与添加结果">
-            <span class="brush-cycle-progress-header">
-              <span id="brush-progress-label">等待读取进度…</span>
-              <span id="brush-progress-percent">0%</span>
-            </span>
-            <span id="brush-progress-track" class="brush-progress-track" role="progressbar" aria-label="刷流进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-              <span id="brush-progress-bar"></span>
-            </span>
-            <span class="brush-cycle-next">
-              <span>本次刷流预计剩余</span>
-              <strong id="brush-cycle-eta">—</strong>
-            </span>
-            <span class="brush-cycle-next">
-              <span>距离下次刷流</span>
-              <strong id="brush-next-run">—</strong>
-            </span>
-          </button>
-          <div class="status-metrics-grid">
-            <div><span>已追踪任务</span><strong id="brush-count-val">0 个</strong></div>
-            <div><span>磁盘占用</span><strong id="brush-disk-stats">0 B / 0 B</strong></div>
-            <div><span>实时带宽</span><strong id="brush-speed-stats"><span class="speed-arrow up">↑</span>0 B/s <span class="speed-arrow down">↓</span>0 B/s</strong></div>
-          </div>
-        </div>
+        </details>
 
         <div class="status-card panel" id="magic-dashboard">
           <div class="status-card-header">
@@ -174,10 +162,11 @@
           <button id="task-tab-other" class="task-tab" type="button" role="tab" aria-selected="false" aria-controls="task-panel-other" data-task-tab="other" tabindex="-1">其他</button>
         </div>
         <div id="task-panel-brush" class="task-tab-panel" role="tabpanel" aria-labelledby="task-tab-brush" tabindex="0">
-          <section class="panel-details task-group">
+          <div id="brush-task-site-tabs" class="task-tab-list brush-task-site-tabs" role="tablist" aria-label="刷流站点"></div>
+          <section id="brush-site-task-panel" class="panel-details task-group brush-site-task-panel" role="tabpanel" tabindex="0">
             <header class="task-group-heading">
               <div class="summary-left">
-                <h2>刷流任务</h2>
+                <span id="brush-task-site-name" class="brush-task-site-name">M-Team</span><span class="task-path-separator" aria-hidden="true">/</span><h2>刷流任务</h2>
                 <span id="brush-task-count" class="task-meta"></span>
               </div>
             </header>

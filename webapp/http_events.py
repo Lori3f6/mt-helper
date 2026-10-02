@@ -48,6 +48,12 @@ def stream_status_events(request) -> None:
                     brush_signature_data = dict(brush)
                     # The browser renders this countdown locally every second.
                     brush_signature_data.pop("next_run_in_seconds", None)
+                    if "sites" in brush_signature_data:
+                        brush_signature_data["sites"] = [
+                            {key: value for key, value in site.items()
+                             if key != "next_run_in_seconds"}
+                            for site in brush_signature_data["sites"]
+                        ]
                     brush_signature = json.dumps(
                         brush_signature_data, ensure_ascii=False, sort_keys=True
                     )

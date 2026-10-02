@@ -2,6 +2,6 @@
   "name": "mt-helper-webapp",
   "private": true,
   "scripts": {
-    "test": "node --experimental-vm-modules --test tests/frontend/"
+    "test": "node --experimental-vm-modules --test tests/frontend/*.test.cjs"
   }
 }

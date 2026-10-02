@@ -392,7 +392,23 @@ class WebBackend:
         )
 
     def brush_status(self) -> dict[str, Any]:
-        return self.brush.status()
+        # Preserve the default site's fields for CLI and existing API clients.
+        default_status = self.brush.status()
+        with self._site_registry_lock:
+            services = {MTEAM_SITE.site_id: self.brush, **self.site_brushes}
+        sites = []
+        for site in self.settings.site_configs():
+            service = services.get(site["site_id"])
+            if service is None:
+                continue
+            status = default_status if service is self.brush else service.status()
+            sites.append({
+                **status,
+                "site_id": site["site_id"],
+                "site_name": site["name"],
+                "adapter_type": site["adapter_type"],
+            })
+        return {**default_status, "sites": sites}
 
     def messages(self, page: int = 1, page_size: int = 20, severity: str = "all") -> dict[str, Any]:
         self._sync_site_messages()
@@ -522,11 +538,18 @@ class WebBackend:
         result["hours"] = hours
         return result
 
-    def start_brush(self) -> dict[str, Any]:
-        return self.brush.start_brush()
+    def _brush_service(self, site_id: str) -> BrushService:
+        with self._site_registry_lock:
+            service = self.brush if site_id == MTEAM_SITE.site_id else self.site_brushes.get(site_id)
+        if service is None:
+            raise WebAppError("站点不存在", 404)
+        return service
 
-    def stop_brush(self) -> dict[str, Any]:
-        return self.brush.set_enabled(False)
+    def start_brush(self, site_id: str = MTEAM_SITE.site_id) -> dict[str, Any]:
+        return self._brush_service(site_id).start_brush()
+
+    def stop_brush(self, site_id: str = MTEAM_SITE.site_id) -> dict[str, Any]:
+        return self._brush_service(site_id).set_enabled(False)
 
     def trigger_brush(self) -> dict[str, Any]:
         try:

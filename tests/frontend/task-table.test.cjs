@@ -117,6 +117,11 @@ async function createApp() {
   const app = {
     state: namespace("state").state,
     renderTasks: namespace("tasks").renderTasks,
+    selectBrushTaskSite: namespace("tasks").selectBrushTaskSite,
+    updateBrushTaskSelectionUi: namespace("tasks").updateBrushTaskSelectionUi,
+    brushTasksForSite: namespace("brush-sites").brushTasksForSite,
+    brushNextRunText: namespace("brush").brushNextRunText,
+    registry,
     bindSortHandlers: namespace("events").bindSortHandlers,
     formatBytes: namespace("format").formatBytes,
     formatSpeed: namespace("format").formatSpeed,
@@ -160,6 +165,51 @@ const BRUSH_ITEMS = [
   task({ hash: "b2", name: "甲", size: 100, progress: 1, dlspeed: 10, upspeed: 1, uploaded: 100, downloaded: 1000, state: "error" }),
   task({ hash: "b3", name: "丙", size: 200, progress: 2, dlspeed: 20, upspeed: 2, uploaded: 200, downloaded: 2000, state: "uploading" }),
 ];
+
+test("刷流站点筛选隔离任务、分页与批量选择，刷新后保持所选站点", async () => {
+  const { app, brushBody } = await createApp();
+  const selectPage = new FakeElement("input");
+  app.registry.set("#brush-select-page", selectPage);
+  app.state.brushSites = [
+    { site_id: "mteam-default", site_name: "M-Team" },
+    { site_id: "other", site_name: "Other PT" },
+    { site_id: "empty", site_name: "Empty PT" },
+  ];
+  const items = [
+    task({ hash: "m", name: "M-Team 任务", site_id: "mteam-default" }),
+    ...Array.from({ length: 12 }, (_, i) => task({ hash: `o${i}`, name: `其他任务${i}`, site_id: "other" })),
+  ];
+  app.renderTasks(payload(items, []));
+  assert.deepEqual(rowNames(brushBody), ["M-Team 任务"]);
+  app.state.selectedBrushHashes.add("m");
+  app.selectBrushTaskSite("other");
+  assert.equal(app.state.selectedBrushHashes.size, 0, "切换站点应清除隐藏任务的选择");
+  assert.equal(app.brushTasksForSite().length, 12);
+  assert.equal(rowNames(brushBody).length, 10);
+  app.state.selectedBrushHashes.add("m");
+  app.updateBrushTaskSelectionUi();
+  assert.equal(selectPage.checked, false, "其他站点任务不能让本页全选");
+  app.state.brushTaskPage = 2;
+  app.renderTasks(payload(items, []));
+  assert.deepEqual(rowNames(brushBody), ["其他任务10", "其他任务11"]);
+  assert.equal(app.state.brushTaskSiteId, "other");
+  assert.equal(app.state.selectedBrushHashes.size, 0);
+  app.selectBrushTaskSite("mteam-default");
+  app.selectBrushTaskSite("other");
+  assert.equal(app.state.brushTaskPage, 2, "每个站点恢复自己的页码");
+  app.selectBrushTaskSite("empty");
+  assert.ok(brushBody.innerHTML.includes("暂无任务"));
+  assert.equal(selectPage.disabled, true);
+});
+
+test("各站点倒计时使用自己的运行状态和等待时间", async () => {
+  const { app } = await createApp();
+  assert.equal(app.brushNextRunText({ enabled: true, next_run_in_seconds: 65 }, 5), "1分0秒");
+  assert.equal(app.brushNextRunText({ enabled: true, next_run_in_seconds: 125 }, 5), "2分0秒");
+  assert.equal(app.brushNextRunText({ enabled: false }, 5), "已停止");
+  assert.equal(app.brushNextRunText({ enabled: true, running: true, progress_activity: "cycle" }, 5), "本轮完成后开始计时");
+  assert.equal(app.brushNextRunText({ enabled: true, scheduler_ready: false }, 5), "等待配置");
+});
 
 function rowNames(body) {
   return [...body.innerHTML.matchAll(/<div class="task-name">(.*?)<\/div>/g)].map((match) => match[1]);

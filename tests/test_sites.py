@@ -7,7 +7,10 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import Mock, patch
 
+from webapp.backend import WebBackend
+from webapp.errors import WebAppError
 from webapp.brushing.policy import BrushPolicy
 from webapp.settings import SettingsStore
 from webapp.sites import MTEAM_SITE, SiteRegistry
@@ -17,6 +20,47 @@ from webapp.storage.messages import MessageStore
 
 
 class SiteFoundationTests(unittest.TestCase):
+    def test_dashboard_status_includes_each_site_without_connection_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            backend = WebBackend(SettingsStore(Path(directory) / "settings.json"))
+            backend.settings.update({"mt_api_key": "private-api-key"})
+            other = backend.create_site({
+                "adapter_type": "generic", "name": "Other PT",
+                "settings": {"rss_url": "https://example.test/rss?token=private-rss-token"},
+            })
+            backend.brush._set_progress(25, "M-Team 候选")
+            backend.site_brushes[other["site_id"]]._set_progress(75, "其他站点候选")
+            status = backend.brush_status()
+            self.assertEqual(status["progress_percent"], 25)
+            self.assertEqual([site["site_name"] for site in status["sites"]], ["M-Team", "Other PT"])
+            self.assertEqual([site["progress_percent"] for site in status["sites"]], [25, 75])
+            self.assertNotIn("private-api-key", str(status))
+            self.assertNotIn("private-rss-token", str(status))
+            self.assertTrue(all("settings" not in site for site in status["sites"]))
+
+    def test_dashboard_controls_only_change_the_requested_site(self):
+        with tempfile.TemporaryDirectory() as directory:
+            backend = WebBackend(SettingsStore(Path(directory) / "settings.json"))
+            backend.settings.update({"brush_enabled": False})
+            other = backend.create_site({
+                "adapter_type": "generic", "name": "Other PT",
+                "settings": {"rss_url": "https://example.test/rss"},
+            })
+            site_id = other["site_id"]
+            service = backend.site_brushes[site_id]
+            with patch.object(service, "_qbit_client", return_value=Mock()):
+                self.assertTrue(backend.start_brush(site_id)["enabled"])
+            self.assertFalse(backend.brush.status()["enabled"])
+            backend.brush.set_enabled(True)
+            self.assertFalse(backend.stop_brush(site_id)["enabled"])
+            self.assertTrue(backend.brush.status()["enabled"])
+            self.assertFalse(service.status()["enabled"])
+            backend.stop_brush()
+            self.assertFalse(backend.brush.status()["enabled"])
+            with self.assertRaises(WebAppError) as raised:
+                backend.start_brush("missing-site")
+            self.assertEqual(raised.exception.status, 404)
+
     def test_mteam_policy_keeps_its_discount_and_ratio_rules(self):
         values = {
             "brush_min_torrent_size_gb": 0.1,

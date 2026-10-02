@@ -1,5 +1,6 @@
 import { loadMTeamInfo } from "./account.js";
 import { requestJson } from "./api.js";
+import { brushSites, brushTasksForSite, ensureBrushTaskSite, renderBrushSiteMetrics, taskSiteId } from "./brush-sites.js";
 import { renderCycleReport } from "./cycle-report.js";
 import { openDialog } from "./dialogs.js";
 import { $, showNotice, showToast } from "./dom.js";
@@ -7,6 +8,52 @@ import { discountBadge, escapeHtml, formatBytes, formatMagicCount, formatSpeed, 
 import { errorText, notifyErrorToast } from "./messages.js";
 import { updatePagination } from "./pagination.js";
 import { TASK_GROUPS, state } from "./state.js";
+import { updateSortIndicators } from "./sorting.js";
+
+export function renderBrushSiteTabs() {
+  ensureBrushTaskSite();
+  const sites = brushSites();
+  const tabs = $("#brush-task-site-tabs");
+  if (!tabs) return;
+  const signature = JSON.stringify(sites.map((site) => [
+    site.site_id, site.site_name, brushTasksForSite(site.site_id).length,
+  ]));
+  if (tabs.dataset.signature !== signature) {
+    const focused = tabs.contains(document.activeElement) ? document.activeElement?.dataset.brushTaskSite : null;
+    tabs.innerHTML = sites.map((site) => `<button id="brush-task-site-${escapeHtml(encodeURIComponent(site.site_id))}" class="task-tab brush-site-tab" type="button" role="tab" aria-controls="brush-site-task-panel" data-brush-task-site="${escapeHtml(site.site_id)}">${escapeHtml(site.site_name)}<span class="brush-site-tab-count">${brushTasksForSite(site.site_id).length}</span></button>`).join("");
+    tabs.dataset.signature = signature;
+    if (focused) [...tabs.querySelectorAll("[data-brush-task-site]")]
+      .find((tab) => tab.dataset.brushTaskSite === focused)?.focus();
+  }
+  for (const tab of tabs.querySelectorAll("[data-brush-task-site]")) {
+    const selected = tab.dataset.brushTaskSite === state.brushTaskSiteId;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    if (selected) $("#brush-site-task-panel")?.setAttribute("aria-labelledby", tab.id);
+  }
+  const name = $("#brush-task-site-name");
+  if (name) name.textContent = sites.find((site) => site.site_id === state.brushTaskSiteId)?.site_name || "站点";
+}
+
+export function selectBrushTaskSite(siteId, { focus = false } = {}) {
+  if (!brushSites().some((site) => site.site_id === siteId)) return;
+  if (siteId !== state.brushTaskSiteId) {
+    state.brushTaskViews.set(state.brushTaskSiteId, {
+      page: state.brushTaskPage, sort: { ...state.taskSort.brush },
+    });
+    state.brushTaskSiteId = siteId;
+    const view = state.brushTaskViews.get(siteId);
+    state.brushTaskPage = view?.page || 1;
+    state.taskSort.brush = view?.sort || { key: null, order: null };
+    state.selectedBrushHashes.clear();
+    try { window.localStorage.setItem("brush-task-site", siteId); } catch (_error) { /* Optional preference. */ }
+  }
+  renderBrushSiteTabs();
+  updateSortIndicators("brush");
+  refreshTaskGroup("brush", { forcePeerStats: true });
+  if (focus) [...document.querySelectorAll("[data-brush-task-site]")]
+    .find((tab) => tab.dataset.brushTaskSite === siteId)?.focus();
+}
 
 const REANNOUNCE_COOLDOWN_MS = 30_000;
 const REANNOUNCE_INFO_REFRESH_MS = 15_000;
@@ -235,9 +282,12 @@ export function taskRow(task, table = "brush") {
 export function renderTaskGroup(bodySelector, items, sortState, table = "brush") {
   const body = $(bodySelector);
   if (!body) return;
-  const ordered = TaskSort.sortTasks(items || [], sortState);
+  const scopedItems = table === "brush"
+    ? (items || []).filter((task) => taskSiteId(task) === state.brushTaskSiteId) : items || [];
+  const ordered = TaskSort.sortTasks(scopedItems, sortState);
   let visible = ordered;
   if (table === "brush") {
+    $("#brush-task-count").textContent = `共 ${ordered.length} 个`;
     const pageSize = state.brushTaskPageSize;
     const pages = Math.max(1, Math.ceil(ordered.length / pageSize));
     state.brushTaskPage = Math.min(Math.max(1, state.brushTaskPage), pages);
@@ -271,7 +321,7 @@ export function updateBrushTaskSelectionUi(visible = null) {
   if (action) action.disabled = state.selectedBrushHashes.size === 0;
   const selectPage = $("#brush-select-page");
   if (!selectPage) return;
-  const ordered = TaskSort.sortTasks(state.taskItems.brush || [], state.taskSort.brush);
+  const ordered = TaskSort.sortTasks(brushTasksForSite(), state.taskSort.brush);
   const start = (state.brushTaskPage - 1) * state.brushTaskPageSize;
   const pageTasks = visible ?? ordered.slice(start, start + state.brushTaskPageSize);
   const selectedOnPage = pageTasks.filter((task) => state.selectedBrushHashes.has(String(task.hash).toLowerCase())).length;
@@ -291,29 +341,14 @@ export function renderTasks(data) {
   for (const hash of state.taskPeerStats.keys()) {
     if (!currentHashes.has(hash)) state.taskPeerStats.delete(hash);
   }
-  const activeBrushHashes = new Set(state.taskItems.brush.map((task) => String(task.hash || "").toLowerCase()));
+  renderBrushSiteTabs();
+  const activeBrushHashes = new Set(brushTasksForSite().map((task) => String(task.hash || "").toLowerCase()));
   state.selectedBrushHashes = new Set([...state.selectedBrushHashes].filter((hash) => activeBrushHashes.has(hash)));
-  $("#brush-task-count").textContent = `共 ${data.brush_total ?? state.taskItems.brush.length} 个`;
   const magicCount = $("#magic-task-count-table");
   if (magicCount) magicCount.textContent = `共 ${data.magic_total ?? state.taskItems.magic.length} 个`;
   $("#other-task-count").textContent = `（${data.other_total ?? state.taskItems.other.length} 个）`;
 
-  let totalTheoretical = 0;
-  let totalActual = 0;
-  let totalUpSpeed = 0;
-  let totalDlSpeed = 0;
-  for (const task of state.taskItems.brush) {
-    const size = Number(task.size ?? 0);
-    const progress = Math.max(0, Math.min(1, Number(task.progress ?? 0) / 100));
-    totalTheoretical += size;
-    totalActual += size * progress;
-    totalUpSpeed += Number(task.upspeed ?? 0);
-    totalDlSpeed += Number(task.dlspeed ?? 0);
-  }
-  const diskEl = $("#brush-disk-stats");
-  if (diskEl) diskEl.textContent = `${formatBytes(totalActual)} / ${formatBytes(totalTheoretical)}`;
-  const speedEl = $("#brush-speed-stats");
-  if (speedEl) speedEl.innerHTML = `<span class="speed-arrow up">↑</span>${formatSpeed(totalUpSpeed)} <span class="speed-arrow down">↓</span>${formatSpeed(totalDlSpeed)}`;
+  renderBrushSiteMetrics();
 
   renderTaskGroup("#brush-tasks-body", state.taskItems.brush, state.taskSort.brush, "brush");
   renderTaskGroup("#magic-tasks-body", state.taskItems.magic, state.taskSort.magic, "magic");
@@ -391,7 +426,8 @@ export async function loadQbitFreeSpace() {
 }
 
 function getVisibleTasks(table) {
-  const ordered = TaskSort.sortTasks(state.taskItems[table] || [], state.taskSort[table]);
+  const items = table === "brush" ? brushTasksForSite() : state.taskItems[table] || [];
+  const ordered = TaskSort.sortTasks(items, state.taskSort[table]);
   if (table !== "brush") return ordered;
   const start = (state.brushTaskPage - 1) * state.brushTaskPageSize;
   return ordered.slice(start, start + state.brushTaskPageSize);

@@ -1,4 +1,5 @@
 import { requestJson } from "./api.js";
+import { loadBrushStatus } from "./brush.js";
 import { autoSaveFor, bindAutoSave } from "./autosave.js";
 import { $, setTestResult } from "./dom.js";
 import { errorText, notifyErrorToast } from "./messages.js";
@@ -142,6 +143,7 @@ export function bindSiteSettingsUi() {
       });
       const response = await requestJson("/api/sites", { notifyErrors: false });
       sites = response.items || [];
+      void loadBrushStatus();
       activeSiteId = created.site_id;
       createForm.reset();
       createForm.elements.namedItem("adapter_type").dispatchEvent(new Event("change"));
@@ -380,6 +382,7 @@ export function bindSettingsAutoSave() {
             || submitted.mt_api_key !== undefined) {
           try {
             sites = (await requestJson("/api/sites", { notifyErrors: false })).items || sites;
+            void loadBrushStatus();
             renderSiteTabs();
             updateBrushSpaceLimitHint();
           } catch (_error) { /* The saved setting remains valid. */ }

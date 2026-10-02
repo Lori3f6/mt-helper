@@ -39,9 +39,11 @@ class RuntimeSafetyTests(unittest.TestCase):
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 list(pool.map(lambda update: SettingsStore(path).update(update), updates))
             saved = json.loads(path.read_text())
+            site_settings = saved["site_configs"]["mteam-default"]["settings"]
             for update in updates:
                 for key, value in update.items():
-                    self.assertEqual(saved[key], value)
+                    # v1 persists site-specific fields inside the default site.
+                    self.assertEqual(saved[key] if key in saved else site_settings[key], value)
 
     def test_settings_cache_tracks_atomic_external_changes(self):
         with tempfile.TemporaryDirectory() as directory:

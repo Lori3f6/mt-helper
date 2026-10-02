@@ -54,10 +54,11 @@ export function renderCycleReport(container, report, { historical = false, liveT
   const previous = rendered.get(container);
   if (previous?.signature === signature) return;
   const existingDetails = container.querySelector("[data-cycle-existing]");
-  const sameRun = previous?.runId === report?.run_id;
+  const runKey = `${report?.site_id || ""}/${report?.run_id || ""}`;
+  const sameRun = previous?.runKey === runKey;
   const existingOpen = sameRun && Boolean(existingDetails?.open);
   const restoreFocus = sameRun && existingDetails?.querySelector("summary") === document.activeElement;
-  rendered.set(container, { signature, runId: report?.run_id });
+  rendered.set(container, { signature, runKey });
   const added = items.filter((item) => item.result === "added");
   const existing = items.filter((item) => candidateInfo(item).result === "existing");
   const remaining = items.filter((item) => item.result !== "added" && candidateInfo(item).result !== "existing");

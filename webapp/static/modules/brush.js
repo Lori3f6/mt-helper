@@ -1,4 +1,5 @@
 import { requestJson } from "./api.js";
+import { brushSites, ensureBrushTaskSite, renderBrushSiteMetrics } from "./brush-sites.js";
 import { nextServiceToggleAction, renderServiceToggle } from "./controls.js";
 import { renderCandidateJudgment, renderCycleReport } from "./cycle-report.js";
 import { closeDialog, openDialog } from "./dialogs.js";
@@ -6,202 +7,221 @@ import { $, setTestResult, showToast } from "./dom.js";
 import { escapeHtml, formatDuration } from "./format.js";
 import { errorText, notifyErrorToast } from "./messages.js";
 import { state } from "./state.js";
-import { loadTasks } from "./tasks.js";
+import { loadTasks, refreshTaskGroup, renderBrushSiteTabs } from "./tasks.js";
 
 export async function loadBrushStatus() {
   if (state.brushStatusLoading) return;
   state.brushStatusLoading = true;
   try {
-    const data = await requestJson("/api/brush/status");
-    renderBrushStatus(data);
-  } catch (error) {
+    renderBrushStatus(await requestJson("/api/brush/status"));
+  } catch (_error) {
     $("#brush-status-text").textContent = "状态读取失败，请查看通知中心。";
   } finally {
     state.brushStatusLoading = false;
   }
 }
 
+export function brushStatusText(site) {
+  if (site.enabled === undefined) return "正在读取状态…";
+  if (site.running) return !site.enabled ? "正在停止"
+    : site.progress_activity === "retention" ? "正在保种检查" : "正在刷流";
+  if (site.last_error) return "上轮刷流失败，详情请查看通知中心";
+  if (!site.enabled) return "已关闭";
+  return site.scheduler_ready ? "已启用，等待下一轮" : "已启用，等待配置";
+}
+
+function siteCard(site) {
+  const id = escapeHtml(site.site_id);
+  const name = escapeHtml(site.site_name);
+  return `<section class="brush-site-card" data-brush-site-card="${id}" aria-label="${name} 刷流服务">
+    <div class="brush-site-heading">
+      <div><strong class="brush-site-name">${name}</strong><span class="task-meta" data-site-status></span></div>
+      <button class="button small service-toggle" type="button" data-brush-site-toggle="${id}">开始刷流</button>
+    </div>
+    <button class="brush-cycle-progress brush-candidate-trigger" type="button" data-brush-candidate-site="${id}" aria-label="查看 ${name} 本轮 RSS 候选" aria-haspopup="dialog" aria-controls="brush-candidate-dialog">
+      <span class="brush-cycle-progress-header"><span data-site-progress-label>等待读取进度…</span><span data-site-progress-percent>0%</span></span>
+      <span class="brush-progress-track" data-site-progress-track role="progressbar" aria-label="${name} 刷流进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span data-site-progress-bar></span></span>
+      <span class="brush-cycle-next"><span>本次刷流预计剩余</span><strong data-site-cycle-eta>—</strong></span>
+      <span class="brush-cycle-next"><span>距离下次刷流</span><strong data-site-next-run>—</strong></span>
+    </button>
+    <p class="task-meta" data-site-task-count>已追踪 0 个任务</p>
+    <div class="status-metrics-grid">
+      <div><span>磁盘占用</span><strong data-site-disk>—</strong></div>
+      <div><span>实时带宽</span><strong data-site-speed>—</strong></div>
+    </div>
+  </section>`;
+}
+
 export function renderBrushStatus(data) {
-  const qbitError = String(data.qbit_connection_error || "").trim();
+  state.brushSites = Array.isArray(data.sites) ? data.sites : [{
+    ...data, site_id: data.site_id || "mteam-default", site_name: data.site_name || "M-Team",
+  }];
+  state.brushSitesReceivedAt = Date.now();
+  ensureBrushTaskSite();
+  const sites = brushSites();
+  const running = sites.filter((site) => site.running).length;
+  const enabled = sites.filter((site) => site.enabled).length;
+  $("#brush-status-text").textContent = `${sites.length} 个站点 · ${running} 个运行中 · ${enabled} 个已启用`;
+  const count = sites.reduce((total, site) => total + (Number(site.tracked_count) || 0), 0);
+  $("#brush-count").textContent = `已追踪 ${count} 个任务`;
+  $("#brush-count-val").textContent = `${count} 个`;
   const qbitBanner = $("#qbit-connection-banner");
   if (qbitBanner) {
-    qbitBanner.textContent = qbitError ? "qBittorrent 连接失败，详情请查看通知中心。" : "";
-    qbitBanner.hidden = !qbitError;
+    const hasError = sites.some((site) => String(site.qbit_connection_error || "").trim());
+    qbitBanner.textContent = hasError ? "qBittorrent 连接失败，详情请查看通知中心。" : "";
+    qbitBanner.hidden = !hasError;
   }
-  const missingConfiguration = Array.isArray(data.missing_required_configuration)
-    ? data.missing_required_configuration
-    : [];
   const configBanner = $("#brush-config-banner");
   if (configBanner) {
-    configBanner.textContent = missingConfiguration.length
-      ? `刷流尚未就绪，请先配置：${missingConfiguration.join("、")}`
-      : "";
-    configBanner.hidden = !missingConfiguration.length;
+    const missing = sites.filter((site) => site.missing_required_configuration?.length)
+      .map((site) => `${site.site_name}：${site.missing_required_configuration.join("、")}`);
+    configBanner.textContent = missing.length ? `刷流尚未就绪，请先配置：${missing.join("；")}` : "";
+    configBanner.hidden = !missing.length;
   }
-  let status;
-  if (data.running) {
-    status = !data.enabled ? "正在停止" : data.progress_activity === "retention" ? "正在保种检查" : "正在刷流";
-  } else if (data.last_error) {
-    status = "上轮刷流失败，详情请查看通知中心";
-  } else if (!data.enabled) {
-    status = "已关闭";
-  } else {
-    status = data.scheduler_ready ? "已启用，等待下一轮" : "已启用，等待配置";
+  const list = $("#brush-site-list");
+  if (list) {
+    const signature = JSON.stringify(sites.map((site) => [site.site_id, site.site_name]));
+    if (list.dataset.signature !== signature) {
+      const focused = list.contains(document.activeElement) ? document.activeElement : null;
+      const toggleId = focused?.dataset.brushSiteToggle;
+      const candidateId = focused?.dataset.brushCandidateSite;
+      list.innerHTML = sites.map(siteCard).join("");
+      list.dataset.signature = signature;
+      if (toggleId || candidateId) [...list.querySelectorAll("button")]
+        .find((button) => toggleId ? button.dataset.brushSiteToggle === toggleId
+          : button.dataset.brushCandidateSite === candidateId)?.focus();
+    }
+    for (const card of list.querySelectorAll("[data-brush-site-card]")) {
+      const site = sites.find((item) => item.site_id === card.dataset.brushSiteCard);
+      const progress = Math.max(0, Math.min(100, Number(site.progress_percent) || 0));
+      const detail = !site.running && site.last_message ? `；${site.last_message}` : "";
+      card.querySelector("[data-site-status]").textContent = `${brushStatusText(site)}${detail}`;
+      card.querySelector("[data-site-task-count]").textContent = `已追踪 ${Number(site.tracked_count) || 0} 个任务`;
+      const label = card.querySelector("[data-site-progress-label]");
+      const current = site.current_candidate;
+      const candidate = current?.result === "checking" && site.previous_candidate ? site.previous_candidate : current;
+      if (site.running && site.progress_activity === "cycle" && candidate && progress < 99) {
+        const retry = Number(current?.retry_count) > 0
+          ? ` · 重试 ${Number(current.retry_count)}/${Number(current.retry_total) || 3}` : "";
+        const display = candidate.result === "failed"
+          ? { ...candidate, reason: "处理失败，详情请查看通知中心或候选列表" } : candidate;
+        label.innerHTML = `<span class="brush-candidate-name">RSS 候选 ${Number(current.position)}/${Number(current.total)}${escapeHtml(retry)} · ${candidate !== current ? "上一项：" : ""}${escapeHtml(candidate.name)}</span>${renderCandidateJudgment(display, { includeStatus: true })}`;
+      } else label.textContent = site.progress_label || "等待刷流";
+      card.querySelector("[data-site-progress-percent]").textContent = `${Math.round(progress)}%`;
+      card.querySelector("[data-site-progress-bar]").style.width = `${progress}%`;
+      card.querySelector("[data-site-progress-track]").setAttribute("aria-valuenow", String(Math.round(progress)));
+      const pending = state.brushSiteTogglePending.get(site.site_id);
+      if ((pending === "start" && site.enabled) || (pending === "stop" && !site.enabled)) {
+        state.brushSiteTogglePending.delete(site.site_id);
+      }
+    }
   }
-  let detail = !data.running && data.last_message ? `；${data.last_message}` : "";
-  $("#brush-status-text").textContent = `${status}${detail}`;
-  $("#brush-count").textContent = `已追踪 ${data.tracked_count || 0} 个任务`;
-  if ($("#brush-count-val")) $("#brush-count-val").textContent = `${data.tracked_count || 0} 个`;
-  const progress = Math.max(0, Math.min(100, Number(data.progress_percent) || 0));
-  const progressTrack = $("#brush-progress-track");
-  const progressBar = $("#brush-progress-bar");
-  const progressLabel = $("#brush-progress-label");
-  const current = data.current_candidate;
-  const candidate = current?.result === "checking" && data.previous_candidate
-    ? data.previous_candidate : current;
-  if (data.running && data.progress_activity === "cycle" && candidate && progress < 99) {
-    const retry = Number(current?.retry_count) > 0
-      ? ` · 重试 ${Number(current.retry_count)}/${Number(current.retry_total) || 3}` : "";
-    const displayCandidate = candidate.result === "failed"
-      ? { ...candidate, reason: "处理失败，详情请查看通知中心或候选列表" } : candidate;
-    progressLabel.innerHTML = `<span class="brush-candidate-name">RSS 候选 ${Number(current.position)}/${Number(current.total)}${escapeHtml(retry)} · ${candidate !== current ? "上一项：" : ""}${escapeHtml(candidate.name)}</span>${renderCandidateJudgment(displayCandidate, { includeStatus: true })}`;
-  } else progressLabel.textContent = data.progress_label || "等待刷流";
-  $("#brush-progress-percent").textContent = `${Math.round(progress)}%`;
-  progressBar.style.width = `${progress}%`;
-  progressTrack.setAttribute("aria-valuenow", String(Math.round(progress)));
-
-  const cycleEta = Number(data.cycle_eta_seconds);
-  state.brushCycleEtaSeconds = data.running
-    && data.progress_activity === "cycle"
-    && data.cycle_eta_seconds !== null
-    && data.cycle_eta_seconds !== undefined
-    && Number.isFinite(cycleEta)
-    ? Math.max(0, cycleEta)
-    : null;
-  state.brushCycleEtaReceivedAt = Date.now();
-  state.brushCycleReport = data.cycle_report || null;
-  renderBrushCandidateDialog();
-
-  state.brushNextRunSeconds = data.next_run_in_seconds !== null
-    && data.next_run_in_seconds !== undefined
-    && Number.isFinite(Number(data.next_run_in_seconds))
-    ? Math.max(0, Number(data.next_run_in_seconds))
-    : null;
-  state.brushNextRunReceivedAt = Date.now();
-  state.brushStatusEnabled = Boolean(data.enabled);
-  state.brushStatusRunning = Boolean(data.running);
-  if ((state.brushTogglePending === "start" && state.brushStatusEnabled)
-    || (state.brushTogglePending === "stop" && !state.brushStatusEnabled)) {
-    state.brushTogglePending = "";
-  }
-  state.brushSchedulerReady = Boolean(data.scheduler_ready);
-  state.brushProgressActivity = data.progress_activity || "idle";
+  renderBrushSiteTabs();
+  refreshTaskGroup("brush");
+  renderBrushSiteMetrics();
   renderBrushCountdown();
-  renderServiceToggle(
-    $("#toggle-brush"),
-    "刷流",
-    state.brushStatusEnabled,
-    state.brushStatusRunning,
-    state.brushTogglePending,
-  );
+  renderBrushToggles();
+  renderBrushCandidateDialog();
+}
+
+export function renderBrushToggles() {
+  const sites = brushSites();
+  const selected = sites.find((site) => site.site_id === state.brushTaskSiteId);
+  const top = $("#toggle-brush");
+  if (top && selected) {
+    renderServiceToggle(top, `${selected.site_name} 刷流`, Boolean(selected.enabled), Boolean(selected.running), state.brushSiteTogglePending.get(selected.site_id));
+    top.disabled ||= selected.enabled === undefined;
+    top.dataset.brushSiteToggle = selected.site_id;
+  }
+  for (const button of document.querySelectorAll("#brush-site-list [data-brush-site-toggle]")) {
+    const site = sites.find((item) => item.site_id === button.dataset.brushSiteToggle);
+    if (!site) continue;
+    renderServiceToggle(button, "刷流", Boolean(site.enabled), Boolean(site.running), state.brushSiteTogglePending.get(site.site_id));
+    button.disabled ||= site.enabled === undefined;
+    button.setAttribute("aria-label", `${site.site_name}：${button.textContent}`);
+  }
+}
+
+export function brushNextRunText(site, elapsed) {
+  if (site.enabled === undefined) return "—";
+  if (!site.enabled) return "已停止";
+  if (site.next_run_in_seconds === null || site.next_run_in_seconds === undefined
+      || !Number.isFinite(Number(site.next_run_in_seconds))) {
+    if (site.running && site.progress_activity === "cycle") return "本轮完成后开始计时";
+    return site.scheduler_ready ? "即将开始" : "等待配置";
+  }
+  const remaining = Math.max(0, Math.ceil(Number(site.next_run_in_seconds) - elapsed));
+  if (!remaining) return "即将开始";
+  const hours = Math.floor(remaining / 3600);
+  const minutes = Math.floor((remaining % 3600) / 60);
+  const seconds = remaining % 60;
+  return hours > 0 ? `${hours}小时${minutes}分${seconds}秒`
+    : minutes > 0 ? `${minutes}分${seconds}秒` : `${seconds}秒`;
 }
 
 export function renderBrushCountdown() {
   renderBrushEta();
-  const output = $("#brush-next-run");
-  if (!output) return;
-  if (state.brushNextRunSeconds === null) {
-    if (!state.brushStatusEnabled) {
-      output.textContent = "已停止";
-    } else if (state.brushStatusRunning && state.brushProgressActivity === "cycle") {
-      output.textContent = "本轮完成后开始计时";
-    } else if (state.brushSchedulerReady) {
-      output.textContent = "即将开始";
-    } else {
-      output.textContent = "等待配置";
-    }
-    return;
+  const elapsed = Math.floor((Date.now() - state.brushSitesReceivedAt) / 1000);
+  for (const card of document.querySelectorAll("[data-brush-site-card]")) {
+    const site = brushSites().find((item) => item.site_id === card.dataset.brushSiteCard);
+    if (site) card.querySelector("[data-site-next-run]").textContent = brushNextRunText(site, elapsed);
   }
-
-  const elapsed = Math.floor((Date.now() - state.brushNextRunReceivedAt) / 1000);
-  const remaining = Math.max(0, Math.ceil(state.brushNextRunSeconds - elapsed));
-  if (remaining <= 0) {
-    output.textContent = "即将开始";
-    return;
-  }
-  const hours = Math.floor(remaining / 3600);
-  const minutes = Math.floor((remaining % 3600) / 60);
-  const seconds = remaining % 60;
-  output.textContent = hours > 0
-    ? `${hours}小时${minutes}分${seconds}秒`
-    : minutes > 0 ? `${minutes}分${seconds}秒` : `${seconds}秒`;
 }
 
 export function renderBrushEta() {
-  const output = $("#brush-cycle-eta");
-  if (!output) return;
-  if (state.brushCycleEtaSeconds === null) {
-    output.textContent = "—";
-    return;
+  const elapsed = Math.floor((Date.now() - state.brushSitesReceivedAt) / 1000);
+  for (const card of document.querySelectorAll("[data-brush-site-card]")) {
+    const site = brushSites().find((item) => item.site_id === card.dataset.brushSiteCard);
+    if (!site) continue;
+    const eta = Number(site.cycle_eta_seconds);
+    card.querySelector("[data-site-cycle-eta]").textContent = site.running && site.progress_activity === "cycle"
+      && site.cycle_eta_seconds !== null && site.cycle_eta_seconds !== undefined && Number.isFinite(eta)
+      ? formatDuration(Math.max(0, eta - elapsed)) : "—";
   }
-  const elapsed = Math.floor((Date.now() - state.brushCycleEtaReceivedAt) / 1000);
-  output.textContent = formatDuration(state.brushCycleEtaSeconds - elapsed);
 }
 
 export function renderBrushCandidateDialog() {
+  const site = brushSites().find((item) => item.site_id === state.brushCandidateSiteId);
+  state.brushCycleReport = site?.cycle_report ? { ...site.cycle_report, site_id: site.site_id } : null;
   const report = state.brushCycleReport;
-  $("#brush-candidate-position").textContent = report?.run_id ? `刷流周期 #${report.run_id}` : "RSS 候选筛选";
+  const position = $("#brush-candidate-position");
+  if (position) position.textContent = `${site?.site_name || "站点"} · ${report?.run_id ? `刷流周期 #${report.run_id}` : "RSS 候选筛选"}`;
   const dialog = $("#brush-candidate-dialog");
-  if (dialog.open || dialog.hasAttribute("open")) renderCycleReport($("#brush-cycle-report"), report, {
+  if (dialog && (dialog.open || dialog.hasAttribute("open"))) renderCycleReport($("#brush-cycle-report"), report, {
     liveTasks: Object.values(state.taskItems).flat(), liveTasksAt: state.tasksReadAt,
   });
 }
 
-export function openBrushCandidateDialog() {
-  const dialog = $("#brush-candidate-dialog");
-  openDialog(dialog);
+export function openBrushCandidateDialog(siteId = state.brushTaskSiteId) {
+  state.brushCandidateSiteId = siteId;
+  openDialog($("#brush-candidate-dialog"));
   renderBrushCandidateDialog();
   loadTasks();
 }
 
 export function closeBrushCandidateDialog() {
-  const dialog = $("#brush-candidate-dialog");
-  closeDialog(dialog);
+  closeDialog($("#brush-candidate-dialog"));
 }
 
-export async function toggleBrush() {
-  const action = nextServiceToggleAction(
-    state.brushStatusEnabled,
-    state.brushStatusRunning,
-    state.brushTogglePending,
-  );
+export async function toggleBrush(siteId = state.brushTaskSiteId) {
+  const site = brushSites().find((item) => item.site_id === siteId);
+  if (!site || site.enabled === undefined) return;
+  const action = nextServiceToggleAction(site.enabled, site.running, state.brushSiteTogglePending.get(siteId));
   if (!action) return;
-  const shouldEnable = action === "start";
-  state.brushTogglePending = action;
-  renderServiceToggle(
-    $("#toggle-brush"),
-    "刷流",
-    state.brushStatusEnabled,
-    state.brushStatusRunning,
-    state.brushTogglePending,
-  );
+  state.brushSiteTogglePending.set(siteId, action);
+  renderBrushToggles();
   try {
-    const endpoint = shouldEnable ? "/api/brush/start" : "/api/brush/stop";
-    const data = await requestJson(endpoint, { method: "POST", body: "{}" });
-    if (typeof data.enabled === "boolean") state.brushStatusEnabled = data.enabled;
-    if (typeof data.running === "boolean") state.brushStatusRunning = data.running;
-    showToast(data.message || (shouldEnable ? "刷流已开始" : "刷流已停止"));
+    const data = await requestJson(`/api/brush/${action}`, {
+      method: "POST", body: JSON.stringify({ site_id: siteId }),
+    });
+    if (typeof data.enabled === "boolean") site.enabled = data.enabled;
+    if (typeof data.running === "boolean") site.running = data.running;
+    showToast(`${site.site_name}：${data.message || (action === "start" ? "刷流已开始" : "刷流已停止")}`);
   } catch (error) {
     notifyErrorToast(error);
   } finally {
-    state.brushTogglePending = "";
-    renderServiceToggle(
-      $("#toggle-brush"),
-      "刷流",
-      state.brushStatusEnabled,
-      state.brushStatusRunning,
-      state.brushTogglePending,
-    );
+    state.brushSiteTogglePending.delete(siteId);
+    renderBrushToggles();
     await loadBrushStatus();
   }
 }
