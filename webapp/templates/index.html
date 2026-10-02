@@ -377,6 +377,7 @@
           <div class="grid two">
             <label>全部任务数上限<input name="common_max_total_tasks" type="number" min="1" step="1" value="500"></label>
             <label>剩余空间下限（GB）<input name="common_min_free_space_gb" type="number" min="0" step="any" value="80"></label>
+            <label>总刷流空间上限（GB，0 不限制）<input name="common_brush_max_space_gb" type="number" min="0" step="any" value="0"></label>
             <label><span class="label-with-help">自动任务保存路径 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填写 qBittorrent 可访问的路径；Docker 部署时用 qBittorrent 容器内路径。</span></span></span>
               <input name="common_save_path" type="text" value="/downloads">
             </label>
@@ -589,8 +590,9 @@
             <label>运行间隔（秒）<input name="brush_interval_seconds" type="number" min="30" step="1" value="120"></label>
             <label><span class="label-with-help">刷流分类 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">用于区分 qBittorrent 中自动添加的刷流任务。</span></span></span><input name="brush_category" type="text"></label>
             <label><span class="label-with-help">刷流标签 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">多个标签用逗号分隔。</span></span></span><input name="brush_tags" type="text"></label>
-            <label>刷流任务空间最大占用（GB）<input name="brush_max_space_gb" type="number" min="0" step="any" value="100"></label>
+            <label>M-Team 刷流空间上限（GB，0 不限制）<input name="brush_max_space_gb" type="number" min="0" step="any" value="100"></label>
           </div>
+          <div id="brush-space-limit-hint" class="notice" role="status" aria-live="polite"></div>
           <div class="brush-actions">
             <button type="button" class="button secondary" id="migrate-brush-category">迁移现有刷流任务到此分类</button>
             <span class="help-tip"><button class="help-trigger" type="button" aria-label="迁移说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改分类设置后手动执行；已删除的任务不会迁移。</span></span>

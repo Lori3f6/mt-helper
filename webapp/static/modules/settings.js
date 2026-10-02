@@ -28,7 +28,7 @@ export const BRUSH_SETTING_FIELDS = [
 ];
 
 export const COMMON_SETTING_FIELDS = [
-  "common_user_agent", "common_max_total_tasks", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
+  "common_user_agent", "common_max_total_tasks", "common_brush_max_space_gb", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
   "common_auto_reannounce_enabled", "common_auto_reannounce_age_minutes",
   "common_auto_reannounce_interval_min_seconds", "common_auto_reannounce_interval_max_seconds",
   "common_auto_reannounce_peer_growth_percent", "common_auto_reannounce_max_attempts",
@@ -123,6 +123,7 @@ export function fillSettings(data) {
     if (target && output) output.textContent = target.value;
   }
   syncIncompleteTimeoutField();
+  updateBrushSpaceLimitHint();
   const status = data.secret_status || {};
   for (const form of [connectionForm, commonForm]) {
     form.querySelectorAll("[data-secret-name]").forEach((field) => {
@@ -142,6 +143,28 @@ export function syncIncompleteTimeoutField() {
   const sameAsFreeTime = form.elements.namedItem("common_incomplete_timeout_same_as_free_time").checked;
   form.elements.namedItem("common_incomplete_timeout_hours").disabled = sameAsFreeTime;
   form.elements.namedItem("common_incomplete_timeout_hours").required = !sameAsFreeTime;
+}
+
+export function updateBrushSpaceLimitHint() {
+  const globalLimit = Number($("#common-settings-form").elements.namedItem("common_brush_max_space_gb").value);
+  const siteLimit = Number($("#brush-settings-form").elements.namedItem("brush_max_space_gb").value);
+  const hint = $("#brush-space-limit-hint");
+  if (!hint) return;
+  const globalValid = Number.isFinite(globalLimit) && globalLimit > 0;
+  const siteValid = Number.isFinite(siteLimit) && siteLimit > 0;
+  if (globalValid && siteValid && globalLimit < siteLimit) {
+    hint.textContent = `M-Team 上限 ${siteLimit} GB 高于总刷流上限 ${globalLimit} GB；实际以总刷流上限为准。`;
+  } else if (globalValid && siteValid && globalLimit > siteLimit) {
+    hint.textContent = `总刷流上限 ${globalLimit} GB 高于 M-Team 上限 ${siteLimit} GB；实际以本站上限为准。`;
+  } else if (globalValid && siteValid) {
+    hint.textContent = `总刷流上限与 M-Team 上限均为 ${siteLimit} GB。`;
+  } else if (globalValid) {
+    hint.textContent = `M-Team 未设独立上限；实际以总刷流上限 ${globalLimit} GB 为准。`;
+  } else if (siteValid) {
+    hint.textContent = `总刷流空间未设上限；实际以 M-Team 上限 ${siteLimit} GB 为准。`;
+  } else {
+    hint.textContent = "总刷流空间和 M-Team 空间均未设上限；磁盘剩余空间下限仍生效。";
+  }
 }
 
 export async function toggleSecretField(button) {

@@ -8,7 +8,7 @@ import { refreshMagic, renderMagicCandidatePage, toggleMagic } from "./magic.js"
 import { addManualMagic, closeManualPreview, submitManualMagic } from "./manual.js";
 import { closeMessageDetail, copyMessageStack, loadMessages, notifyErrorToast, openMessageDetail, setMessagePanelOpen, updateRelativeMessageTimes } from "./messages.js";
 import { bindPagination } from "./pagination.js";
-import { bindSettingsAutoSave, syncIncompleteTimeoutField, testService, toggleSecretField } from "./settings.js";
+import { bindSettingsAutoSave, syncIncompleteTimeoutField, testService, toggleSecretField, updateBrushSpaceLimitHint } from "./settings.js";
 import { updateSortIndicators } from "./sorting.js";
 import { state } from "./state.js";
 import { deleteTask, loadQbitFreeSpace, loadTasks, reannounceTasks, refreshTaskGroup, updateBrushTaskSelectionUi } from "./tasks.js";
@@ -237,6 +237,10 @@ export function bindEvents() {
     $("#magic-target-output").textContent = event.target.value;
   });
   $("#common-settings-form").elements.namedItem("common_incomplete_timeout_same_as_free_time").addEventListener("change", syncIncompleteTimeoutField);
+  for (const name of ["common_brush_max_space_gb", "brush_max_space_gb"]) {
+    const form = name.startsWith("common_") ? $("#common-settings-form") : $("#brush-settings-form");
+    form.elements.namedItem(name).addEventListener("input", updateBrushSpaceLimitHint);
+  }
   document.querySelectorAll("[data-test]").forEach((button) => {
     button.addEventListener("click", () => testService(button.dataset.test));
   });

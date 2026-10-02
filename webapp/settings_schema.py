@@ -120,6 +120,7 @@ INTEGER_SETTINGS = {
 }
 
 FLOAT_SETTINGS = {
+    "common_brush_max_space_gb": (0, 1000000),
     "brush_min_torrent_size_gb": (0, 100000),
     "brush_max_torrent_size_gb": (0, 100000),
     "brush_downloaders_to_seeders_ratio": (0, 100000),
@@ -367,6 +368,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         os.environ.get("WEB_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS", "600")
     ),
     "common_max_total_tasks": int(os.environ.get("WEB_COMMON_MAX_TOTAL_TASKS", "500")),
+    "common_brush_max_space_gb": float(os.environ.get("WEB_COMMON_BRUSH_MAX_SPACE_GB", "0")),
     "common_qbit_healthy_empty_confirmations": int(
         os.environ.get("WEB_COMMON_EMPTY_CONFIRMATIONS", "3")
     ),
