@@ -33,6 +33,10 @@ class FakeElement {
     delete this.attributes[name];
   }
 
+  hasAttribute(name) {
+    return Object.hasOwn(this.attributes, name);
+  }
+
   addEventListener(type, handler) {
     (this.listeners[type] = this.listeners[type] || []).push(handler);
   }
@@ -65,8 +69,10 @@ async function createApp() {
   const otherCount = new FakeElement("span");
   const magicCandidateCount = new FakeElement("span");
   const magicCandidatePage = new FakeElement("span");
+  const magicCandidatePages = new FakeElement("span");
   const magicCandidatePrev = new FakeElement("button");
   const magicCandidateNext = new FakeElement("button");
+  const brushCandidateDialog = new FakeElement("dialog");
 
   const registry = new Map([
     ["thead[data-sort-table]", [brush.thead, other.thead, candidates.thead]],
@@ -77,8 +83,10 @@ async function createApp() {
     ["#magic-candidates-body", magicCandidatesBody],
     ["#magic-candidate-count", magicCandidateCount],
     ["#magic-candidate-page", magicCandidatePage],
+    ["#magic-candidate-pages", magicCandidatePages],
     ["#magic-candidate-prev", magicCandidatePrev],
     ["#magic-candidate-next", magicCandidateNext],
+    ["#brush-candidate-dialog", brushCandidateDialog],
     ["#other-tasks-body", otherBody],
     ["#brush-task-count", brushCount],
     ["#other-task-count", otherCount],
@@ -125,6 +133,7 @@ async function createApp() {
     magicCandidatesBody,
     otherBody,
     magicCandidatePage,
+    magicCandidatePages,
     magicCandidatePrev,
     magicCandidateNext,
   };
@@ -326,7 +335,7 @@ test("刷魔候选使用统一免费标签并显示基础信息", async () => {
 });
 
 test("刷魔候选在前端分页并保持排序状态", async () => {
-  const { app, candidates, magicCandidatesBody, magicCandidatePage, magicCandidateNext } = await createApp();
+  const { app, candidates, magicCandidatesBody, magicCandidatePage, magicCandidatePages, magicCandidateNext } = await createApp();
   app.bindSortHandlers();
   const items = Array.from({ length: 11 }, (_, index) => ({
     name: `任务${index}`,
@@ -342,7 +351,8 @@ test("刷魔候选在前端分页并保持排序状态", async () => {
     discount_end_at: "2026-09-18 00:00:00",
   }));
   app.renderMagicCandidates(items);
-  assert.equal(magicCandidatePage.textContent, "第 1 / 3 页");
+  assert.equal(magicCandidatePage.value, "1");
+  assert.equal(magicCandidatePages.textContent, "3");
   assert.equal(magicCandidateNext.disabled, false);
   assert.equal((magicCandidatesBody.innerHTML.match(/任务/g) || []).length, 5);
 
