@@ -30,6 +30,21 @@ class MTeamSite:
     supports_examinations: bool = True
     supports_magic: bool = True
     supports_active_clients: bool = True
+    supports_retention: bool = True
+
+    def matches_task(self, task: dict[str, Any], values: dict[str, Any]) -> bool:
+        if self.site_id == MTEAM_SITE_ID:
+            task_tags = {item.strip() for item in str(task.get("tags") or "").split(",")}
+            for site_id, site in values.get("site_configs", {}).items():
+                if site_id == MTEAM_SITE_ID:
+                    continue
+                settings = site.get("settings", {})
+                other_tag = str(settings.get("qbit_tag") or settings.get("brush_tags") or "").strip()
+                if other_tag and other_tag in task_tags:
+                    return False
+            return True
+        tag = str(values.get("brush_tags") or "").strip()
+        return tag in {item.strip() for item in str(task.get("tags") or "").split(",")}
 
     def missing_brush_configuration(self, values: dict[str, Any]) -> list[str]:
         required = (

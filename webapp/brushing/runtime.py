@@ -29,6 +29,7 @@ class BrushRuntime:
         self.qbit_factory = qbit_factory
         self.site_factory = site_factory
         self.site_policy = site_policy
+        self.global_hash_provider = None
         # reconcile 会对比「当前 qBittorrent 任务列表」和数据库记录，删掉对不上的那
         # 些。两个线程各拿一份快照去调它，就会用旧快照删掉对方刚写入的记录，所以统一
         # 串行化。

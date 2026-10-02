@@ -26,6 +26,7 @@ class SitePolicy(Protocol):
     supports_examinations: bool
     supports_magic: bool
     supports_active_clients: bool
+    supports_retention: bool
 
     def missing_brush_configuration(self, values: dict[str, Any]) -> list[str]: ...
 
@@ -42,6 +43,8 @@ class SitePolicy(Protocol):
     def discount_is_free(self, discount: str) -> bool: ...
 
     def create_discount_refresh(self, runtime: Any) -> Any | None: ...
+
+    def matches_task(self, task: dict[str, Any], values: dict[str, Any]) -> bool: ...
 
     def evaluate_candidate(
         self, candidate: TorrentCandidate, values: dict[str, Any], now: datetime

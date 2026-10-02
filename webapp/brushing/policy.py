@@ -334,13 +334,13 @@ class BrushPolicy:
         available: int,
         values: dict[str, Any],
         extra: int = 0,
+        *, global_size: int | None = None,
     ) -> bool:
         """刷流是否已经越过了空间上限，两个条件只要有一个不满足就算越线。
 
         - `common_brush_max_space_gb` 是所有站点共享的刷流任务空间上限。
-        - `brush_max_space_gb` 是当前 M-Team 站点的独立空间上限。当前仅接入一个站点，
-          因此两者使用同一个已跟踪任务大小；接入第二站前须按 site_id 分别汇总。
-          按任务总大小而不是已落盘字节计算，避免批量添加绕过上限。
+        - `brush_max_space_gb` 是当前站点的独立空间上限；`global_size` 是所有站点
+          已跟踪任务大小。按任务总大小而不是已落盘字节计算，避免批量添加绕过上限。
         - `brush_disk_space_limit_gb`（刷流可用空间下限）：`available`（qBittorrent 剩余
           空间，加回非刷流任务已经占用的逻辑字节，再扣掉未完成刷流任务还需占用的字节）
           不能低于它。用户自己添加的 qBittorrent 任务不计入刷流预算。
@@ -348,11 +348,14 @@ class BrushPolicy:
         `extra` 是准备新增任务的体积，用来判断加进去之后是否越线。任一为 0 表示不启用
         该条，两条都为 0 时不做任何限制。
         """
-        return bool(BrushPolicy._space_rejection_reason(brush_size, available, values, extra))
+        return bool(BrushPolicy._space_rejection_reason(
+            brush_size, available, values, extra, global_size=global_size
+        ))
 
     @staticmethod
     def _space_rejection_reason(
-        brush_size: int, available: int, values: dict[str, Any], extra: int = 0
+        brush_size: int, available: int, values: dict[str, Any], extra: int = 0,
+        *, global_size: int | None = None,
     ) -> str:
         site_max_space = int(float(values.get("brush_max_space_gb", 0) or 0) * 1024**3)
         global_max_space = int(float(values.get("common_brush_max_space_gb", 0) or 0) * 1024**3)
@@ -364,9 +367,10 @@ class BrushPolicy:
             * 1024**3
         )
         reasons = []
-        if global_max_space > 0 and brush_size + extra > global_max_space:
+        total_size = brush_size if global_size is None else global_size
+        if global_max_space > 0 and total_size + extra > global_max_space:
             reasons.append(
-                f"总刷流空间超出上限（添加后 {format_bytes(brush_size + extra)}"
+                f"总刷流空间超出上限（添加后 {format_bytes(total_size + extra)}"
                 f" > {format_bytes(global_max_space)}）"
             )
         if site_max_space > 0 and brush_size + extra > site_max_space:

@@ -1,4 +1,4 @@
-"""SQLite-backed M-Team brushing and its background scheduler."""
+"""Per-site brush scheduler and worker composition."""
 
 from __future__ import annotations
 
@@ -58,6 +58,7 @@ class BrushService:
         state: BrushStateStore | None = None,
         site_policy: SitePolicy = MTEAM_SITE,
         site_client_factory=None,
+        cycle_lock=None,
     ) -> None:
         self.settings = settings
         self.site_policy = site_policy
@@ -83,7 +84,7 @@ class BrushService:
         self.retention = BrushRetention(self.runtime)
         self.cycle = BrushCycle(self.runtime, self.retention, site_policy.parse_brush_rss)
         self.discounts = site_policy.create_discount_refresh(self.runtime)
-        self._run_lock = threading.Lock()
+        self._run_lock = cycle_lock or threading.Lock()
         self._retention_lock = threading.Lock()
         self._stop = self.runtime._stop
         self._cycle_stop = self.runtime._cycle_stop
@@ -98,11 +99,13 @@ class BrushService:
         self._stop.clear()
         self._cycle_stop.clear()
         self._thread = worker_thread("web-brush", self._run_loop, self._stop)
-        self._retention_thread = worker_thread(
-            "web-brush-retention", self._retention_loop, self._stop
+        self._retention_thread = (
+            worker_thread(f"{self.site_policy.site_id}-retention", self._retention_loop, self._stop)
+            if self.site_policy.supports_retention else None
         )
         self._thread.start()
-        self._retention_thread.start()
+        if self._retention_thread:
+            self._retention_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -308,7 +311,7 @@ class BrushService:
         self.state.remove_hash(torrent_hash)
 
     def _run_loop(self) -> None:
-        """刷流周期与优惠复查。这两件事都要走 M-Team API，放在同一个线程里。"""
+        """刷流周期与本站优惠复查共用一个线程。"""
         next_brush_at = 0.0
         last_discount_refresh_at = time.monotonic()
         while not self._stop.is_set():
@@ -350,7 +353,7 @@ class BrushService:
     def _retention_loop(self) -> None:
         """保种检查独立成一个线程。
 
-        刷流周期要按通用 API 间隔逐个拉 M-Team 详情，间隔设到
+        刷流周期要按本站 API 间隔逐个拉种子详情，间隔设到
         十几秒时一轮能跑十几分钟。两者原来跑在同一个线程里，这期间保种检查完全不执行，
         指标出现空洞，stallDL 和「持续低分」这类依赖连续采样的判定也跟着失效。
         """

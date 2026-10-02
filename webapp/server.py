@@ -101,6 +101,20 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             if route == "/api/sites":
                 self._send_json(self.backend.sites())
                 return
+            if route.startswith("/api/sites/") and route.endswith("/account"):
+                site_id = route[len("/api/sites/"):-len("/account")].strip("/")
+                force = parse_qs(parsed.query).get("refresh", ["0"])[0] == "1"
+                self._send_json(self.backend.site_account_info(site_id, force_refresh=force))
+                return
+            if route.startswith("/api/sites/") and route.endswith("/examinations"):
+                site_id = route[len("/api/sites/"):-len("/examinations")].strip("/")
+                self._send_json(self.backend.site_examinations(site_id))
+                return
+            if route.startswith("/api/sites/") and route.endswith("/secrets"):
+                site_id = route[len("/api/sites/"):-len("/secrets")].strip("/")
+                name = parse_qs(parsed.query).get("name", [""])[0]
+                self._send_json(self.backend.site_secret(site_id, name))
+                return
             if route == "/api/settings/secrets":
                 name = parse_qs(parsed.query).get("name", [""])[0]
                 self._send_json(self.backend.setting_secret(name))
@@ -147,6 +161,18 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             payload = self._read_json()
             if parsed.path == "/api/settings":
                 self._send_json(self.backend.save_settings(payload))
+                return
+            if parsed.path == "/api/sites":
+                self._send_json(self.backend.create_site(payload), status=201)
+                return
+            if parsed.path.startswith("/api/sites/") and "/test/" in parsed.path:
+                suffix = parsed.path.removeprefix("/api/sites/")
+                site_id, service = suffix.split("/test/", 1)
+                self._send_json(self.backend.test_service(service, payload, site_id=site_id))
+                return
+            if parsed.path.startswith("/api/sites/"):
+                site_id = parsed.path.removeprefix("/api/sites/").strip("/")
+                self._send_json(self.backend.update_site(site_id, payload))
                 return
             if parsed.path == "/api/brush/start":
                 self._send_json(self.backend.start_brush())

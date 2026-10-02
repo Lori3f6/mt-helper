@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 from typing import Any
 
 from .account import AccountService
@@ -29,7 +30,9 @@ from .magic import MagicService
 from .notifications import BARK_NOTIFICATION_RULES, BarkNotifier, send_bark_rule_notification
 from .reannounce import ReannounceService
 from .seedbox import SeedboxGuard
-from .sites import MTEAM_SITE, SiteRegistry
+from .sites import MTEAM_SITE, SiteRegistry, MTeamSite
+from .sites.generic import GenericRSSClient, GenericSite
+from .sites.settings_view import SiteSettingsView
 from .settings import SettingsStore
 from .settings_schema import ACCOUNT_CACHE_INTERVAL_SECONDS as ACCOUNT_CACHE_INTERVAL_SECONDS
 from .settings_schema import ACCOUNT_INFO_RETRY_COUNT as ACCOUNT_INFO_RETRY_COUNT
@@ -39,7 +42,7 @@ from .settings_schema import DEFAULT_DATA_PATH as DEFAULT_DATA_PATH
 from .settings_schema import DEFAULT_SETTINGS as DEFAULT_SETTINGS
 from .settings_schema import DEFAULT_SETTINGS_PATH as DEFAULT_SETTINGS_PATH
 from .settings_schema import PROJECT_ROOT as PROJECT_ROOT
-from .settings_schema import SECRET_KEYS, resolve_database_path
+from .settings_schema import MTEAM_SITE_SETTING_KEYS, SECRET_KEYS, resolve_database_path
 from .settings_schema import default_brush_torrent_dir as default_brush_torrent_dir
 from .settings_schema import default_qbit_url as default_qbit_url
 from .settings_schema import is_mt_configured as is_mt_configured
@@ -47,6 +50,7 @@ from .settings_schema import is_qbit_configured as is_qbit_configured
 from .storage.brush import BrushStateStore
 from .storage.database import Database
 from .storage.magic import MagicStateStore
+from .storage.message_records import _insert_message
 from .storage.messages import MessageStore
 from .storage.reannounce import ReannounceStateStore
 from .tasks import TaskService
@@ -78,6 +82,8 @@ class WebBackend:
         self.settings = settings or SettingsStore()
         self.site_policy = SiteRegistry.get(MTEAM_SITE.site_id)
         self._settings_update_lock = threading.RLock()
+        self._site_cycle_lock = threading.Lock()
+        self._site_registry_lock = threading.RLock()
         self._startup_cache_prepared = False
         self.database = database or Database(resolve_database_path(self.settings.path))
         self.message_store = MessageStore(self.database)
@@ -85,6 +91,7 @@ class WebBackend:
             self.settings,
             state=BrushStateStore(database=self.database, site_id=self.site_policy.site_id),
             site_policy=self.site_policy,
+            cycle_lock=self._site_cycle_lock,
         )
         self.magic = MagicService(
             self.settings,
@@ -93,7 +100,11 @@ class WebBackend:
             site_policy=self.site_policy,
         )
         self.history_retention = HistoryRetentionService(
-            self.settings, self.brush.state, self.magic.state
+            self.settings, self.brush.state, self.magic.state,
+            extra_brush_states=lambda: (
+                state for site_id, state in self._brush_state_map().items()
+                if site_id != MTEAM_SITE.site_id
+            ),
         )
         self.reannounce = ReannounceService(
             self.settings, ReannounceStateStore(self.database), self.message_store, self._bt_client
@@ -117,7 +128,78 @@ class WebBackend:
             self.magic.state,
             self.magic.note_removed_hash,
             self._record_info_message,
+            brush_states=self._brush_state_map,
         )
+        self.site_brushes: dict[str, BrushService] = {}
+        self.site_accounts: dict[str, AccountService] = {}
+        self.brush.runtime.global_hash_provider = self._all_brush_hashes
+        self._started = False
+        for site in self.settings.site_configs(include_secrets=True):
+            if site["site_id"] != MTEAM_SITE.site_id:
+                self._add_site_brush(site)
+
+    def _add_site_brush(self, site: dict[str, Any]) -> BrushService:
+        site_id = site["site_id"]
+        policy = (
+            MTeamSite(site_id=site_id, label=site["name"])
+            if site["adapter_type"] == "mteams"
+            else GenericSite(site_id=site_id, label=site["name"])
+        )
+        view = SiteSettingsView(self.settings, site_id)
+        database = Database(self.settings.path.with_name(f"brush_{site_id}.sqlite3"))
+        with database.connection() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO site_instances (site_id, adapter_type, display_name) VALUES (?, ?, ?)",
+                (site_id, site["adapter_type"], site["name"]),
+            )
+        factory = None
+        if site["adapter_type"] == "generic":
+            factory = lambda values, cancellation: GenericRSSClient(values, cancellation)
+        service = BrushService(
+            view, state=BrushStateStore(database=database, site_id=site_id),
+            site_policy=policy, site_client_factory=factory,
+            cycle_lock=self._site_cycle_lock,
+        )
+        service.runtime.global_hash_provider = self._all_brush_hashes
+        with self._site_registry_lock:
+            self.site_brushes[site_id] = service
+        if site["adapter_type"] == "mteams":
+            def site_record_message(**data):
+                data.setdefault("site_id", site_id)
+                return self.record_message(**data)
+
+            notifier = BarkNotifier(site_record_message)
+            guard = SeedboxGuard(self._bt_client, site_record_message, notifier)
+            self.site_accounts[site_id] = AccountService(
+                view,
+                lambda values, cancellation=None: SiteFactory.create(
+                    values, "mteams", cancellation=cancellation
+                ),
+                site_record_message, guard, notifier, lambda: {},
+                site_policy=policy,
+            )
+        return service
+
+    def _all_brush_hashes(self, tasks: list[dict[str, Any]]) -> set[str]:
+        hashes = set()
+        tasks_by_name = {str(task.get("name") or ""): str(task.get("hash") or "").lower()
+                         for task in tasks if task.get("hash")}
+        with self._site_registry_lock:
+            services = (self.brush, *tuple(self.site_brushes.values()))
+        for service in services:
+            hashes.update(
+                str(row.get("qbit_hash") or tasks_by_name.get(str(row.get("name") or ""), "")).lower()
+                for row in service.state.rows()
+                if row.get("qbit_hash") or tasks_by_name.get(str(row.get("name") or ""))
+            )
+        return hashes
+
+    def _brush_state_map(self) -> dict[str, BrushStateStore]:
+        with self._site_registry_lock:
+            return {
+                MTEAM_SITE.site_id: self.brush.state,
+                **{site_id: service.state for site_id, service in self.site_brushes.items()},
+            }
 
     def start(self) -> None:
         # Reset once for this server instance, before any worker can reuse RSS
@@ -132,13 +214,29 @@ class WebBackend:
                     )
                 self._startup_cache_prepared = True
         self.brush.start()
+        for service in self.site_brushes.values():
+            site_values = service.settings.load()
+            if site_values.get("brush_rss_cache_reset_on_start", False):
+                service.state.prepare_rss_cache(
+                    reset_daily=bool(site_values.get("brush_rss_cache_reset_daily", True)),
+                    force_reset=True,
+                )
+            service.start()
+        for account in self.site_accounts.values():
+            account.start()
         self.magic.start()
         self.reannounce.start()
         self.account.start()
         self.history_retention.start()
+        self._started = True
 
     def stop(self) -> None:
         self.history_retention.stop()
+        self._started = False
+        for service in self.site_brushes.values():
+            service.stop()
+        for account in self.site_accounts.values():
+            account.stop()
         self.account.stop()
         self.brush.stop()
         self.magic.stop()
@@ -149,26 +247,89 @@ class WebBackend:
 
     def sites(self) -> dict[str, Any]:
         values = self.settings.load()
-        site = self.site_policy
         global_limit = float(values.get("common_brush_max_space_gb", 0) or 0)
-        site_limit = float(values.get("brush_max_space_gb", 0) or 0)
-        finite_limits = [limit for limit in (global_limit, site_limit) if limit > 0]
-        return {
-            "items": [{
-                "site_id": site.site_id,
-                "name": site.label,
-                "adapter_type": site.adapter_type,
-                "configured": site.account_configured(values),
-                "capabilities": {
-                    "examinations": site.supports_examinations,
-                    "magic": site.supports_magic,
-                    "active_clients": site.supports_active_clients,
-                },
+        items = []
+        for site in self.settings.site_configs():
+            settings = site["settings"]
+            site_limit = float(settings.get(
+                "brush_max_space_gb" if site["adapter_type"] == "mteams" else "max_space_gb", 0
+            ) or 0)
+            item = {
+                **site,
+                "configured": bool(site.get("secret_status", {}).get("mt_api_key")
+                                   and settings.get("mt_host") and settings.get("mt_rss_url_brush"))
+                if site["adapter_type"] == "mteams" else bool(settings.get("rss_url")),
                 "brush_space_limit_gb": site_limit,
-            }],
+                "effective_brush_space_limit_gb": min(
+                    [limit for limit in (global_limit, site_limit) if limit > 0], default=0
+                ),
+                "capabilities": {
+                    "examinations": site["adapter_type"] == "mteams",
+                    "magic": site["site_id"] == MTEAM_SITE.site_id,
+                    "active_clients": site["adapter_type"] == "mteams",
+                },
+            }
+            service = self.brush if site["site_id"] == MTEAM_SITE.site_id else self.site_brushes.get(site["site_id"])
+            if service:
+                item["brush_status"] = service.status()
+            items.append(item)
+        return {
+            "items": items,
             "global_brush_space_limit_gb": global_limit,
-            "effective_brush_space_limit_gb": min(finite_limits) if finite_limits else 0,
+            "site_space_limit_sum_gb": sum(item["brush_space_limit_gb"] for item in items),
         }
+
+    def create_site(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._settings_update_lock:
+            site = self.settings.create_site(payload)
+            service = self._add_site_brush(site)
+            if self._started:
+                service.start()
+                if site["site_id"] in self.site_accounts:
+                    self.site_accounts[site["site_id"]].start()
+            return site
+
+    def update_site(self, site_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._settings_update_lock:
+            if site_id == MTEAM_SITE.site_id:
+                settings = payload.get("settings", {}) if isinstance(payload, dict) else {}
+                self.save_settings(settings)
+                return next(site for site in self.settings.site_configs() if site["site_id"] == site_id)
+            service = self.site_brushes.get(site_id)
+            if service is None:
+                raise WebAppError("站点不存在", 404)
+            before = service.settings.load()
+            result = self.settings.update_site(site_id, payload)
+            after = service.settings.load()
+            changes = {key: value for key, value in after.items() if before.get(key) != value}
+            if changes.keys() & RSS_CACHE_POLICY_SETTINGS:
+                if after.get("brush_rss_cache_enabled", True):
+                    service.state.clear_filter_rejections()
+                else:
+                    service.state.clear_all_rss_rejections()
+            if result["name"] != service.site_policy.label:
+                service.site_policy = replace(service.site_policy, label=result["name"])
+                service.runtime.site_policy = service.site_policy
+                if site_id in self.site_accounts:
+                    self.site_accounts[site_id].site_policy = service.site_policy
+            if site_id in self.site_accounts:
+                self.site_accounts[site_id].settings_changed(after, changes)
+            if before["brush_enabled"] != after["brush_enabled"]:
+                service.apply_enabled(after["brush_enabled"], was_enabled=before["brush_enabled"])
+            service.wake()
+            return result
+
+    def site_account_info(self, site_id: str, *, force_refresh: bool = False) -> dict[str, Any]:
+        account = self.account if site_id == MTEAM_SITE.site_id else self.site_accounts.get(site_id)
+        if account is None:
+            raise WebAppError("此站点不支持账号信息", 404)
+        return account.account_info(force_refresh=force_refresh)
+
+    def site_examinations(self, site_id: str) -> dict[str, Any]:
+        account = self.account if site_id == MTEAM_SITE.site_id else self.site_accounts.get(site_id)
+        if account is None:
+            raise WebAppError("此站点不支持考核信息", 404)
+        return account.active_examinations()
 
     def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._settings_update_lock:
@@ -198,6 +359,9 @@ class WebBackend:
             )
             if shared or any(key.startswith("brush_") for key in changed):
                 self.brush.wake()
+            if shared:
+                for service in self.site_brushes.values():
+                    service.wake()
             if shared or any(key.startswith("magic_") for key in changed):
                 self.magic.wake()
             if any(key.startswith(("common_auto_reannounce_", "qbit_")) for key in changed):
@@ -210,6 +374,14 @@ class WebBackend:
         if name not in SECRET_KEYS:
             raise WebAppError("未知的凭据字段", 404)
         return {"name": name, "value": str(self.settings.load().get(name, "") or "")}
+
+    def site_secret(self, site_id: str, name: str) -> dict[str, str]:
+        if name not in SECRET_KEYS:
+            raise WebAppError("未知的凭据字段", 404)
+        site = self.settings.load()["site_configs"].get(site_id)
+        if site is None or name not in site.get("settings", {}):
+            raise WebAppError("站点凭据不存在", 404)
+        return {"name": name, "value": str(site["settings"].get(name) or "")}
 
     def _bt_client(self, values: dict[str, Any] | None = None, *, cancellation=None):
         return ClientFactory.create(
@@ -226,6 +398,7 @@ class WebBackend:
         return self.brush.status()
 
     def messages(self, page: int = 1, page_size: int = 20, severity: str = "all") -> dict[str, Any]:
+        self._sync_site_messages()
         values = self.settings.load()
         retention_days = max(
             0,
@@ -241,21 +414,74 @@ class WebBackend:
         return self.message_store.messages(page, page_size, severity)
 
     def message(self, message_id: int) -> dict[str, Any]:
+        self._sync_site_messages()
         result = self.message_store.message(message_id)
         if result is None:
             raise WebAppError("消息不存在", 404)
         payload = result.get("payload", {})
         if result.get("event_type") == "cycle" and not payload.get("cycle_report"):
-            report = self.brush.status().get("cycle_report")
+            site_id = result.get("site_id") or MTEAM_SITE.site_id
+            service = self.brush if site_id == MTEAM_SITE.site_id else self.site_brushes.get(site_id)
+            report = service.status().get("cycle_report") if service else None
             if report and report.get("run_id") == payload.get("run_id"):
                 payload["cycle_report"] = report
         return result
 
     def messages_after(self, message_id: int) -> list[dict[str, Any]]:
+        self._sync_site_messages()
         return self.message_store.messages_after(message_id)
 
     def latest_message_id(self) -> int:
+        self._sync_site_messages()
         return self.message_store.latest_message_id()
+
+    def _sync_site_messages(self) -> None:
+        with self._site_registry_lock:
+            services = tuple(self.site_brushes.items())
+        for site_id, service in services:
+            source = service.state.message_store
+            with self.database.lock, self.database.connection() as connection:
+                row = connection.execute(
+                    "SELECT COALESCE(MAX(source_id), 0) FROM site_message_imports WHERE site_id = ?",
+                    (site_id,),
+                ).fetchone()
+                cursor = int(row[0])
+            while True:
+                batch = source.messages_after(cursor, 100)
+                if not batch:
+                    break
+                for summary in batch:
+                    source_id = int(summary["id"])
+                    item = source.message(source_id)
+                    cursor = source_id
+                    if item is None:
+                        continue
+                    with self.database.lock, self.database.connection() as connection:
+                        existing = connection.execute(
+                            "SELECT 1 FROM site_message_imports WHERE site_id = ? AND source_id = ?",
+                            (site_id, source_id),
+                        ).fetchone()
+                        if existing:
+                            continue
+                        message_id = _insert_message(
+                            connection,
+                            source=item["source"], event_type=item["event_type"],
+                            severity=item["severity"], title=item["title"],
+                            message=item["message"], details=item.get("details", ""),
+                            trace_id=item.get("trace_id", ""),
+                            error_type=item.get("error_type", ""),
+                            traceback_text=item.get("traceback", ""),
+                            payload=item.get("payload", {}),
+                            occurred_unix=item.get("occurred_unix"),
+                            occurred_at=item.get("occurred_at", ""),
+                        )
+                        connection.execute(
+                            "UPDATE messages SET site_id = ? WHERE id = ?", (site_id, message_id)
+                        )
+                        connection.execute(
+                            "INSERT INTO site_message_imports (site_id, source_id, message_id) VALUES (?, ?, ?)",
+                            (site_id, source_id, message_id),
+                        )
 
     def record_message(self, **values: Any) -> int:
         return self.message_store.record_message(**values)
@@ -352,8 +578,21 @@ class WebBackend:
     def migrate_brush_category(self, category: str) -> dict[str, Any]:
         return self.brush.migrate_category(category)
 
-    def test_service(self, service: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        values = self.settings.resolve_request(payload)
+    def test_service(
+        self, service: str, payload: dict[str, Any] | None = None,
+        *, site_id: str = MTEAM_SITE.site_id,
+    ) -> dict[str, Any]:
+        if site_id == MTEAM_SITE.site_id:
+            values = self.settings.resolve_request(payload)
+        else:
+            if site_id not in self.site_brushes:
+                raise WebAppError("站点不存在", 404)
+            if self.site_brushes[site_id].site_policy.adapter_type != "mteams":
+                raise WebAppError("通用 RSS 站点不提供此项测试", 400)
+            values = self.site_brushes[site_id].settings.load()
+            for key, value in (payload or {}).items():
+                if key in MTEAM_SITE_SETTING_KEYS and (key not in SECRET_KEYS or str(value).strip()):
+                    values[key] = value
         if service.startswith("bark-"):
             rule_name = service.removeprefix("bark-")
             rule = BARK_NOTIFICATION_RULES.get(rule_name)

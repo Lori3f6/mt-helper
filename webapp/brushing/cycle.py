@@ -1,4 +1,4 @@
-"""SQLite-backed M-Team brushing and its background scheduler."""
+"""Site-aware RSS brush cycle."""
 
 from __future__ import annotations
 
@@ -114,8 +114,18 @@ class BrushCycle:
             ) from exc
         self.runtime._clear_qbit_connection_error()
         self.runtime._check_stopped()
+        owned_rows = self.state.rows()
+        owned_hashes = {str(row.get("qbit_hash") or "").lower()
+                        for row in owned_rows if row.get("qbit_hash")}
+        owned_names = {str(row.get("name") or "") for row in owned_rows if row.get("name")}
+        site_tasks = [
+            task for task in tasks
+            if self.runtime.site_policy.matches_task(task, values)
+            or str(task.get("hash") or "").lower() in owned_hashes
+            or str(task.get("name") or "") in owned_names
+        ]
         with self.runtime._reconcile_lock:
-            brush_hashes = self.state.reconcile(tasks)
+            brush_hashes = self.state.reconcile(site_tasks)
         self.runtime._set_progress(16, "同步刷流任务记录")
         tracked_rows = {
             str(row.get("qbit_hash", "")).lower(): row
@@ -145,15 +155,35 @@ class BrushCycle:
         # 这样用户自己的 qBittorrent 任务不会消耗刷流的空间预算；刷流任务还没下载的
         # amount_left 则要扣除，得到的是刷流任务完成后的可用空间。
         brush_hashes_lower = {value.lower() for value in brush_hashes}
+        provider = self.runtime.global_hash_provider
+        all_brush_hashes = (
+            {str(value).lower() for value in provider(tasks)} | brush_hashes_lower
+            if provider else brush_hashes_lower
+        )
+        site_tags = {
+            tag.strip()
+            for site in values.get("site_configs", {}).values()
+            if site.get("site_id") != "mteam-default"
+            for tag in str(site.get("settings", {}).get(
+                "qbit_tag" if site.get("adapter_type") == "generic" else "brush_tags", ""
+            )).split(",")
+            if tag.strip()
+        }
+        all_brush_hashes.update(
+            str(task.get("hash")).lower() for task in tasks
+            if task.get("hash") and site_tags.intersection(
+                {tag.strip() for tag in str(task.get("tags") or "").split(",")}
+            )
+        )
         non_brush_used = sum(
             BrushPolicy._task_used_bytes(task)
             for task in tasks
-            if str(task.get("hash", "")).lower() not in brush_hashes_lower
+            if str(task.get("hash", "")).lower() not in all_brush_hashes
         )
         pending_bytes = sum(
             int(task.get("amount_left") or 0)
             for task in tasks
-            if str(task.get("hash", "")).lower() in brush_hashes_lower
+            if str(task.get("hash", "")).lower() in all_brush_hashes
         )
         available = current_free + non_brush_used - pending_bytes
         brush_size = sum(
@@ -161,15 +191,23 @@ class BrushCycle:
             for task in tasks
             if str(task.get("hash", "")).lower() in brush_hashes_lower
         )
+        global_size = sum(
+            BrushPolicy._task_size_bytes(task)
+            for task in tasks if str(task.get("hash", "")).lower() in all_brush_hashes
+        )
         evicted, freed = 0, 0
-        if BrushPolicy._over_space_budget(brush_size, available, values):
+        if (self.runtime.site_policy.supports_retention
+                and BrushPolicy._over_space_budget(
+                    brush_size, available, values, global_size=global_size
+                )):
             # 超支了就先按收益分淘汰一批低产出的任务腾空间，再决定这一轮能不能加。
             evicted, freed = self.retention._evict_for_space(
                 qbit, tasks, brush_hashes, tracked_rows, brush_size, available, values
             )
             brush_size -= freed
+            global_size -= freed
             available += freed
-        if BrushPolicy._over_space_budget(brush_size, available, values):
+        if BrushPolicy._over_space_budget(brush_size, available, values, global_size=global_size):
             suffix = f"；已按收益分淘汰 {evicted} 个任务" if evicted else ""
             return {
                 "added": 0,
@@ -186,7 +224,7 @@ class BrushCycle:
         tasks_by_hash = {str(task.get("hash", "")).lower(): task for task in tasks}
         queued_tasks = {
             torrent_id: task
-            for task in tasks
+            for task in site_tasks
             for torrent_id in ID_IN_NAME.findall(str(task.get("name", "")))
         }
         tracked_by_id = {str(row["mteam_id"]): row for row in tracked_rows.values()}
@@ -435,7 +473,7 @@ class BrushCycle:
                 set_candidate_progress(item_index, rss_name, f"不符合：{reason}")
                 continue
             space_reason = BrushPolicy._space_rejection_reason(
-                brush_size, available, values, max(rss_size, 0)
+                brush_size, available, values, max(rss_size, 0), global_size=global_size
             )
             if space_reason:
                 set_candidate_progress(item_index, rss_name, f"不符合：{space_reason}")
@@ -504,7 +542,9 @@ class BrushCycle:
                 continue
 
             self.state.cache_rejection(torrent_id, "", 0)
-            space_reason = BrushPolicy._space_rejection_reason(brush_size, available, values, size)
+            space_reason = BrushPolicy._space_rejection_reason(
+                brush_size, available, values, size, global_size=global_size
+            )
             if space_reason:
                 set_candidate_progress(item_index, name, f"不符合：{space_reason}")
                 continue
@@ -563,6 +603,7 @@ class BrushCycle:
             queued_torrent_ids.add(torrent_id)
             available -= size
             brush_size += size
+            global_size += size
             set_candidate_progress(
                 item_index,
                 name,
@@ -669,7 +710,7 @@ class BrushCycle:
                 timeout=60,
             )
         if not content:
-            raise ApiError("M-Team 返回了空的种子文件")
+            raise ApiError("站点返回了空的种子文件")
         try:
             temporary.write_bytes(content)
             os.replace(temporary, target)

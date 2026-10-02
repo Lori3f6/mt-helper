@@ -22,11 +22,13 @@ class TaskService:
         magic_state,
         on_magic_removed,
         record_info,
+        brush_states=None,
     ):
         self.settings = settings
         self._bt_client = bt_client
         self._site_driver = site_driver
         self.brush_state = brush_state
+        self._brush_states = brush_states or (lambda: {"mteam-default": brush_state})
         self.magic_state = magic_state
         self._on_magic_removed = on_magic_removed
         self._record_info_message = record_info
@@ -171,11 +173,18 @@ class TaskService:
         tasks, qbit_status = self.snapshot.get(values)
         # Read endpoints never reconcile or delete ownership records. Workers
         # serialize those writes against additions and replacement operations.
-        brush_records = {
-            str(row.get("qbit_hash", "")).lower(): row
-            for row in self.brush_state.rows()
-            if row.get("qbit_hash")
+        brush_records = {}
+        site_names = {
+            site_id: site.get("name", site_id)
+            for site_id, site in values.get("site_configs", {}).items()
         }
+        for site_id, store in self._brush_states().items():
+            for row in store.rows():
+                torrent_hash = str(row.get("qbit_hash", "")).lower()
+                if torrent_hash:
+                    brush_records[torrent_hash] = {
+                        **row, "site_id": site_id, "site_name": site_names.get(site_id, site_id)
+                    }
         magic_records = self.magic_state.record_map()
         brush_hashes = set(brush_records)
         magic_hashes = set(magic_records)
@@ -331,7 +340,8 @@ class TaskService:
         client.test_connection()
         client.set_category(torrent_hash.strip(), category.strip())
         self.snapshot.invalidate()
-        self.brush_state.update_category(torrent_hash.strip(), category.strip())
+        for store in self._brush_states().values():
+            store.update_category(torrent_hash.strip(), category.strip())
         self.magic_state.update_category(torrent_hash.strip(), category.strip())
         self._record_info_message(
             source="任务管理",
@@ -349,7 +359,8 @@ class TaskService:
         client.test_connection()
         client.delete_torrent(torrent_hash.strip(), bool(delete_files))
         self.snapshot.invalidate()
-        self.brush_state.remove_hash(torrent_hash.strip())
+        for store in self._brush_states().values():
+            store.remove_hash(torrent_hash.strip())
         self.magic_state.remove_hash(torrent_hash.strip())
         self._on_magic_removed(torrent_hash.strip())
         self._record_info_message(
@@ -384,6 +395,8 @@ class TaskService:
             "is_brush": is_brush,
             "is_magic": is_magic,
             "origin": "magic" if is_magic else "brush" if is_brush else "other",
+            "site_id": stored.get("site_id", ""),
+            "site_name": stored.get("site_name", ""),
             "discount": discount,
             "discount_display": format_discount(discount) if discount else "",
             "discount_expired": discount_expired,

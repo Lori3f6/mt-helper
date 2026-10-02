@@ -11,6 +11,10 @@ from .message_records import _mirror_brush_log
 
 
 class BrushHistory(Repository):
+    def __init__(self, database, site_id: str = "mteam-default") -> None:
+        super().__init__(database)
+        self.site_id = site_id
+
     def purge_logs(self, retention_days: int | float, now_unix: float | None = None) -> int:
         try:
             days = max(0.0, float(retention_days))
@@ -39,10 +43,10 @@ class BrushHistory(Repository):
             cursor = connection.execute(
                 """
                 INSERT INTO brush_logs
-                (event_type, source, status, occurred_at, occurred_unix)
-                VALUES ('cycle', '刷流', 'running', ?, ?)
+                (event_type, source, status, occurred_at, occurred_unix, site_id)
+                VALUES ('cycle', '刷流', 'running', ?, ?, ?)
                 """,
-                (occurred_at, occurred_unix),
+                (occurred_at, occurred_unix, self.site_id),
             )
             run_id = int(cursor.lastrowid)
             connection.execute(
@@ -137,8 +141,8 @@ class BrushHistory(Repository):
                 """
                 INSERT INTO brush_logs
                 (run_id, event_type, source, status, occurred_at, occurred_unix,
-                 mteam_id, qbit_hash, name, category, size_bytes, discount, reason, message)
-                VALUES (?, ?, ?, 'success', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 mteam_id, qbit_hash, name, category, size_bytes, discount, reason, message, site_id)
+                VALUES (?, ?, ?, 'success', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     int(run_id) if run_id is not None else None,
@@ -154,6 +158,7 @@ class BrushHistory(Repository):
                     str(discount),
                     str(reason),
                     str(message),
+                    self.site_id,
                 ),
             )
             row = connection.execute(

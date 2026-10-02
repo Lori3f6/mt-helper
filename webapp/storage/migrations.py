@@ -70,9 +70,23 @@ def _add_site_identity(connection):
     )
 
 
+def _add_site_message_imports(connection):
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS site_message_imports (
+            site_id TEXT NOT NULL,
+            source_id INTEGER NOT NULL,
+            message_id INTEGER NOT NULL,
+            PRIMARY KEY (site_id, source_id)
+        )
+        """
+    )
+
+
 MIGRATIONS = (
     (_initial_schema, "adopt brush, magic and notification schemas"),
     (_add_site_identity, "identify the original M-Team site instance"),
+    (_add_site_message_imports, "merge site brush notifications centrally"),
 )
 
 
