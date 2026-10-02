@@ -335,8 +335,8 @@ class BrushService:
                     next_brush_at = now
                 self._set_next_brush_at(next_brush_at)
                 if now >= next_brush_at:
-                    self._run_background_cycle()
-                    next_brush_at = time.monotonic() + interval
+                    ran_cycle = self._run_background_cycle()
+                    next_brush_at = time.monotonic() + (interval if ran_cycle else 5)
                     self._set_next_brush_at(next_brush_at)
 
                 now = time.monotonic()
@@ -387,13 +387,13 @@ class BrushService:
             self._retention_wake.wait(max(1.0, remaining))
             self._retention_wake.clear()
 
-    def _run_background_cycle(self) -> None:
+    def _run_background_cycle(self) -> bool:
         if not self._run_lock.acquire(blocking=False):
-            return
+            return False
         activity_started = False
         try:
             if not bool(self.settings.load().get("brush_enabled", False)):
-                return
+                return False
             self._set_activity_active("cycle", True)
             activity_started = True
             self._set_status(
@@ -449,6 +449,7 @@ class BrushService:
             if activity_started:
                 self._set_activity_active("cycle", False)
             self._run_lock.release()
+        return True
 
     def _run_background_retention(self, values: dict[str, Any]) -> None:
         if not self._retention_configured(values):
