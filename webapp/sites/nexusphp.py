@@ -369,9 +369,13 @@ class NexusPHPDriver(SiteDriver):
         leechers = re.search(r"([\d,]+)\s*(?:个下载者|個下載者|leechers?\b)", peer_text, re.I)
         discount, down, up, end, end_status = _promotion(heading, self.zone)
         raw = {}
+        classes = sorted({name.lower() for node in heading.find_all(True)
+                          for name in node.get('class', []) if name.lower() in _PROMOTIONS})
+        # A verified, valid NexusPHP detail page without promotion badges is
+        # normally charged. Conflicting badges and unverified pages stay unknown.
+        if down is None and not classes and self._session_verified:
+            discount, down, up, end, end_status = "NORMAL", 1.0, 1.0, "", "unknown"
         if down is None:
-            classes = sorted({name.lower() for node in heading.find_all(True)
-                              for name in node.get('class', []) if name.lower() in _PROMOTIONS})
             raw['promotion_diagnostics'] = fact_diagnostics(
                 '缺少免费信息，无法确认种子免费', 'UnknownPromotion', {
                     'adapter': type(self).__name__, 'torrent_id': torrent_id,

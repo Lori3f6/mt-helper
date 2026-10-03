@@ -36,6 +36,43 @@ EXAM = '''<div class="msg-alert"><b><a href="messages.php"><font>名称：新手
 
 
 class KamePTTests(unittest.TestCase):
+    def test_detail_promotion_normal_charging_and_only_free_badges_pass_filter(self):
+        from datetime import datetime, timezone
+        from webapp.brushing.rules import evaluate_candidate
+        from webapp.formatting import format_discount
+        from webapp.sites.nexusphp import NexusPHPDriver, NexusPHPPolicy
+
+        fixture = (Path(__file__).parent / 'fixtures/nexusphp/details.html').read_text()
+        for driver_type in (KamePTDriver, NexusPHPDriver):
+            for badge, discount, down, up in (
+                ('', 'NORMAL', 1, 1), ('free', 'FREE', 0, 1),
+                ('twoupfree', 'FREE_2X', 0, 2), ('twoup', '_2X', 1, 2),
+                ('halfdown', 'PERCENT_50', .5, 1),
+                ('twouphalfdown', '_2X_PERCENT_50', .5, 2),
+                ('thirtypercent', 'PERCENT_30', .3, 1),
+            ):
+                with self.subTest(driver=driver_type.__name__, badge=badge):
+                    driver = driver_type({'nexusphp_url': 'https://kamept.com',
+                                          'nexusphp_cookie': 'session=synthetic',
+                                          'nexusphp_request_delay_seconds': 0})
+                    self.addCleanup(driver.close)
+                    html = fixture.replace('class="free"', f'class="{badge}"')
+                    html += '<div id="info_block"><a href="userdetails.php?id=42">fixture</a></div>'
+                    response = BrowserResponse('https://kamept.com/details.php?id=701', 200,
+                                               html.encode(), 'text/html')
+                    with patch.object(driver.browser, 'request', return_value=response):
+                        torrent = driver.get_torrent('701')
+                    self.assertEqual((torrent.discount, torrent.download_multiplier,
+                                      torrent.upload_multiplier), (discount, down, up))
+                    self.assertNotIn('promotion_diagnostics', torrent.raw)
+                    decision = evaluate_candidate(torrent, {
+                        'brush_free_only': True, 'brush_seed_publish_before_hours': 0,
+                        'common_free_remaining_hours': 0,
+                    }, datetime(2026, 10, 2, tzinfo=timezone.utc))
+                    self.assertEqual('非免费' in decision.reasons, down != 0)
+                    self.assertEqual(NexusPHPPolicy('fixture', 'Fixture').discount_is_free(discount), down == 0)
+        self.assertEqual(format_discount('NORMAL'), '正常计费')
+
     def test_exam_banner_is_normalized_without_changing_generic_account_fields(self):
         driver = self.driver()
         with patch.object(driver.browser, 'request', return_value=self.response(PROFILE + EXAM)):

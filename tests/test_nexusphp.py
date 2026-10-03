@@ -106,9 +106,9 @@ class NexusPHPTests(unittest.TestCase):
         self.assertIn('get_torrent', diagnostic['traceback'])
         self.assertEqual(diagnostic['error_type'], 'UnknownPromotion')
 
-    def test_promotion_diagnostic_distinguishes_authenticated_missing_and_conflicting_badges(self):
-        for badge, cause in [('unknown-decoration', 'no_recognized_promotion_marker'),
-                             ('free halfdown', 'conflicting_promotion_markers')]:
+    def test_promotion_diagnostic_keeps_authenticated_conflicting_badges_unknown(self):
+        for badge, cause in [('free halfdown', 'conflicting_promotion_markers'),
+                             ('twoup free', 'conflicting_promotion_markers')]:
             with self.subTest(cause=cause):
                 driver = self.driver(nexusphp_cookie='session=private-session')
                 html = fixture('details.html').replace('class="free"', f'class="{badge}"')
