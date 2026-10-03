@@ -24,6 +24,13 @@ export function renderQbitStatus(data) {
     label.textContent = `${compactConnection}${status.version ? ` · ${status.version}` : ""}`;
     label.classList.add("connected");
   }
+  if (status.connected) {
+    const banner = $("#qbit-connection-banner");
+    if (banner) {
+      banner.hidden = true;
+      banner.textContent = "";
+    }
+  }
   const transferAvailable = status.connected && status.stats_available;
   const countsAvailable = status.connected && status.task_counts_available;
   const values = {

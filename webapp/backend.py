@@ -127,6 +127,7 @@ class WebBackend:
             self.magic.note_removed_hash,
             self._record_info_message,
             brush_states=self._brush_state_map,
+            on_qbit_connected=self._qbit_connection_recovered,
         )
         self.site_brushes: dict[str, BrushService] = {}
         self.site_accounts: dict[str, AccountService] = {}
@@ -457,6 +458,22 @@ class WebBackend:
             values or self.settings.load(), "qbittorrent", cancellation=cancellation
         )
 
+    def _qbit_connection_recovered(self, values: dict[str, Any]) -> None:
+        # A successful draft test or an old in-flight request must not clear
+        # errors for a different saved connection.
+        connection_keys = (
+            "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
+            "qbit_verify_cert", "common_user_agent",
+        )
+        with self._settings_update_lock:
+            current = self.settings.load()
+            if any(values.get(key) != current.get(key) for key in connection_keys):
+                return
+            with self._site_registry_lock:
+                services = [self.brush, *self.site_brushes.values()]
+            for service in services:
+                service._clear_qbit_connection_error()
+
     def _site_driver(self, values: dict[str, Any] | None = None, *, cancellation=None):
         return SiteFactory.create(
             values or self.settings.load(), self.site_policy.adapter_type,
@@ -772,6 +789,7 @@ class WebBackend:
         if service == "qbit":
             client = self._bt_client(values)
             status = client.test_connection()
+            self._qbit_connection_recovered(values)
             return {"message": "qBittorrent 连接成功", "version": status.version}
         if service == "mteam":
             return self._site_driver(values).test_connection()

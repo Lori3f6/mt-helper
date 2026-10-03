@@ -26,6 +26,7 @@ class TaskService:
         on_magic_removed,
         record_info,
         brush_states=None,
+        on_qbit_connected=None,
     ):
         self.settings = settings
         self._bt_client = bt_client
@@ -35,6 +36,7 @@ class TaskService:
         self.magic_state = magic_state
         self._on_magic_removed = on_magic_removed
         self._record_info_message = record_info
+        self._on_qbit_connected = on_qbit_connected or (lambda values: None)
         self.snapshot = TaskSnapshot(bt_client)
         self.download_admission = None
 
@@ -45,6 +47,7 @@ class TaskService:
         try:
             client = self._bt_client(values)
             client.test_connection()
+            self._on_qbit_connected(values)
             free_space = int(client.free_space())
         except Exception:
             return {"available": False}
@@ -175,6 +178,7 @@ class TaskService:
                 "qbit_status": {"configured": False, "connected": False, "stats_available": False},
             }
         tasks, qbit_status = self.snapshot.get(values)
+        self._on_qbit_connected(values)
         # Read endpoints never reconcile or delete ownership records. Workers
         # serialize those writes against additions and replacement operations.
         brush_records = {}

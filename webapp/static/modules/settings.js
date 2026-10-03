@@ -5,6 +5,7 @@ import { closeDialog, openDialog } from "./dialogs.js";
 import { $, setTestResult, showToast } from "./dom.js";
 import { errorText, notifyErrorToast } from "./messages.js";
 import { appAccessGranted, state } from "./state.js";
+import { loadTasks } from "./tasks.js";
 
 export const CONNECTION_SETTING_FIELDS = [
   "web_host", "web_allowed_subnets", "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
@@ -516,6 +517,10 @@ export function bindSettingsAutoSave() {
         }
         if (id === "common-settings-form") $("#bark-api-key-status").textContent = data.secret_status?.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
         syncIncompleteTimeoutField();
+        if (id === "connection-settings-form" && Object.keys(submitted).some(key => key.startsWith("qbit_"))) {
+          await loadTasks();
+          await loadBrushStatus({ force: true });
+        }
         if (submitted.common_brush_max_space_gb !== undefined || submitted.brush_max_space_gb !== undefined
             || submitted.max_space_gb !== undefined || submitted.name !== undefined
             || submitted.brush_enabled !== undefined || submitted.enabled !== undefined
@@ -595,6 +600,10 @@ export async function testService(service) {
           ? `结果数：${data.total}`
           : "";
     setTestResult(resultId, detail ? `${data.message}（${detail}）` : data.message, true);
+    if (service === "qbit") {
+      await loadTasks();
+      await loadBrushStatus({ force: true });
+    }
   } catch (error) {
     setTestResult(resultId, errorText(error), false);
   }

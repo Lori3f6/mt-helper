@@ -25,7 +25,7 @@ async function dashboard() {
   const entry = load(path.join(MODULE_ROOT, "qbit-dashboard.js"));
   await entry.link((specifier, parent) => load(path.resolve(path.dirname(parent.identifier), specifier)));
   await entry.evaluate();
-  return { render: entry.namespace.renderQbitStatus, value: (name) => elements.get(`#qbit-${name}`).textContent };
+  return { elements, render: entry.namespace.renderQbitStatus, value: (name) => elements.get(`#qbit-${name}`).textContent };
 }
 
 test("dashboard renders transfer totals, peers, task states and real disk space", async () => {
@@ -78,4 +78,15 @@ test("connection failure clears previously displayed statistics", async () => {
   render({ ...previous, connected: false });
   assert.equal(value("status-text"), "连接失败");
   for (const metric of METRICS) assert.equal(value(metric), "—", metric);
+});
+
+test("连接恢复清除 qBittorrent banner，失败状态保留错误提示", async () => {
+  const { render, elements } = await dashboard();
+  const banner = { hidden: false, textContent: "qBittorrent 连接失败" };
+  elements.set("#qbit-connection-banner", banner);
+  render({ configured: true, connected: false });
+  assert.equal(banner.hidden, false);
+  render({ configured: true, connected: true });
+  assert.equal(banner.hidden, true);
+  assert.equal(banner.textContent, "");
 });
