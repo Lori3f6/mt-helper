@@ -15,6 +15,22 @@ class AccountServiceTests(unittest.TestCase):
         service = AccountService(settings, Mock(return_value=site), sink, guard, notifier, lambda: {})
         return service, site, sink, guard, notifier
 
+    def test_browser_cookie_refresh_respects_interval_and_off_switch(self):
+        from webapp.sites.kamept import KamePTPolicy
+        for enabled, expected_calls in ((True, 1), (False, 0)):
+            with self.subTest(enabled=enabled):
+                service, *_ = self.make_service([])
+                service.site_policy = KamePTPolicy('kame-test', 'Kame')
+                service.settings.load.return_value = {
+                    'nexusphp_auto_refresh_cookie': enabled, 'nexusphp_cookie_refresh_minutes': 15,
+                }
+                service._account_cache_attempted_at = 100
+                with patch.object(service, '_fetch_account_info') as fetch, \
+                        patch('webapp.account.time.monotonic', side_effect=[101, 999, 1000]), \
+                        patch.object(service._account_refresh_stop, 'wait', side_effect=[False, False, True]):
+                    service._refresh_account_info_loop()
+                self.assertEqual(fetch.call_count, expected_calls)
+
     def test_three_silent_retries_can_recover_without_failure_notification(self):
         result = {"username": "tester", "active_clients": []}
         service, site, sink, guard, notifier = self.make_service([OSError("offline")] * 3 + [result])

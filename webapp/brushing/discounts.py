@@ -1,13 +1,13 @@
-"""SQLite-backed M-Team brushing and its background scheduler."""
+"""Refresh normalized discounts for tracked brush torrents."""
 
 from __future__ import annotations
 
-from ..cancellation import BrushStopped
-from ..drivers.http_audit import request_scope
-from ..errors import ApiError
 from .constants import DISCOUNT_REFRESH_BATCH_SIZE
 from .rss import parse_datetime
 from .runtime import BrushRuntime
+from ..cancellation import BrushStopped
+from ..drivers.http_audit import request_scope
+from ..errors import ApiError
 
 
 class DiscountRefresh:
@@ -28,11 +28,12 @@ class DiscountRefresh:
         需要补查；免费优惠偶尔也会提前结束，所以定期复查一遍。运行在刷流和保种检查
         所在的同一个线程里，因此每批都有数量上限，避免长时间占住线程。
         """
+        self.runtime._check_stopped()
         rows = self.state.discount_refresh_batch(DISCOUNT_REFRESH_BATCH_SIZE)
         if not rows:
             return
         values = self.settings.load()
-        mt = self.runtime._mteam_client(values)
+        site = self.runtime._site_client(values)
         delay_min = float(
             values.get("common_api_delay_min_seconds", values.get("brush_api_request_delay_min", 3))
             or 0
@@ -47,16 +48,11 @@ class DiscountRefresh:
                 continue
             try:
                 self.runtime._delay(delay_min, delay_max)
-                details = mt.detail(mteam_id)
+                candidate = site.get_torrent(mteam_id)
                 self.runtime._check_stopped()
-                status = details.get("status") if isinstance(details.get("status"), dict) else {}
-                discount = str(status.get("discount") or details.get("discount") or "").upper()
-                free_end = parse_datetime(status.get("discountEndTime"))
-                # 没有到期时间时写 0 而不是 NULL：0 表示「免费且不会到期」，与「还没查过」
-                # 区分开，否则永久免费的种子每次都会被重新查询。
-                self.state.update_discount(
-                    mteam_id, discount, free_end.timestamp() if free_end else 0.0
-                )
+                end = parse_datetime(candidate.discount_end_at) if candidate.discount_end_status == "expires_at" else None
+                end_unix = end.timestamp() if end else (0.0 if candidate.discount_end_status == "unlimited" else None)
+                self.state.update_discount(mteam_id, candidate.discount, end_unix)
             except BrushStopped:
                 raise
             except Exception as exc:  # noqa: BLE001 - 单个任务查不到不该拖住整批
@@ -80,7 +76,7 @@ class DiscountRefresh:
                 event_type="background_warning",
                 severity="warning",
                 title="优惠状态复查警告",
-                message=f"M-Team 中找不到种子 {mteam_id}，已跳过本次优惠状态复查。",
+                message=f"{self.runtime.site_policy.label} 中找不到种子 {mteam_id}，已跳过本次优惠状态复查。",
                 details="刷流后台任务：discount",
                 payload={"mteam_id": mteam_id, "upstream_message": str(exc)},
             )

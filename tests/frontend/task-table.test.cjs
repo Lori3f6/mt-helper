@@ -33,6 +33,10 @@ class FakeElement {
     delete this.attributes[name];
   }
 
+  hasAttribute(name) {
+    return Object.hasOwn(this.attributes, name);
+  }
+
   addEventListener(type, handler) {
     (this.listeners[type] = this.listeners[type] || []).push(handler);
   }
@@ -54,7 +58,7 @@ function makeTable(table, keys = SORT_KEYS) {
   return { thead, headers, actions };
 }
 
-async function createApp() {
+async function createApp(fetch = undefined) {
   const brush = makeTable("brush");
   const other = makeTable("other");
   const candidates = makeTable("magic-candidates", CANDIDATE_SORT_KEYS);
@@ -65,8 +69,10 @@ async function createApp() {
   const otherCount = new FakeElement("span");
   const magicCandidateCount = new FakeElement("span");
   const magicCandidatePage = new FakeElement("span");
+  const magicCandidatePages = new FakeElement("span");
   const magicCandidatePrev = new FakeElement("button");
   const magicCandidateNext = new FakeElement("button");
+  const brushCandidateDialog = new FakeElement("dialog");
 
   const registry = new Map([
     ["thead[data-sort-table]", [brush.thead, other.thead, candidates.thead]],
@@ -77,11 +83,16 @@ async function createApp() {
     ["#magic-candidates-body", magicCandidatesBody],
     ["#magic-candidate-count", magicCandidateCount],
     ["#magic-candidate-page", magicCandidatePage],
+    ["#magic-candidate-pages", magicCandidatePages],
     ["#magic-candidate-prev", magicCandidatePrev],
     ["#magic-candidate-next", magicCandidateNext],
+    ["#brush-candidate-dialog", brushCandidateDialog],
     ["#other-tasks-body", otherBody],
     ["#brush-task-count", brushCount],
     ["#other-task-count", otherCount],
+    ["#brush-status-text", new FakeElement("span")],
+    ["#brush-count", new FakeElement("span")],
+    ["#brush-count-val", new FakeElement("span")],
   ]);
 
   const document = {
@@ -91,7 +102,7 @@ async function createApp() {
   };
   const window = { setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0 };
 
-  const context = vm.createContext({ document, window, console, TaskSort: undefined });
+  const context = vm.createContext({ document, window, console, fetch, TaskSort: undefined });
   vm.runInContext(fs.readFileSync(path.join(STATIC_ROOT, "task-sort.js"), "utf8"), context);
   const modules = new Map();
   function loadModule(filename) {
@@ -109,6 +120,20 @@ async function createApp() {
   const app = {
     state: namespace("state").state,
     renderTasks: namespace("tasks").renderTasks,
+    selectBrushTaskSite: namespace("tasks").selectBrushTaskSite,
+    updateBrushTaskSelectionUi: namespace("tasks").updateBrushTaskSelectionUi,
+    brushTasksForSite: namespace("brush-sites").brushTasksForSite,
+    brushSites: namespace("brush-sites").brushSites,
+    brushNextRunText: namespace("brush").brushNextRunText,
+    brushSummaryStatus: namespace("brush").brushSummaryStatus,
+    brushLastRunText: namespace("brush").brushLastRunText,
+    brushTaskMetrics: namespace("brush-sites").brushTaskMetrics,
+    renderBrushStatus: namespace("brush").renderBrushStatus,
+    loadBrushStatus: namespace("brush").loadBrushStatus,
+    toggleBrushDetails: namespace("brush").toggleBrushDetails,
+    renderBrushToggles: namespace("brush").renderBrushToggles,
+    toggleAllBrush: namespace("brush").toggleAllBrush,
+    registry,
     bindSortHandlers: namespace("events").bindSortHandlers,
     formatBytes: namespace("format").formatBytes,
     formatSpeed: namespace("format").formatSpeed,
@@ -125,6 +150,7 @@ async function createApp() {
     magicCandidatesBody,
     otherBody,
     magicCandidatePage,
+    magicCandidatePages,
     magicCandidatePrev,
     magicCandidateNext,
   };
@@ -151,6 +177,194 @@ const BRUSH_ITEMS = [
   task({ hash: "b2", name: "甲", size: 100, progress: 1, dlspeed: 10, upspeed: 1, uploaded: 100, downloaded: 1000, state: "error" }),
   task({ hash: "b3", name: "丙", size: 200, progress: 2, dlspeed: 20, upspeed: 2, uploaded: 200, downloaded: 2000, state: "uploading" }),
 ];
+
+test("顶部刷流按钮按全局开关显示，切换站点或当前周期不会改变它", async () => {
+  const { app } = await createApp();
+  const top = new FakeElement("button");
+  app.registry.set("#toggle-brush", top);
+  app.state.brushSites = [
+    { site_id: "mteam-default", site_name: "M-Team", enabled: true, running: false },
+    { site_id: "other", site_name: "Other PT", enabled: false, running: false },
+  ];
+  app.state.brushGlobalEnabled = true;
+  app.state.brushTaskSiteId = "other";
+  app.renderBrushToggles();
+  assert.equal(top.textContent, "停止刷流");
+  assert.equal(top.attributes["aria-label"], "停止刷流（所有站点）");
+  app.state.brushTaskSiteId = "mteam-default";
+  app.renderBrushToggles();
+  assert.equal(top.textContent, "停止刷流");
+  app.state.brushGlobalEnabled = false;
+  app.state.brushSites[0].running = true;
+  app.renderBrushToggles();
+  assert.equal(top.textContent, "开始刷流");
+  assert.equal(top.disabled, false);
+});
+
+test("顶部刷流请求控制所有站点且待处理时阻止重复提交", async () => {
+  const calls = [];
+  let finishRequest;
+  const { app } = await createApp(async (url, options) => {
+    calls.push({ url, options });
+    if (url === "/api/brush/status") return {
+      ok: true, json: async () => ({ global_enabled: false, sites: [
+        { site_id: "mteam-default", enabled: false }, { site_id: "other", enabled: false },
+      ] }),
+    };
+    await new Promise((resolve) => { finishRequest = resolve; });
+    return { ok: true, json: async () => ({ enabled: false, message: "已停止所有站点" }) };
+  });
+  const top = new FakeElement("button");
+  app.registry.set("#toggle-brush", top);
+  app.registry.set("#toast", new FakeElement("div"));
+  app.state.brushGlobalEnabled = true;
+  app.state.brushTaskSiteId = "other";
+  app.state.brushStatusLoading = true;
+  const pending = app.toggleAllBrush();
+  await app.toggleAllBrush();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "/api/brush/stop");
+  assert.equal(calls[0].options.body, "{}");
+  assert.equal(top.disabled, true);
+  finishRequest();
+  await pending;
+  assert.equal(top.textContent, "开始刷流");
+  assert.equal(top.disabled, false);
+  assert.equal(calls[1].url, "/api/brush/status", "全局操作结束后必须重新读取全部站点，即使此前有状态请求在途");
+  assert.ok(app.state.brushSites.every((site) => !site.enabled));
+});
+
+test("全局操作前发出的旧状态响应不能覆盖操作后的站点状态", async () => {
+  let finishOld;
+  let statusReads = 0;
+  const snapshot = (enabled) => ({ global_enabled: enabled, sites: [
+    { site_id: "mteam-default", enabled }, { site_id: "other", enabled },
+  ] });
+  const { app } = await createApp(async (url) => {
+    if (url === "/api/brush/status" && ++statusReads === 1) {
+      await new Promise((resolve) => { finishOld = resolve; });
+      return { ok: true, json: async () => snapshot(true) };
+    }
+    return { ok: true, json: async () => url === "/api/brush/status" ? snapshot(false) : { enabled: false } };
+  });
+  app.registry.set("#toggle-brush", new FakeElement("button"));
+  app.registry.set("#toast", new FakeElement("div"));
+  app.state.brushGlobalEnabled = true;
+  const oldRead = app.loadBrushStatus();
+  await app.toggleAllBrush();
+  assert.equal(app.state.brushGlobalEnabled, false);
+  finishOld(); await oldRead;
+  assert.equal(app.state.brushGlobalEnabled, false);
+  assert.ok(app.state.brushSites.every((site) => !site.enabled));
+});
+
+test("全局操作期间忽略 SSE 的中间状态，单站请求未完成时不能发起全局操作", async () => {
+  const { app } = await createApp(() => { throw new Error("unexpected request"); });
+  const top = new FakeElement("button");
+  app.registry.set("#toggle-brush", top);
+  app.state.brushGlobalEnabled = false;
+  app.state.brushGlobalTogglePending = "start";
+  app.renderBrushStatus({ global_enabled: true, sites: [{ site_id: "other", enabled: true }] });
+  assert.equal(app.state.brushGlobalEnabled, false);
+  app.state.brushGlobalTogglePending = "";
+  app.state.brushSiteTogglePending.set("other", "start");
+  app.renderBrushToggles();
+  assert.equal(top.disabled, true);
+  await app.toggleAllBrush();
+  assert.equal(app.state.brushGlobalTogglePending, "");
+});
+
+test("刷流菜单统一展开和收起全部站点，保留各站点行", async () => {
+  const { app } = await createApp();
+  const cards = [new FakeElement("details", { brushSiteCard: "mteam-default" }), new FakeElement("details", { brushSiteCard: "other" })];
+  const toggle = new FakeElement("button");
+  const totals = new FakeElement("div");
+  app.registry.set("[data-brush-site-card]", cards);
+  app.registry.set("#brush-details-toggle", toggle);
+  app.registry.set("#brush-total-metrics", totals);
+  app.toggleBrushDetails();
+  assert.ok(cards.every((card) => card.open));
+  assert.equal(toggle.attributes["aria-expanded"], "true");
+  assert.equal(totals.hidden, false);
+  app.toggleBrushDetails();
+  assert.ok(cards.every((card) => !card.open && !card.hidden));
+  assert.equal(toggle.attributes["aria-expanded"], "false");
+  assert.equal(totals.hidden, false);
+  assert.equal(app.state.brushSiteExpanded.get("other"), false);
+});
+
+test("折叠摘要分别显示等待倒计时、运行和停止状态，使用刷流专用时间", async () => {
+  const { app } = await createApp();
+  assert.equal(app.brushSummaryStatus({ enabled: true, scheduler_ready: true, next_run_in_seconds: 75 }, 5), "等待刷流（70秒后）");
+  assert.equal(app.brushSummaryStatus({ enabled: true, running: true, progress_activity: "cycle" }), "正在刷流（0% / 预计时间待估算）");
+  assert.equal(app.brushSummaryStatus({ enabled: true, running: true, progress_percent: 72.3, cycle_eta_seconds: 185 }, 10), "正在刷流（72% / 预计3分钟）");
+  assert.equal(app.brushSummaryStatus({ enabled: true, running: true, progress_percent: 98, cycle_eta_seconds: 30 }, 10), "正在刷流（98% / 预计不足1分钟）");
+  assert.equal(app.brushSummaryStatus({ enabled: false, running: false }), "已停用");
+  assert.equal(app.brushSummaryStatus({ enabled: true, scheduler_ready: false }), "等待配置");
+  const now = Date.parse("2026-10-02T12:00:00Z");
+  assert.equal(app.brushLastRunText({ last_cycle_finished: "2026-10-02T11:55:00Z", last_finished: "2026-10-02T11:59:59Z" }, now), "上次刷流：5分钟前");
+  assert.equal(app.brushLastRunText({ last_finished: "2026-10-02T11:59:59Z" }, now), "尚未刷流");
+  assert.equal(app.brushLastRunText({ last_cycle_started: "2026-10-02T11:55:00Z", cycle_running: false }, now), "上次刷流：5分钟前");
+});
+
+test("磁盘数字统计估算已下载大小和完整大小，按站点隔离且不使用累计下载流量", async () => {
+  const { app } = await createApp();
+  app.state.taskItems.brush = [
+    task({ site_id: "mteam-default", size: 100, progress: 25, downloaded: 900 }),
+    task({ site_id: "other", size: 200, progress: 100, downloaded: 600 }),
+  ];
+  const site = app.brushTaskMetrics(app.brushTasksForSite("mteam-default"));
+  const all = app.brushTaskMetrics(app.state.taskItems.brush);
+  assert.equal(site.downloadedSize, 25);
+  assert.equal(site.size, 100);
+  assert.equal(all.downloadedSize, 225);
+  assert.equal(all.size, 300);
+});
+
+test("刷流站点筛选隔离任务、分页与批量选择，刷新后保持所选站点", async () => {
+  const { app, brushBody } = await createApp();
+  const selectPage = new FakeElement("input");
+  app.registry.set("#brush-select-page", selectPage);
+  app.state.brushSites = [
+    { site_id: "mteam-default", site_name: "M-Team" },
+    { site_id: "other", site_name: "Other PT" },
+    { site_id: "empty", site_name: "Empty PT" },
+  ];
+  const items = [
+    task({ hash: "m", name: "M-Team 任务", site_id: "mteam-default" }),
+    ...Array.from({ length: 12 }, (_, i) => task({ hash: `o${i}`, name: `其他任务${i}`, site_id: "other" })),
+  ];
+  app.renderTasks(payload(items, []));
+  assert.deepEqual(rowNames(brushBody), ["M-Team 任务"]);
+  app.state.selectedBrushHashes.add("m");
+  app.selectBrushTaskSite("other");
+  assert.equal(app.state.selectedBrushHashes.size, 0, "切换站点应清除隐藏任务的选择");
+  assert.equal(app.brushTasksForSite().length, 12);
+  assert.equal(rowNames(brushBody).length, 10);
+  app.state.selectedBrushHashes.add("m");
+  app.updateBrushTaskSelectionUi();
+  assert.equal(selectPage.checked, false, "其他站点任务不能让本页全选");
+  app.state.brushTaskPage = 2;
+  app.renderTasks(payload(items, []));
+  assert.deepEqual(rowNames(brushBody), ["其他任务10", "其他任务11"]);
+  assert.equal(app.state.brushTaskSiteId, "other");
+  assert.equal(app.state.selectedBrushHashes.size, 0);
+  app.selectBrushTaskSite("mteam-default");
+  app.selectBrushTaskSite("other");
+  assert.equal(app.state.brushTaskPage, 2, "每个站点恢复自己的页码");
+  app.selectBrushTaskSite("empty");
+  assert.ok(brushBody.innerHTML.includes("暂无任务"));
+  assert.equal(selectPage.disabled, true);
+});
+
+test("各站点倒计时使用自己的运行状态和等待时间", async () => {
+  const { app } = await createApp();
+  assert.equal(app.brushNextRunText({ enabled: true, next_run_in_seconds: 65 }, 5), "1分0秒");
+  assert.equal(app.brushNextRunText({ enabled: true, next_run_in_seconds: 125 }, 5), "2分0秒");
+  assert.equal(app.brushNextRunText({ enabled: false }, 5), "已停止");
+  assert.equal(app.brushNextRunText({ enabled: true, running: true, progress_activity: "cycle" }, 5), "本轮完成后开始计时");
+  assert.equal(app.brushNextRunText({ enabled: true, scheduler_ready: false }, 5), "等待配置");
+});
 
 function rowNames(body) {
   return [...body.innerHTML.matchAll(/<div class="task-name">(.*?)<\/div>/g)].map((match) => match[1]);
@@ -326,7 +540,7 @@ test("刷魔候选使用统一免费标签并显示基础信息", async () => {
 });
 
 test("刷魔候选在前端分页并保持排序状态", async () => {
-  const { app, candidates, magicCandidatesBody, magicCandidatePage, magicCandidateNext } = await createApp();
+  const { app, candidates, magicCandidatesBody, magicCandidatePage, magicCandidatePages, magicCandidateNext } = await createApp();
   app.bindSortHandlers();
   const items = Array.from({ length: 11 }, (_, index) => ({
     name: `任务${index}`,
@@ -342,7 +556,8 @@ test("刷魔候选在前端分页并保持排序状态", async () => {
     discount_end_at: "2026-09-18 00:00:00",
   }));
   app.renderMagicCandidates(items);
-  assert.equal(magicCandidatePage.textContent, "第 1 / 3 页");
+  assert.equal(magicCandidatePage.value, "1");
+  assert.equal(magicCandidatePages.textContent, "3");
   assert.equal(magicCandidateNext.disabled, false);
   assert.equal((magicCandidatesBody.innerHTML.match(/任务/g) || []).length, 5);
 
@@ -374,4 +589,19 @@ test("formatBytes 与后端 format_bytes 输出一致", async () => {
   assert.equal(app.formatBytes(1024 * 1024 * 1024), "1.00 GB");
   assert.equal(app.formatSpeed(1024 * 1024), "1.00 MB/s");
   assert.equal(app.formatSpeed(0), "0 B/s");
+});
+
+test("停用站点稳定排序到最后，状态变化后重新排序且不改变选中站点", async () => {
+  const { app } = await createApp();
+  app.state.brushSites = [
+    { site_id: "off-a", enabled: false },
+    { site_id: "on-a", enabled: true },
+    { site_id: "off-b", enabled: false },
+    { site_id: "on-b", enabled: true },
+  ];
+  app.state.brushTaskSiteId = "off-a";
+  assert.deepEqual(Array.from(app.brushSites(), (site) => site.site_id), ["on-a", "on-b", "off-a", "off-b"]);
+  app.state.brushSites[0].enabled = true;
+  assert.deepEqual(Array.from(app.brushSites(), (site) => site.site_id), ["off-a", "on-a", "on-b", "off-b"]);
+  assert.equal(app.state.brushTaskSiteId, "off-a");
 });

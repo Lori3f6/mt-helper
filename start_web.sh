@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Bootstrap prepares Python dependencies and verifies headless Chromium before serving.
+
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BOOTSTRAP_PYTHON=""
 if [[ -n "${MT_HELPER_PYTHON:-}" ]]; then

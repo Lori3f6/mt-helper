@@ -29,7 +29,7 @@ export async function ensureAppStarted() {
   } catch (_error) {
     // The settings page remains available even while qBittorrent is offline.
   }
-  await loadTasks({ refreshMTeam: true });
+  await Promise.all([loadTasks({ refreshMTeam: true }), loadBrushStatus()]);
   window.setInterval(() => {
     if (!appAccessGranted()) return;
     if (state.currentView === "tasks") loadTasks();

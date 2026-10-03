@@ -9,6 +9,7 @@ from typing import Any, Mapping
 from uuid import uuid4
 
 from ..drivers import find_added_task
+from ..download_admission import add_site_torrent
 from ..errors import ApiError, WebAppError
 from ..formatting import format_bytes, format_discount, make_torrent_name
 from ..magic_score import BYTES_PER_GIB, parse_size_bytes, torrent_contribution
@@ -84,7 +85,7 @@ class MagicManual:
             if str(existing.get("name", "")).startswith(prefix):
                 raise WebAppError("qBittorrent 中已存在该 M-Team 种子")
 
-        details = self.runtime._api_call(values, mt.get_torrent, torrent_id)
+        details = self.runtime._api_call(values, mt.detail, torrent_id)
         candidate = mt.torrent_candidate(torrent_id, details)
         size = int(candidate.size_bytes or parse_size_bytes(details.get("size")) or 0)
         if size <= 0:
@@ -450,12 +451,21 @@ class MagicManual:
         qbit = context["qbit"]
         mt = context["mt"]
         url = self.runtime._api_call(values, mt.get_download_url, torrent_id)
-        response = qbit.add_torrent_url(
-            url,
-            context["category"],
-            context["tags"],
-            context["name"],
-            context["save_path"],
+        admission_values = dict(values)
+        if mode == "expand":
+            admission_values["magic_max_space_gb"] = context["new_max_space_gb"]
+        elif mode == "cleanup":
+            # The user confirmed temporary logical capacity while these owned
+            # completed tasks are replaced. Physical and total-task limits
+            # remain hard constraints in the shared coordinator.
+            admission_values["magic_max_space_gb"] = context["used_after"] / BYTES_PER_GIB
+        response = add_site_torrent(
+            self.runtime, qbit=qbit, site_driver=mt, values=admission_values,
+            torrent_id=torrent_id, size_bytes=context["size_bytes"],
+            category=context["category"], tags=context["tags"], name=context["name"],
+            save_path=context["save_path"], purpose="magic", url=url,
+            check_cancelled=self.runtime._check_stopped,
+            size_resolved=lambda actual_size: context.update(size_bytes=actual_size),
         )
         if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
             raise ApiError(f"qBittorrent 添加刷魔任务返回异常：{response}")

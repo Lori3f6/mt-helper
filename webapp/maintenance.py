@@ -38,13 +38,19 @@ def backup_data(destination: Path) -> Path:
                 with os.fdopen(descriptor, "wb") as handle:
                     handle.write(source.read_bytes())
                 saved.append(name)
-        if database.is_file():
-            target = destination / "brush_state.sqlite3"
+        databases = [(database, "brush_state.sqlite3")]
+        databases.extend(
+            (path, path.name) for path in sorted(settings.parent.glob("brush_site-*.sqlite3"))
+        )
+        for source_path, target_name in databases:
+            if not source_path.is_file():
+                continue
+            target = destination / target_name
             descriptor = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(descriptor)
             # No Database constructor: a backup must never migrate its source.
             with closing(
-                sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+                sqlite3.connect(source_path.resolve().as_uri() + "?mode=ro", uri=True)
             ) as source:
                 with closing(sqlite3.connect(target)) as backup:
                     source.backup(backup)

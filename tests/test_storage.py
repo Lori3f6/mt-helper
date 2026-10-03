@@ -44,7 +44,10 @@ class StorageTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "interrupted"):
                     Database(path)
             with database.connection() as connection:
-                self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 1)
+                self.assertEqual(
+                    connection.execute("PRAGMA user_version").fetchone()[0],
+                    len(migrations.MIGRATIONS),
+                )
                 self.assertIsNone(connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'incomplete_migration'").fetchone())
             self.assertEqual(len(list(Path(directory).glob("*.bak"))), 1)
 

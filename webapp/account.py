@@ -12,8 +12,10 @@ from .settings_schema import (
     ACCOUNT_CACHE_INTERVAL_SECONDS,
     ACCOUNT_INFO_RETRY_COUNT,
     ACCOUNT_INFO_RETRY_DELAY_SECONDS,
-    is_mt_configured,
 )
+from .sites import MTEAM_SITE
+from .sites.base import SitePolicy
+from .sites.nexusphp import SiteLoginRequired
 from .workers import worker_thread
 
 
@@ -22,25 +24,30 @@ class AccountRefreshStopped(OperationCancelled):
 
 
 class AccountService:
-    def __init__(self, settings, site_driver, record_message, guard, notifier, snapshot_provider):
+    def __init__(
+        self, settings, site_driver, record_message, guard, notifier, snapshot_provider,
+        *, site_policy: SitePolicy = MTEAM_SITE,
+    ):
         self.cancellation = CancellationToken()
         self.settings = settings
         self._site_driver = site_driver
+        self.site_policy = site_policy
         self.record_message = record_message
         self.guard = guard
         self.evaluate = guard.evaluate
         self.account_failure = notifier.account_failure
+        self.notifier = notifier
         self._snapshot_provider = snapshot_provider
         self._account_cache_lock = threading.RLock()
         self._account_refresh_lock = threading.Lock()
         self._account_refresh_stop = threading.Event()
         self._account_refresh_thread: threading.Thread | None = None
         self._account_cache: dict[str, Any] | None = None
-        self._account_cache_key: tuple[str, str] | None = None
+        self._account_cache_key: tuple[str, ...] | None = None
         self._account_cache_updated_at = 0.0
         self._account_cache_attempted_at = 0.0
         self._account_cache_error: str | None = None
-        self._account_cache_error_key: tuple[str, str] | None = None
+        self._account_cache_error_key: tuple[str, ...] | None = None
 
     def start(self) -> None:
         if self._account_refresh_thread and self._account_refresh_thread.is_alive():
@@ -48,7 +55,8 @@ class AccountService:
         self.cancellation = CancellationToken()
         self._account_refresh_stop.clear()
         self._account_refresh_thread = worker_thread(
-            "mteam-account-cache", self._refresh_account_info_loop, self._account_refresh_stop
+            f"{self.site_policy.site_id}-account-cache", self._refresh_account_info_loop,
+            self._account_refresh_stop
         )
         self._account_refresh_thread.start()
 
@@ -58,20 +66,19 @@ class AccountService:
         if self._account_refresh_thread and self._account_refresh_thread.is_alive():
             self._account_refresh_thread.join(timeout=2)
 
-    @staticmethod
-    def _account_settings_key(values: dict[str, Any]) -> tuple[str, str]:
+    def _account_settings_key(self, values: dict[str, Any]) -> tuple[str, ...]:
         # Keep the API key only in memory; it is never sent to the browser.
-        return str(values.get("mt_host", "")), str(values.get("mt_api_key", ""))
+        return self.site_policy.account_cache_key(values)
 
     @staticmethod
-    def _empty_account_info(hourly: Any = 0.0) -> dict[str, Any]:
+    def _empty_account_info(hourly: Any = None) -> dict[str, Any]:
         return {
             "username": "",
-            "user_id": "",
-            "share_ratio": 0.0,
-            "uploaded_bytes": 0,
-            "downloaded_bytes": 0,
-            "bonus": 0.0,
+            "uid": None,
+            "share_rate": None,
+            "uploaded": None,
+            "downloaded": None,
+            "bonus": None,
             "hourly_bonus": hourly,
             "configured": False,
         }
@@ -79,7 +86,12 @@ class AccountService:
     def _refresh_account_info_loop(self) -> None:
         while not self._account_refresh_stop.is_set():
             try:
-                self._fetch_account_info()
+                values = self.settings.load()
+                browser_site = self.site_policy.adapter_type in {"nexusphp", "kamept"}
+                interval = max(60, int(values.get("nexusphp_cookie_refresh_minutes", 15)) * 60)
+                if not browser_site or (values.get("nexusphp_auto_refresh_cookie", True)
+                    and time.monotonic() - self._account_cache_attempted_at >= interval):
+                    self._fetch_account_info()
             except OperationCancelled:
                 return
             except Exception as exc:
@@ -100,17 +112,22 @@ class AccountService:
         if should_log:
             try:
                 self.record_message(
-                    source="M-Team 账号信息",
+                    source=f"{self.site_policy.label} 账号信息",
                     event_type="account_refresh_failed",
                     severity="error",
                     title="账号信息刷新失败",
                     message=message,
                     error_type=type(exc).__name__,
-                    payload={"account_cache": True},
+                    payload={"account_cache": True, "site_id": self.site_policy.site_id},
+                    site_id=self.site_policy.site_id,
                 )
             except Exception:
                 pass
-            self.account_failure(values)
+            if self.site_policy.adapter_type in {"nexusphp", "kamept"}:
+                if isinstance(exc, SiteLoginRequired):
+                    self.notifier.cookie_expired(values)
+            else:
+                self.account_failure(values)
 
     def _fetch_account_info(self, *, force: bool = True) -> dict[str, Any]:
         values = self.settings.load()
@@ -126,24 +143,42 @@ class AccountService:
                 ):
                     return dict(self._account_cache)
                 self._account_cache_attempted_at = time.monotonic()
-            if not is_mt_configured(values):
+            if not self.site_policy.account_configured(values):
                 result = self._empty_account_info()
             else:
                 site = None
-                for attempt in range(ACCOUNT_INFO_RETRY_COUNT + 1):
-                    try:
-                        if site is None:
-                            site = self._site_driver(values, cancellation=self.cancellation)
-                        result = site.get_account_status()
-                        break
-                    except OperationCancelled:
-                        raise
-                    except Exception:
-                        if attempt >= ACCOUNT_INFO_RETRY_COUNT:
+                try:
+                    for attempt in range(ACCOUNT_INFO_RETRY_COUNT + 1):
+                        try:
+                            if site is None:
+                                site = self._site_driver(values, cancellation=self.cancellation)
+                            if hasattr(site, "cookie_saver"):
+                                site.cookie_saver = getattr(self.settings, "save_site_cookie", None)
+                            if hasattr(site, "login_failure_callback"):
+                                site.login_failure_callback = lambda: self.notifier.cookie_expired(values)
+                            result = site.get_account_status()
+                            break
+                        except (OperationCancelled, SiteLoginRequired):
                             raise
-                        if self._account_refresh_stop.wait(ACCOUNT_INFO_RETRY_DELAY_SECONDS):
-                            raise AccountRefreshStopped()
+                        except Exception:
+                            if attempt >= ACCOUNT_INFO_RETRY_COUNT:
+                                raise
+                            if self._account_refresh_stop.wait(ACCOUNT_INFO_RETRY_DELAY_SECONDS):
+                                raise AccountRefreshStopped()
+                finally:
+                    if site is not None and callable(getattr(site, "close", None)):
+                        site.close()
+                        if getattr(site, "saved_cookie", False) is True:
+                            # Key this result to the session that produced it, even
+                            # if another manual edit lands immediately after rotation.
+                            key = self._account_settings_key({
+                                **values, "nexusphp_cookie": site.persisted_cookie,
+                            })
             self.evaluate(result, values)
+            if self.site_policy.adapter_type == "kamept":
+                for examination in result.get('site_details', {}).get('kamept', {}).get('examinations', []):
+                    if examination.get('status') == 'PASSED':
+                        self.notifier.examination_passed(values, result.get('uid'), examination)
             with self._account_cache_lock:
                 self._account_cache = dict(result)
                 self._account_cache_key = key
@@ -187,19 +222,26 @@ class AccountService:
 
         snapshot = self._snapshot_provider() or {}
         info = dict(cached if cached is not None else self._empty_account_info())
+        info["site_id"] = self.site_policy.site_id
+        info["site_name"] = self.site_policy.label
         if snapshot.get("site_final_bs") is not None:
             info["hourly_bonus"] = snapshot.get("site_final_bs")
         return info
 
     def active_examinations(self) -> dict[str, Any]:
         values = self.settings.load()
-        if not is_mt_configured(values):
+        if not self.site_policy.supports_examinations or not self.site_policy.account_configured(values):
             return {"items": []}
-        return {
-            "items": self._site_driver(
-                values, cancellation=self.cancellation
-            ).get_active_examinations()
-        }
+        if self.site_policy.adapter_type == 'kamept':
+            account = self.account_info()
+            return {"site_id": self.site_policy.site_id,
+                    "items": account.get('site_details', {}).get('kamept', {}).get('examinations', [])}
+        site = self._site_driver(values, cancellation=self.cancellation)
+        try:
+            return {"site_id": self.site_policy.site_id, "items": site.get_active_examinations()}
+        finally:
+            if callable(getattr(site, "close", None)):
+                site.close()
 
     def settings_changed(self, values, payload):
         if values.get("seedbox_auto_pause_tasks") and "seedbox_auto_pause_tasks" in payload:

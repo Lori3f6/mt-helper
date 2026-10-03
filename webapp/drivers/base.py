@@ -8,7 +8,7 @@ use torrent names, tags, or metadata as application state.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 
 
 @dataclass(frozen=True)
@@ -33,18 +33,19 @@ class TorrentTask:
 
 @dataclass(frozen=True)
 class TorrentCandidate:
-    """Normalized site torrent fields used by future site adapters."""
+    """Site facts. Missing data remains unknown rather than zero or free."""
 
     torrent_id: str
     name: str = ""
-    size_bytes: int = 0
+    size_bytes: int | None = None
     discount: str = ""
-    download_multiplier: float = 1.0
-    upload_multiplier: float = 1.0
-    seeders: int = 0
-    leechers: int = 0
+    download_multiplier: float | None = None
+    upload_multiplier: float | None = None
+    seeders: int | None = None
+    leechers: int | None = None
     published_at: str = ""
     discount_end_at: str = ""
+    discount_end_status: Literal["unknown", "unlimited", "expires_at"] = "unknown"
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False)
 
 
@@ -122,7 +123,23 @@ class BTClient:
 
 
 class SiteDriver:
-    """Interface implemented by M-Team and future NexusPHP adapters."""
+    """Transport-independent tracker interface; adapters own authentication and parsing."""
+
+    def list_candidates(self) -> list[dict[str, Any]]:
+        """Return discovery references with id, title, optional publish_time and size."""
+        raise NotImplementedError
+
+    def fetch_torrent(self, candidate: TorrentCandidate) -> bytes:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        """Release adapter resources. HTTP-only implementations need no persistent handle."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
 
     def test_connection(self) -> dict[str, Any]:
         raise NotImplementedError
@@ -136,7 +153,7 @@ class SiteDriver:
     ) -> dict[str, Any]:
         raise NotImplementedError
 
-    def get_torrent(self, torrent_id: str) -> dict[str, Any]:
+    def get_torrent(self, torrent_id: str) -> TorrentCandidate:
         raise NotImplementedError
 
     def get_download_url(self, torrent_id: str) -> str:
@@ -172,7 +189,7 @@ class MagicDriver:
     ) -> dict[str, Any]:
         raise NotImplementedError
 
-    def get_torrent(self, torrent_id: str) -> dict[str, Any]:
+    def get_torrent(self, torrent_id: str) -> TorrentCandidate:
         raise NotImplementedError
 
     def get_download_url(self, torrent_id: str) -> str:

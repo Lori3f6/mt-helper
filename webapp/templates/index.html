@@ -39,133 +39,28 @@
 
   <main class="container">
     <section class="view active" id="view-tasks">
-      <div class="notice error qbit-connection-banner" id="qbit-connection-banner" role="alert" aria-live="assertive" hidden></div>
-      <div class="notice warning brush-config-banner" id="brush-config-banner" role="status" aria-live="polite" hidden></div>
-      <div class="notice warning seedbox-banner" id="seedbox-banner" role="alert" aria-live="assertive" hidden></div>
-      <div class="section-heading">
-        <div>
-          <h2>任务管理</h2>
+      <details class="status-card panel qbit-dashboard" id="qbit-dashboard" open>
+        <summary class="qbit-dashboard-summary">
+          <strong>qBittorrent</strong>
+          <span id="qbit-summary-line" class="qbit-summary-line">正在读取状态…</span>
+        </summary>
+        <div class="qbit-dashboard-details">
+          <div class="notice error qbit-connection-banner" id="qbit-connection-banner" role="alert" aria-live="assertive" hidden></div>
+          <div class="status-card-header">
+            <span id="qbit-status-text" class="task-meta qbit-connection-state">正在读取状态…</span>
+            <button class="button secondary small" id="refresh-tasks" type="button">刷新数据</button>
+          </div>
+          <div class="status-metrics-grid qbit-metrics-grid">
+            <div class="qbit-traffic"><span>↑ 上传</span><strong id="qbit-upload-speed">—</strong><small title="qBittorrent 本次会话累计上传量">本次会话 <span id="qbit-uploaded">—</span><span title="当前各任务已连接的下载者总数">（<span id="qbit-peers">—</span> Peers）</span></small></div>
+            <div class="qbit-traffic"><span>↓ 下载</span><strong id="qbit-download-speed">—</strong><small title="qBittorrent 本次会话累计下载量">本次会话 <span id="qbit-downloaded">—</span><span title="当前各任务已连接的做种者总数">（<span id="qbit-seeds">—</span> Seeds）</span></small></div>
+            <div><span>全部任务</span><strong id="qbit-task-count">—</strong><small>包含所有分类</small></div>
+            <div><span>下载中 / 做种中</span><strong><span id="qbit-downloading-count">—</span> / <span id="qbit-seeding-count">—</span></strong><small>含等待连接的任务</small></div>
+            <div><span>已暂停 / 停止</span><strong id="qbit-paused-count">—</strong><small>未运行的任务</small></div>
+            <div title="qBittorrent 默认保存路径所在磁盘的实际可用空间"><span>磁盘可用空间</span><strong id="qbit-free-space">—</strong><small>默认保存路径所在磁盘</small></div>
+          </div>
         </div>
-        <div class="actions">
-          <button class="button start service-toggle" id="toggle-brush" type="button" aria-describedby="brush-status-text">开始刷流</button>
-          <button class="button start service-toggle" id="toggle-magic" type="button" aria-describedby="magic-status-text">开始刷魔</button>
-          <button class="button secondary" id="refresh-tasks">刷新</button>
-        </div>
-      </div>
+      </details>
       <div class="notice" id="tasks-notice" hidden></div>
-
-      <div class="status-summary-grid">
-        <div class="status-card panel" id="brush-status">
-          <div class="status-card-header">
-            <div class="status-title-group">
-              <strong>刷流服务</strong>
-              <span id="brush-status-text" class="task-meta">正在读取状态…</span>
-            </div>
-            <span id="brush-count" class="task-meta"></span>
-          </div>
-          <button class="brush-cycle-progress brush-candidate-trigger" id="brush-candidate-trigger" type="button" aria-haspopup="dialog" aria-controls="brush-candidate-dialog" title="查看本轮全部 RSS 候选与添加结果">
-            <span class="brush-cycle-progress-header">
-              <span id="brush-progress-label">等待读取进度…</span>
-              <span id="brush-progress-percent">0%</span>
-            </span>
-            <span id="brush-progress-track" class="brush-progress-track" role="progressbar" aria-label="刷流进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-              <span id="brush-progress-bar"></span>
-            </span>
-            <span class="brush-cycle-next">
-              <span>本次刷流预计剩余</span>
-              <strong id="brush-cycle-eta">—</strong>
-            </span>
-            <span class="brush-cycle-next">
-              <span>距离下次刷流</span>
-              <strong id="brush-next-run">—</strong>
-            </span>
-          </button>
-          <div class="status-metrics-grid">
-            <div><span>已追踪任务</span><strong id="brush-count-val">0 个</strong></div>
-            <div><span>磁盘占用</span><strong id="brush-disk-stats">0 B / 0 B</strong></div>
-            <div><span>实时带宽</span><strong id="brush-speed-stats"><span class="speed-arrow up">↑</span>0 B/s <span class="speed-arrow down">↓</span>0 B/s</strong></div>
-          </div>
-        </div>
-
-        <div class="status-card panel" id="magic-dashboard">
-          <div class="status-card-header">
-            <div class="status-title-group">
-              <strong>刷魔服务</strong>
-              <span id="magic-status-text" class="task-meta">正在读取状态…</span>
-            </div>
-            <button class="button secondary small" id="refresh-magic" type="button">刷新刷魔</button>
-          </div>
-          <div class="status-metrics-grid">
-            <div><span>网站最终值</span><strong id="magic-remote-final">—</strong></div>
-            <div><span>本地估算值</span><strong id="magic-local-final">—</strong></div>
-            <div><span>差异</span><strong id="magic-final-delta">—</strong></div>
-          </div>
-          <details class="magic-sub-details">
-            <summary class="task-meta">查看详细刷魔指标</summary>
-            <div class="magic-metrics" id="magic-metrics">
-              <div><span>网站公式基础值</span><strong id="magic-formula-b">—</strong></div>
-              <div><span>网站做种奖励</span><strong id="magic-count-b">—</strong></div>
-              <div><span>网站 A</span><strong id="magic-site-a">—</strong></div>
-              <div><span>本地 A</span><strong id="magic-local-a">—</strong></div>
-              <div><span>目标 A</span><strong id="magic-target-a">—</strong></div>
-              <div><span>A 缺口</span><strong id="magic-a-gap">—</strong></div>
-              <div><span>网站做种数</span><strong id="magic-site-count">—</strong></div>
-              <div><span>自动任务数</span><strong id="magic-task-count">—</strong></div>
-            </div>
-            <div class="magic-meta-line" id="magic-snapshot-meta">尚未读取网站快照。</div>
-            <div class="magic-replacement-summary" id="magic-replacement-summary" hidden>
-              <span>替换预留：<strong id="magic-replacement-reserve">—</strong></span>
-              <span>可替换空间：<strong id="magic-replacement-capacity">—</strong></span>
-              <span>待验证：<strong id="magic-replacement-pending">0</strong></span>
-            </div>
-          </details>
-        </div>
-
-        <details class="status-card panel qbit-dashboard" id="qbit-dashboard" open>
-          <summary class="qbit-dashboard-summary">
-            <strong>qBittorrent</strong>
-            <span id="qbit-summary-line" class="qbit-summary-line">正在读取状态…</span>
-          </summary>
-          <div class="qbit-dashboard-details">
-            <div class="status-card-header">
-              <span id="qbit-status-text" class="task-meta">正在读取状态…</span>
-            </div>
-            <div class="status-metrics-grid qbit-metrics-grid">
-              <div class="qbit-traffic"><span>↑ 上传</span><strong id="qbit-upload-speed">—</strong><small id="qbit-uploaded">—</small></div>
-              <div class="qbit-traffic"><span>↓ 下载</span><strong id="qbit-download-speed">—</strong><small id="qbit-downloaded">—</small></div>
-              <div><span>当前 Seeds</span><strong id="qbit-seeds">—</strong></div>
-              <div><span>当前 Peers</span><strong id="qbit-peers">—</strong></div>
-            </div>
-          </div>
-        </details>
-      </div>
-      <div class="notice" id="magic-status-notice" hidden></div>
-
-      <div class="account-and-exam-area">
-        <div class="account-info panel" id="account-info" hidden>
-          <div class="account-info-main">
-            <span class="account-info-label">账号信息</span>
-            <button class="account-refresh" id="refresh-account-info" type="button" aria-label="立即刷新账号信息" title="立即从 M-Team 刷新账号信息"></button>
-            <div class="account-info-values" id="account-info-values"></div>
-          </div>
-          <div class="account-profile-details" id="account-profile-details" hidden></div>
-          <details class="account-client-list" id="account-client-list" aria-label="活动客户端" hidden>
-            <summary>活动客户端 <span class="account-client-count" id="account-client-count"></span></summary>
-            <div class="account-client-items" id="account-client-items"></div>
-          </details>
-        </div>
-        <div class="notice" id="account-info-notice" hidden></div>
-
-        <section class="examinations-panel panel" id="examinations-panel" hidden>
-          <div class="section-heading subsection-heading">
-            <div>
-              <h2>新手考核</h2>
-            </div>
-          </div>
-          <div class="notice" id="examinations-notice" hidden></div>
-          <div class="examinations-list" id="examinations-list"></div>
-        </section>
-      </div>
 
       <div class="task-tabs" id="task-tabs">
         <div class="task-tab-list" role="tablist" aria-label="任务分类">
@@ -174,48 +69,139 @@
           <button id="task-tab-other" class="task-tab" type="button" role="tab" aria-selected="false" aria-controls="task-panel-other" data-task-tab="other" tabindex="-1">其他</button>
         </div>
         <div id="task-panel-brush" class="task-tab-panel" role="tabpanel" aria-labelledby="task-tab-brush" tabindex="0">
-          <section class="panel-details task-group">
-            <header class="task-group-heading">
-              <div class="summary-left">
-                <h2>刷流任务</h2>
-                <span id="brush-task-count" class="task-meta"></span>
-              </div>
-            </header>
-            <div class="brush-task-selection">
-              <span id="brush-task-selection-count" class="task-meta">已选 0 项</span>
-              <button class="button secondary small" id="brush-reannounce-selected" type="button" disabled>重新汇报 tracker</button>
+          <div class="notice warning brush-config-banner" id="brush-config-banner" role="status" aria-live="polite" hidden></div>
+          <section class="status-card panel brush-dashboard" id="brush-status">
+            <div class="service-dashboard-heading">
+              <button type="button" class="status-card-header brush-dashboard-summary" id="brush-details-toggle" aria-expanded="false" aria-controls="brush-site-list brush-total-metrics" aria-label="刷流服务：展开所有站点详情">
+                <span class="status-title-group">
+                  <strong>刷流服务</strong>
+                  <span id="brush-status-text" class="task-meta">正在读取站点状态…</span>
+                </span>
+                <span id="brush-count" class="task-meta"></span>
+              </button>
+              <button class="button start service-toggle" id="toggle-brush" type="button" aria-describedby="brush-status-text">开始刷流</button>
             </div>
-            <div class="table-wrap">
-              <table>
-                <thead data-sort-table="brush">
-                  <tr>
-                    <th><input id="brush-select-page" class="table-checkbox" type="checkbox" aria-label="选择本页刷流任务"></th>
-                    <th data-sort-key="name">任务</th>
-                    <th data-sort-key="score">收益分</th>
-                    <th data-sort-key="progress">进度 / 状态</th>
-                    <th data-sort-key="size">大小</th>
-                    <th data-sort-key="upspeed">上传速度（总量）</th>
-                    <th data-sort-key="dlspeed">下载速度（总量）</th>
-                    <th>操作</th>
-                  </tr>
-                </thead>
-                <tbody id="brush-tasks-body">
-                  <tr><td colspan="8" class="empty">正在加载任务…</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <div class="brush-task-pager" id="brush-task-pager" hidden>
-              <label>每页<select id="brush-task-page-size"><option value="5">5 条</option><option value="10" selected>10 条</option><option value="20">20 条</option></select></label>
-              <div class="pager-controls">
-                <button class="button secondary small" id="brush-task-prev" type="button">上一页</button>
-                <span class="page-number-group"><input id="brush-task-page" class="page-number" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="1" aria-label="刷流任务页码" title="回车或移出输入框跳转"> / <span id="brush-task-pages">1</span></span>
-                <button class="button secondary small" id="brush-task-next" type="button">下一页</button>
+            <div class="brush-dashboard-details">
+              <div id="brush-site-list" class="brush-site-list" aria-label="各站点刷流进度">
+                <p class="task-meta">正在读取站点…</p>
               </div>
-              <span id="brush-task-page-info" class="task-meta"></span>
+              <div class="status-metrics-grid brush-total-metrics" id="brush-total-metrics" hidden>
+                <div><span>全部站点任务</span><strong id="brush-count-val">0 个</strong></div>
+                <div title="所有站点刷流任务的估算已下载大小 / 任务完整大小；按大小 × 进度估算，不代表磁盘容量或真实物理占用。"><span>总磁盘占用（估算已下载 / 完整大小）</span><strong id="brush-disk-stats">0 B / 0 B</strong></div>
+                <div><span>总实时带宽</span><strong id="brush-speed-stats"><span class="speed-arrow up">↑</span>0 B/s <span class="speed-arrow down">↓</span>0 B/s</strong></div>
+              </div>
             </div>
           </section>
+          <div id="brush-task-site-tabs" class="task-tab-list brush-task-site-tabs" role="tablist" aria-label="刷流站点"></div>
+          <div id="brush-site-task-panel" class="brush-site-task-panel" role="tabpanel" tabindex="0">
+            <div class="account-and-exam-area">
+              <div class="notice warning seedbox-banner" id="seedbox-banner" role="alert" aria-live="assertive" hidden></div>
+              <div class="account-info panel" id="account-info" hidden>
+                <div class="account-info-main">
+                  <div class="account-info-heading">
+                    <span class="account-info-label">账号信息</span>
+                    <button class="account-refresh" id="refresh-account-info" type="button" aria-label="立即刷新账号信息" title="立即刷新当前站点账号信息"></button>
+                  </div>
+                  <div class="account-info-values" id="account-info-values"></div>
+                </div>
+                <div class="account-profile-details" id="account-profile-details" hidden></div>
+                <details class="account-client-list" id="account-client-list" aria-label="活动客户端" hidden>
+                  <summary>活动客户端 <span class="account-client-count" id="account-client-count"></span></summary>
+                  <div class="account-client-items" id="account-client-items"></div>
+                </details>
+              </div>
+              <div class="notice" id="account-info-notice" hidden></div>
+
+              <section class="examinations-panel panel" id="examinations-panel" hidden>
+                <div class="section-heading subsection-heading">
+                  <div>
+                    <h2>新手考核</h2>
+                  </div>
+                </div>
+                <div class="notice" id="examinations-notice" hidden></div>
+                <div class="examinations-list" id="examinations-list"></div>
+              </section>
+            </div>
+            <section class="panel-details task-group">
+              <header class="task-group-heading">
+                <div class="summary-left">
+                  <span id="brush-task-site-name" class="brush-task-site-name">M-Team</span><span class="task-path-separator" aria-hidden="true">/</span><h2>刷流任务</h2>
+                  <span id="brush-task-count" class="task-meta"></span>
+                </div>
+              </header>
+              <div class="brush-task-selection">
+                <span id="brush-task-selection-count" class="task-meta">已选 0 项</span>
+                <button class="button secondary small" id="brush-reannounce-selected" type="button" disabled>重新汇报 tracker</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead data-sort-table="brush">
+                    <tr>
+                      <th><input id="brush-select-page" class="table-checkbox" type="checkbox" aria-label="选择本页刷流任务"></th>
+                      <th data-sort-key="name">任务</th>
+                      <th data-sort-key="score">收益分</th>
+                      <th data-sort-key="progress">进度 / 状态</th>
+                      <th data-sort-key="size">大小</th>
+                      <th data-sort-key="upspeed">上传速度（总量）</th>
+                      <th data-sort-key="dlspeed">下载速度（总量）</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="brush-tasks-body">
+                    <tr><td colspan="8" class="empty">正在加载任务…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="brush-task-pager" id="brush-task-pager" hidden>
+                <label>每页<select id="brush-task-page-size"><option value="5">5 条</option><option value="10" selected>10 条</option><option value="20">20 条</option></select></label>
+                <div class="pager-controls">
+                  <button class="button secondary small" id="brush-task-prev" type="button">上一页</button>
+                  <span class="page-number-group"><input id="brush-task-page" class="page-number" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="1" aria-label="刷流任务页码" title="回车或移出输入框跳转"> / <span id="brush-task-pages">1</span></span>
+                  <button class="button secondary small" id="brush-task-next" type="button">下一页</button>
+                </div>
+                <span id="brush-task-page-info" class="task-meta"></span>
+              </div>
+            </section>
+          </div>
         </div>
         <div id="task-panel-magic" class="task-tab-panel" role="tabpanel" aria-labelledby="task-tab-magic" tabindex="0" hidden>
+          <div class="status-card panel" id="magic-dashboard">
+            <div class="status-card-header">
+              <div class="status-title-group">
+                <strong>刷魔服务</strong>
+                <span id="magic-status-text" class="task-meta">正在读取状态…</span>
+              </div>
+              <div class="actions">
+                <button class="button start service-toggle" id="toggle-magic" type="button" aria-describedby="magic-status-text">开始刷魔</button>
+                <button class="button secondary small" id="refresh-magic" type="button">刷新刷魔</button>
+              </div>
+            </div>
+            <div class="status-metrics-grid">
+              <div><span>网站最终值</span><strong id="magic-remote-final">—</strong></div>
+              <div><span>本地估算值</span><strong id="magic-local-final">—</strong></div>
+              <div><span>差异</span><strong id="magic-final-delta">—</strong></div>
+            </div>
+            <details class="magic-sub-details">
+              <summary class="task-meta">查看详细刷魔指标</summary>
+              <div class="magic-metrics" id="magic-metrics">
+                <div><span>网站公式基础值</span><strong id="magic-formula-b">—</strong></div>
+                <div><span>网站做种奖励</span><strong id="magic-count-b">—</strong></div>
+                <div><span>网站 A</span><strong id="magic-site-a">—</strong></div>
+                <div><span>本地 A</span><strong id="magic-local-a">—</strong></div>
+                <div><span>目标 A</span><strong id="magic-target-a">—</strong></div>
+                <div><span>A 缺口</span><strong id="magic-a-gap">—</strong></div>
+                <div><span>网站做种数</span><strong id="magic-site-count">—</strong></div>
+                <div><span>自动任务数</span><strong id="magic-task-count">—</strong></div>
+              </div>
+              <div class="magic-meta-line" id="magic-snapshot-meta">尚未读取网站快照。</div>
+              <div class="magic-replacement-summary" id="magic-replacement-summary" hidden>
+                <span>替换预留：<strong id="magic-replacement-reserve">—</strong></span>
+                <span>可替换空间：<strong id="magic-replacement-capacity">—</strong></span>
+                <span>待验证：<strong id="magic-replacement-pending">0</strong></span>
+              </div>
+            </details>
+          </div>
+          <div class="notice" id="magic-status-notice" hidden></div>
           <section class="panel-details task-group">
             <header class="task-group-heading">
               <div class="summary-left">
@@ -370,21 +356,40 @@
             <h2>通用设置</h2>
           </div>
         </div>
-        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
+        <div class="notice settings-autosave-banner" role="note">修改后，请点击“确认保存”应用设置</div>
+
+        <fieldset>
+          <legend>Bark 推送</legend>
+          <label class="check"><input name="bark_enabled" type="checkbox"> 启用 Bark 推送（总开关）</label>
+          <label><span class="label-with-help">Bark API Key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改或清空后，点击“确认保存”应用。</span></span></span>
+            <span class="secret-control"><input name="bark_api_key" data-secret-name="bark_api_key" type="password" autocomplete="new-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
+            <small class="field-help field-help-inline" id="bark-api-key-status">API Key 尚未设置</small>
+          </label>
+          <p class="field-help">所有站点共用此 API Key；关闭总开关将停用全部自动推送。各类通知的子开关和优先级在刷流设置的站点标签下配置。</p>
+          <div class="test-line"><button class="button secondary" type="button" data-test="bark">测试 Bark 推送</button><span id="test-bark" class="test-result" role="status"></span></div>
+        </fieldset>
 
         <fieldset>
           <legend>qBittorrent 资源 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">任务上限统计全部任务；剩余空间下限保护 qBittorrent 所在磁盘。</span></span></legend>
           <div class="grid two">
             <label>全部任务数上限<input name="common_max_total_tasks" type="number" min="1" step="1" value="500"></label>
             <label>剩余空间下限（GB）<input name="common_min_free_space_gb" type="number" min="0" step="any" value="80"></label>
+            <label>总刷流空间上限（GB，0 不限制）<input name="common_brush_max_space_gb" type="number" min="0" step="any" value="0"></label>
             <label><span class="label-with-help">自动任务保存路径 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填写 qBittorrent 可访问的路径；Docker 部署时用 qBittorrent 容器内路径。</span></span></span>
               <input name="common_save_path" type="text" value="/downloads">
             </label>
-            <label><span class="label-with-help">种子文件目录 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">Web 应用读写 .torrent 文件的目录，须对应用进程可写；默认使用项目 data/torrent-files 目录。</span></span></span>
+            <label><span class="label-with-help">种子文件目录 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">Web 应用读写 .torrent 文件的目录，须对应用进程可写；不可写时自动使用系统临时目录，并在此处提示。默认使用项目 data/torrent-files 目录。</span></span></span>
               <input name="common_torrent_dir" type="text">
             </label>
             <label>空任务列表确认次数<input name="common_qbit_healthy_empty_confirmations" type="number" min="1" max="10" step="1" value="3"></label>
           </div>
+          <div id="torrent-directory-warning" class="notice warning torrent-directory-warning" role="alert" hidden></div>
+          <p id="torrent-directory-effective" class="field-help" hidden></p>
+          <details id="pending-downloads-panel" hidden>
+            <summary>待确认的添加任务</summary>
+            <p class="field-help">这些任务已预留空间和名额。先核对 qBittorrent；只有确认添加请求已结束且任务不存在时，再解除预留。</p>
+            <div id="pending-downloads-items"></div>
+          </details>
           <div id="qbit-free-space-display" class="qbit-free-space" hidden>
             <span>qBittorrent 当前可用空间</span>
             <strong id="qbit-free-space-value">—</strong>
@@ -404,73 +409,22 @@
         </fieldset>
 
         <fieldset>
-          <legend>Seedbox 检测 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">检测到任意活动客户端带有 Seedbox 标识时暂停全部 qBittorrent 任务，避免下载流量被错误统计。</span></span></legend>
-          <label class="check"><input name="seedbox_auto_pause_tasks" type="checkbox"> 检测到 Seedbox 后自动暂停全部任务</label>
-        </fieldset>
-
-        <fieldset>
-          <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">每类通知独立设置级别并可单独测试；分组和图标由系统固定。刷流失败与种子下载完成的自动检测尚未实现。</span></span></legend>
-          <label class="check"><input name="bark_enabled" type="checkbox"> 启用 Bark 推送</label>
-          <label><span class="label-with-help">Bark API Key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改或清空后，离开输入框即自动保存。</span></span></span>
-            <span class="secret-control"><input name="bark_api_key" data-secret-name="bark_api_key" type="password" autocomplete="new-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
-            <small class="field-help field-help-inline" id="bark-api-key-status">API Key 尚未设置</small>
-          </label>
-          <div class="settings-suboptions bark-rules">
-            <div class="bark-rule">
-              <label class="check"><input name="bark_seedbox_enabled" type="checkbox"> Seedbox 检测</label>
-              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
-                <select name="bark_seedbox_level"><option value="critical">‼️重要警告</option><option value="timeSensitive" selected>⚠️时效性通知</option><option value="active">亮屏通知</option><option value="passive">安静通知</option></select>
-              </label>
-              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-seedbox">测试此规则</button><span id="test-bark-seedbox" class="test-result"></span></div>
-            </div>
-            <div class="bark-rule">
-              <label class="check"><input name="bark_account_info_failure_enabled" type="checkbox"> 账号信息读取失败</label>
-              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
-                <select name="bark_account_info_failure_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select>
-              </label>
-              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-account_info_failure">测试此规则</button><span id="test-bark-account_info_failure" class="test-result"></span></div>
-            </div>
-            <div class="bark-rule">
-              <label class="check"><input name="bark_brush_failure_enabled" type="checkbox" disabled> 刷流失败检测 <small class="field-help-inline">（检测未完成）</small></label>
-              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
-                <select name="bark_brush_failure_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select>
-              </label>
-              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-brush_failure">测试此规则</button><span id="test-bark-brush_failure" class="test-result"></span></div>
-            </div>
-            <div class="bark-rule">
-              <label class="check"><input name="bark_download_complete_enabled" type="checkbox" disabled> 种子下载完成检测 <small class="field-help-inline">（检测未完成）</small></label>
-              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
-                <select name="bark_download_complete_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active">亮屏通知</option><option value="passive" selected>安静通知</option></select>
-              </label>
-              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-download_complete">测试此规则</button><span id="test-bark-download_complete" class="test-result"></span></div>
-            </div>
-          </div>
-        </fieldset>
-
-        <fieldset>
-          <legend>M-Team 请求 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">连续请求会在设定的随机间隔内等待；User-Agent 默认使用 Firefox。</span></span></legend>
+          <legend>HTTP 请求 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">User-Agent 由 qBittorrent 与站点请求共用。</span></span></legend>
           <div class="grid two">
             <label style="grid-column: 1 / -1;"><span class="label-with-help">HTTP User-Agent <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">留空时使用默认浏览器标识。</span></span></span><input name="common_user_agent" type="text"></label>
-            <label>最小请求间隔（秒）<input name="common_api_delay_min_seconds" type="number" min="0" step="any" value="3"></label>
-            <label>最大请求间隔（秒）<input name="common_api_delay_max_seconds" type="number" min="0" step="any" value="5"></label>
           </div>
         </fieldset>
 
         <fieldset>
-          <legend>未完成任务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">时间值为 0 时关闭检查；日志保留时间为 0 时不自动清除。启用“超时与免费时间相同”后使用免费剩余时间。</span></span></legend>
+          <legend>记录清理</legend>
           <div class="grid two">
-            <label>免费剩余时间（小时）<input name="common_free_remaining_hours" type="number" min="0" step="1" value="8"></label>
-            <label>未完成任务超时（小时）<input name="common_incomplete_timeout_hours" type="number" min="0" step="1" value="8"></label>
-            <label>stallDL 连续时间（分钟）<input name="common_stall_dl_timeout_minutes" type="number" min="0" step="1" value="0"></label>
-            <label>stallDL 删除后冷却（小时）<input name="common_stall_dl_cooldown_hours" type="number" min="0" step="1" value="8"></label>
             <label><span class="label-with-help">日志、消息和历史记录保留时间（天） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">过期记录每天自动清理；设为 0 则不限制。刷魔判定所需的监控采样可能保留更久。</span></span></span><input name="common_log_retention_days" type="number" min="0" step="1" value="30"></label>
           </div>
-          <label class="check"><input name="common_incomplete_timeout_same_as_free_time" type="checkbox" checked> 未完成任务超时与免费剩余时间相同</label>
-          <label class="check"><input name="common_delete_unfinished_not_free" type="checkbox" checked> 未完成且失去免费优惠时删除</label>
         </fieldset>
 
         <div class="form-actions" data-autosave-feedback hidden>
           <span id="settings-status-common" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+          <button class="button primary" type="submit" data-settings-save>确认保存</button>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
@@ -483,9 +437,9 @@
             <h2>连接设置</h2>
           </div>
         </div>
-        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
+        <div class="notice settings-autosave-banner" role="note">修改后，请点击“确认保存”应用设置</div>
         <fieldset>
-          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址须为有效的 IPv4/IPv6 地址或主机名，例如 0.0.0.0 或 localhost；离开输入框后自动保存，需重启生效。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
+          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址须为有效的 IPv4/IPv6 地址或主机名，例如 0.0.0.0 或 localhost；点击“确认保存”后应用，需重启生效。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
           <label>监听地址<input name="web_host" type="text" form="connection-settings-form" placeholder="0.0.0.0"></label>
           <label>允许访问网段（CIDR）<input name="web_allowed_subnets" type="text" form="connection-settings-form"></label>
           <div class="auth-security-block">
@@ -507,6 +461,7 @@
                 </div>
                 <div class="test-line" data-autosave-feedback hidden>
                   <span id="auth-settings-status" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+                  <button class="button primary" type="submit" data-settings-save>确认保存</button>
                   <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
                 </div>
               </fieldset>
@@ -540,20 +495,44 @@
             <label>用户名（可选）<span class="secret-control"><input name="qbit_username" data-secret-name="qbit_username" type="password" autocomplete="username" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
             <label>密码（可选）<span class="secret-control"><input name="qbit_password" data-secret-name="qbit_password" type="password" autocomplete="current-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
             <label>API key（可选）<span class="secret-control"><input name="qbit_api_key" data-secret-name="qbit_api_key" type="password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
-            <label><span class="label-with-help">默认分类 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">自动添加到 qBittorrent 的任务使用此分类。</span></span></span><input name="qbit_default_category" type="text"></label>
-            <label><span class="label-with-help">默认标签 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">多个标签用逗号分隔。</span></span></span><input name="qbit_default_tags" type="text"></label>
           </div>
           <label class="check"><input name="qbit_verify_cert" type="checkbox"> 校验 HTTPS 证书</label>
           <div class="test-line"><button type="button" class="button secondary" data-test="qbit">测试 qBittorrent</button><span id="test-qbit" class="test-result"></span></div>
         </fieldset>
 
+        <div class="form-actions" data-autosave-feedback hidden>
+          <span id="settings-status-connection" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+          <button class="button primary" type="submit" data-settings-save>确认保存</button>
+          <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
+        </div>
+      </form>
+
+
+    </section>
+
+    <section class="view" id="view-brush-settings" hidden>
+      <div class="section-heading"><h2>站点刷流设置</h2><div class="site-settings-actions"><button id="add-site" class="button primary small" type="button">添加站点</button><button id="delete-site" class="button danger small" type="button">删除当前站点</button></div></div>
+      <div id="site-brush-tabs" class="site-brush-tabs" role="tablist" aria-label="选择站点"></div>
+      <div id="site-space-summary" class="notice" role="status"></div>
+      <div id="site-brush-runtime-status" class="field-help" role="status"></div>
+
+      <form id="brush-settings-form" class="settings-form">
+        <div class="section-heading">
+          <div>
+            <h2>刷流设置</h2>
+          </div>
+        </div>
+        <div class="notice settings-autosave-banner" role="note">修改后，请点击“确认保存”应用设置</div>
+
         <fieldset>
-          <legend>M-Team <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">API key 显示为掩码；点眼睛查看或编辑，清空后离开输入框会自动删除。</span></span></legend>
+          <legend>M-Team <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">API key 显示为掩码；点眼睛查看或编辑，清空并点击“确认保存”后删除。</span></span></legend>
           <div class="grid two">
+            <label data-default-mteam-only><span class="label-with-help">默认分类 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">手动添加 M-Team 种子时使用。</span></span></span><input name="qbit_default_category" type="text"></label>
+            <label data-default-mteam-only><span class="label-with-help">默认标签 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">手动添加 M-Team 种子时使用。</span></span></span><input name="qbit_default_tags" type="text"></label>
             <label>API 地址<input name="mt_host" type="url" placeholder="https://api.m-team.cc"></label>
             <label>API key<span class="secret-control"><input name="mt_api_key" data-secret-name="mt_api_key" type="password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
             <label><span class="label-with-help">刷流 RSS <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">刷流服务必填。</span></span></span><input name="mt_rss_url_brush" type="url"></label>
-            <label><span class="label-with-help">新种监控 RSS <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">可选，用于新种监控。</span></span></span><input name="mt_rss_url_movie" type="url"></label>
+            <label data-default-mteam-only><span class="label-with-help">新种监控 RSS <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">可选，用于默认 M-Team 的新种监控。</span></span></span><input name="mt_rss_url_movie" type="url"></label>
           </div>
           <label class="check"><input name="use_ipv6_download" type="checkbox"> 下载链接优先使用 IPv6</label>
           <div class="test-line">
@@ -564,23 +543,65 @@
           </div>
         </fieldset>
 
-        <div class="form-actions" data-autosave-feedback hidden>
-          <span id="settings-status-connection" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
-          <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
-        </div>
-      </form>
+        <fieldset>
+          <legend>Seedbox 检测 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">检测到任意活动客户端带有 Seedbox 标识时暂停全部 qBittorrent 任务，避免下载流量被错误统计。</span></span></legend>
+          <label class="check"><input name="seedbox_auto_pause_tasks" type="checkbox"> 检测到 Seedbox 后自动暂停全部任务</label>
+        </fieldset>
 
-
-    </section>
-
-    <section class="view" id="view-brush-settings" hidden>
-      <form id="brush-settings-form" class="settings-form">
-        <div class="section-heading">
-          <div>
-            <h2>刷流设置</h2>
+        <fieldset>
+          <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">每类通知独立设置级别并可单独测试；分组和图标由系统固定。刷流失败与种子下载完成的自动检测尚未实现。</span></span></legend>
+          <p class="field-help">总开关和 API Key 在通用设置中配置，此处仅设置本站通知规则。</p>
+          <div class="settings-suboptions bark-rules">
+            <div class="bark-rule">
+              <label class="check"><input name="bark_seedbox_enabled" type="checkbox"> Seedbox 检测</label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_seedbox_level"><option value="critical">‼️重要警告</option><option value="timeSensitive" selected>⚠️时效性通知</option><option value="active">亮屏通知</option><option value="passive">安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-seedbox">测试此规则</button><span id="test-bark-seedbox" class="test-result"></span></div>
+            </div>
+            <div class="bark-rule">
+              <label class="check"><input name="bark_account_info_failure_enabled" type="checkbox"> 账号信息读取失败</label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_account_info_failure_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-account_info_failure">测试此规则</button><span id="test-bark-account_info_failure" class="test-result"></span></div>
+            </div>
+            <div class="bark-rule">
+              <label class="check"><input name="bark_brush_failure_enabled" type="checkbox" disabled> 刷流失败检测 <small class="field-help-inline">（检测未完成）</small></label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_brush_failure_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-brush_failure">测试此规则</button><span id="test-bark-brush_failure" class="test-result"></span></div>
+            </div>
+            <div class="bark-rule">
+              <label class="check"><input name="bark_download_complete_enabled" type="checkbox" disabled> 种子下载完成检测 <small class="field-help-inline">（检测未完成）</small></label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_download_complete_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active">亮屏通知</option><option value="passive" selected>安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-download_complete">测试此规则</button><span id="test-bark-download_complete" class="test-result"></span></div>
+            </div>
           </div>
-        </div>
-        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
+        </fieldset>
+
+        <fieldset>
+          <legend>本站 API 请求间隔</legend>
+          <div class="grid two">
+            <label>最小请求间隔（秒）<input name="common_api_delay_min_seconds" type="number" min="0" step="any" value="3"></label>
+            <label>最大请求间隔（秒）<input name="common_api_delay_max_seconds" type="number" min="0" step="any" value="5"></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>未完成任务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">时间值为 0 时关闭检查；日志保留时间为 0 时不自动清除。启用“超时与免费时间相同”后使用免费剩余时间。</span></span></legend>
+          <div class="grid two">
+            <label>免费剩余时间（小时）<input name="common_free_remaining_hours" type="number" min="0" step="1" value="8"></label>
+            <label>未完成任务超时（小时）<input name="common_incomplete_timeout_hours" type="number" min="0" step="1" value="8"></label>
+            <label>stallDL 连续时间（分钟）<input name="common_stall_dl_timeout_minutes" type="number" min="0" step="1" value="0"></label>
+            <label>stallDL 删除后冷却（小时）<input name="common_stall_dl_cooldown_hours" type="number" min="0" step="1" value="8"></label>
+          </div>
+          <label class="check"><input name="common_incomplete_timeout_same_as_free_time" type="checkbox" checked> 未完成任务超时与免费剩余时间相同</label>
+          <label class="check"><input name="common_delete_unfinished_not_free" type="checkbox" checked> 未完成且失去免费优惠时删除</label>
+        </fieldset>
 
         <fieldset>
           <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">空间上限按刷流任务总大小计算；0 表示不限，通用设置的磁盘下限仍生效。</span></span></legend>
@@ -589,8 +610,9 @@
             <label>运行间隔（秒）<input name="brush_interval_seconds" type="number" min="30" step="1" value="120"></label>
             <label><span class="label-with-help">刷流分类 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">用于区分 qBittorrent 中自动添加的刷流任务。</span></span></span><input name="brush_category" type="text"></label>
             <label><span class="label-with-help">刷流标签 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">多个标签用逗号分隔。</span></span></span><input name="brush_tags" type="text"></label>
-            <label>刷流任务空间最大占用（GB）<input name="brush_max_space_gb" type="number" min="0" step="any" value="100"></label>
+            <label>M-Team 刷流空间上限（GB，0 不限制）<input name="brush_max_space_gb" type="number" min="0" step="any" value="100"></label>
           </div>
+          <div id="brush-space-limit-hint" class="notice" role="status" aria-live="polite"></div>
           <div class="brush-actions">
             <button type="button" class="button secondary" id="migrate-brush-category">迁移现有刷流任务到此分类</button>
             <span class="help-tip"><button class="help-trigger" type="button" aria-label="迁移说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改分类设置后手动执行；已删除的任务不会迁移。</span></span>
@@ -640,6 +662,62 @@
 
         <div class="form-actions" data-autosave-feedback hidden>
           <span id="settings-status-brush" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+          <button class="button primary" type="submit" data-settings-save>确认保存</button>
+          <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
+        </div>
+      </form>
+      <form id="generic-brush-settings-form" class="settings-form" hidden>
+        <div class="notice settings-autosave-banner" role="note">修改后，请点击“确认保存”应用设置</div>
+        <fieldset>
+          <legend>通用 RSS 刷流</legend>
+          <div class="grid two">
+            <label class="check"><input name="enabled" type="checkbox"> 启用后台刷流</label>
+            <label>运行间隔（秒）<input name="interval_seconds" type="number" min="30" max="86400" step="1" value="240"></label>
+            <label>站点名称<input name="name" type="text" maxlength="80" required></label>
+            <label>qBittorrent 分类<input name="qbit_category" type="text" value="刷流"></label>
+            <label>qBittorrent 标签（默认站点名称）<input name="qbit_tag" type="text" required></label>
+            <label data-rss-setting>RSS 地址<input name="rss_url" type="url" required></label>
+            <label data-nexusphp-setting hidden>站点地址<input name="nexusphp_url" type="url" placeholder="https://tracker.example" required disabled></label>
+            <div data-nexusphp-setting hidden><label>登录 Cookie<span class="secret-control"><input name="nexusphp_cookie" type="password" data-secret-name="nexusphp_cookie" autocomplete="off" disabled><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容">显示</button></span></label><label class="check cookie-refresh-option"><input name="nexusphp_auto_refresh_cookie" type="checkbox" checked disabled> 自动刷新并保存 Cookie</label><small class="field-help">每隔 15 分钟访问账号页以保持会话，并保存站点返回的最新 Cookie。</small></div>
+            <label data-kamept-setting hidden>用户 ID（可选，留空自动识别）<input name="kamept_user_id" type="text" inputmode="numeric" pattern="[0-9]+" disabled></label>
+            <label data-nexusphp-setting hidden>种子列表路径<input name="nexusphp_torrents_path" type="text" value="/torrents.php" required disabled></label>
+            <label data-nexusphp-setting hidden>页面时区<input name="nexusphp_timezone" type="text" value="Asia/Shanghai" required disabled></label>
+            <label data-nexusphp-setting hidden>页面超时（秒）<input name="nexusphp_timeout_seconds" type="number" min="5" max="120" value="30" disabled></label>
+            <label data-nexusphp-setting hidden>请求间隔（秒）<input name="nexusphp_request_delay_seconds" type="number" min="0.1" max="3600" step="0.1" value="3" disabled></label>
+            <label class="check"><input name="free_only" type="checkbox" checked> 只刷明确免费的种子</label>
+            <label class="check" data-nexusphp-setting hidden><input name="delete_unfinished_not_free" type="checkbox" checked disabled> 明确非免费或已知免费期结束时，删除未完成任务及文件</label>
+            <label>最低剩余免费时间（小时，0 不限制期限）<input name="free_remaining_hours" type="number" min="0" max="720" value="0"></label>
+            <label>最低下载 / 做种人数比例（0 不限制）<input name="downloaders_to_seeders_ratio" type="number" min="0" step="any" value="0"></label>
+            <label>本站刷流空间上限（GB，0 不限制）<input name="max_space_gb" type="number" min="0" step="any" value="100"></label>
+            <label>最小种子大小（GB）<input name="min_torrent_size_gb" type="number" min="0" step="any" value="0.1"></label>
+            <label>最大种子大小（GB）<input name="max_torrent_size_gb" type="number" min="0" step="any" value="50"></label>
+            <label>发布时间范围（小时）<input name="publish_before_hours" type="number" min="0" step="1" value="24"></label>
+            <label>未完成任务数上限<input name="max_unfinished_downloads" type="number" min="0" step="1" value="50"></label>
+          </div>
+          <p class="field-help">只有站点明确标注免费，才能通过“只刷免费”筛选。优惠状态未知会跳过；免费但截止时间未知时，仅能通过剩余免费时间设为 0 的规则。通用 RSS 无法确认免费状态。</p>
+          <p class="field-help" data-nexusphp-setting hidden>NexusPHP 使用无头 Chromium 和本站 Cookie 读取页面。Cookie 失效或需要验证时会停止本次读取；无法识别的账号字段显示横杠。</p>
+          <div class="test-line" data-nexusphp-setting hidden><button class="button secondary" type="button" data-test="nexusphp">测试站点连接</button><span id="test-nexusphp" class="test-result" role="status"></span></div>
+        </fieldset>
+        <fieldset data-nexusphp-setting hidden>
+          <legend>Bark 推送</legend>
+          <p class="field-help">总开关和 API Key 在通用设置中配置，此处仅设置本站通知规则。</p>
+          <div class="settings-suboptions bark-rules">
+            <div class="bark-rule">
+              <label class="check"><input name="bark_cookie_expired_enabled" type="checkbox" disabled> Cookie 过期</label>
+              <label class="bark-level-control">通知优先级<select name="bark_cookie_expired_level" disabled><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select></label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-cookie_expired">测试此规则</button><span id="test-bark-cookie_expired" class="test-result" role="status"></span></div>
+            </div>
+            <div class="bark-rule" data-kamept-setting hidden>
+              <label class="check"><input name="bark_examination_passed_enabled" type="checkbox" disabled> 新手考核通过</label>
+              <label class="bark-level-control">通知优先级<select name="bark_examination_passed_level" disabled><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select></label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-examination_passed">测试此规则</button><span id="test-bark-examination_passed" class="test-result" role="status"></span></div>
+            </div>
+          </div>
+          <p class="field-help">仅确认登录失效时发送 Cookie 通知；KamePT 全部考核指标明确通过时发送通过通知。同一 Cookie 或同一次考核只推送一次。</p>
+        </fieldset>
+        <div class="form-actions" data-autosave-feedback hidden>
+          <span class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+          <button class="button primary" type="submit" data-settings-save>确认保存</button>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
@@ -652,7 +730,7 @@
             <h2>刷魔设置</h2>
           </div>
         </div>
-        <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
+        <div class="notice settings-autosave-banner" role="note">修改后，请点击“确认保存”应用设置</div>
 
         <fieldset>
           <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">目标为 0 时只读取并显示网站数据，不自动新增或删除任务。</span></span></legend>
@@ -718,12 +796,29 @@
 
         <div class="form-actions" data-autosave-feedback hidden>
           <span id="settings-status-magic" class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
+          <button class="button primary" type="submit" data-settings-save>确认保存</button>
           <button class="button secondary small" type="button" data-autosave-retry hidden>重试保存</button>
         </div>
       </form>
     </section>
 
   </main>
+
+      <dialog id="site-create-dialog" class="site-create-dialog" aria-labelledby="site-create-title">
+        <div class="message-detail-header"><h2 id="site-create-title">添加站点</h2><button id="site-create-close" class="button secondary small" type="button">关闭</button></div>
+        <form id="site-create-form" class="settings-form">
+          <div class="grid two">
+            <label>站点类型<select name="adapter_type"><option value="nexusphp">NexusPHP（无头浏览器）</option><option value="kamept">KamePT（无头浏览器）</option><option value="generic">通用 RSS</option><option value="mteams">M-Team</option></select></label>
+            <label>站点名称<input name="name" type="text" maxlength="80" required></label>
+            <label data-generic-create hidden>qBittorrent 标签（可选，默认站点名称）<input name="qbit_tag" type="text"></label>
+            <label data-generic-create hidden>RSS 地址<input name="rss_url" type="url"></label>
+            <label data-nexusphp-create>站点地址<input name="nexusphp_url" type="url" placeholder="https://tracker.example"></label>
+            <div data-nexusphp-create><label>登录 Cookie<input name="nexusphp_cookie" type="password" autocomplete="off"></label><label class="check cookie-refresh-option"><input name="nexusphp_auto_refresh_cookie" type="checkbox" checked> 自动刷新并保存 Cookie</label></div>
+            <label data-kamept-create hidden>用户 ID（可选，留空自动识别）<input name="kamept_user_id" type="text" inputmode="numeric" pattern="[0-9]+"></label>
+          </div>
+          <div class="test-line"><button class="button primary" type="submit">创建站点</button><span id="site-create-status" class="test-result" role="status"></span></div>
+        </form>
+      </dialog>
 
   <dialog id="magic-manual-dialog" class="magic-manual-dialog" aria-labelledby="magic-manual-title">
     <h3 id="magic-manual-title">确认添加刷魔任务</h3>

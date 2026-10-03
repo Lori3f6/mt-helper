@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any, Mapping
 
 from ..drivers import find_added_task
+from ..download_admission import add_site_torrent
 from ..drivers.http_audit import request_scope
 from ..errors import ApiError, WebAppError
 from ..formatting import format_bytes, make_torrent_name
@@ -271,7 +272,13 @@ class MagicCandidates:
                     details if isinstance(details, Mapping) else {"name": candidate.get("name", "")}
                 )
                 name = make_torrent_name(torrent_id, dict(details), category)
-                response = qbit.add_torrent_url(url, category, tags, name, save_path)
+                response = add_site_torrent(
+                    self.runtime, qbit=qbit, site_driver=mt, values=values,
+                    torrent_id=torrent_id, size_bytes=int(candidate.get("size_bytes", 0) or 0),
+                    category=category, tags=tags, name=name, save_path=save_path,
+                    purpose="magic", url=url, check_cancelled=self.runtime._check_stopped,
+                    size_resolved=lambda actual_size: candidate.update(size_bytes=actual_size),
+                )
                 if (
                     response
                     and response.lower() not in {"ok.", "ok"}

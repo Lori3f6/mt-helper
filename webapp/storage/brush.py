@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import math
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,10 +22,14 @@ TRACKER_UNREGISTERED_REASON = "Tracker 报告 Not registered"
 
 
 class BrushStateStore(Repository):
-    def __init__(self, path: Path | str | None = None, *, database: Database | None = None) -> None:
+    def __init__(
+        self, path: Path | str | None = None, *, database: Database | None = None,
+        site_id: str = "mteam-default",
+    ) -> None:
         super().__init__(database or Database(path))
+        self.site_id = site_id
         self.message_store = MessageStore(self.database)
-        self.history = BrushHistory(self.database)
+        self.history = BrushHistory(self.database, site_id)
         self.reannounce = ReannounceStateStore(self.database)
 
     def has_id(self, mteam_id: str) -> bool:
@@ -107,14 +112,15 @@ class BrushStateStore(Repository):
                 return
             connection.execute(
                 """
-                INSERT INTO brush_rss_rejections (mteam_id, reason, updated_at_unix, expires_at_unix)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO brush_rss_rejections (mteam_id, reason, updated_at_unix, expires_at_unix, site_id)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(mteam_id) DO UPDATE SET
                     reason = excluded.reason,
                     updated_at_unix = excluded.updated_at_unix,
-                    expires_at_unix = excluded.expires_at_unix
+                    expires_at_unix = excluded.expires_at_unix,
+                    site_id = excluded.site_id
                 """,
-                (key, str(reason), float(now_unix), float(now_unix) + ttl * 60),
+                (key, str(reason), float(now_unix), float(now_unix) + ttl * 60, self.site_id),
             )
 
     def clear_filter_rejections(self) -> int:
@@ -205,14 +211,15 @@ class BrushStateStore(Repository):
             connection.execute(
                 """
                 INSERT INTO brush_torrent_cooldowns
-                (mteam_id, reason, deleted_at, deleted_unix, cooldown_until, cooldown_until_unix)
-                VALUES (?, ?, ?, ?, ?, ?)
+                (mteam_id, reason, deleted_at, deleted_unix, cooldown_until, cooldown_until_unix, site_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(mteam_id) DO UPDATE SET
                     reason = excluded.reason,
                     deleted_at = excluded.deleted_at,
                     deleted_unix = excluded.deleted_unix,
                     cooldown_until = excluded.cooldown_until,
-                    cooldown_until_unix = excluded.cooldown_until_unix
+                    cooldown_until_unix = excluded.cooldown_until_unix,
+                    site_id = excluded.site_id
                 """,
                 (
                     mteam_id,
@@ -221,6 +228,7 @@ class BrushStateStore(Repository):
                     deleted_unix,
                     cooldown_until,
                     cooldown_until_unix,
+                    self.site_id,
                 ),
             )
 
@@ -274,15 +282,26 @@ class BrushStateStore(Repository):
         size_bytes: int,
         discount: str,
         discount_end_unix: float | None = None,
+        task: dict[str, Any] | None = None,
     ) -> None:
         now = utc_now()
+        observed = task or {}
+        progress = float(observed.get("progress", 0) or 0)
+        progress = min(1.0, max(0.0, progress)) if math.isfinite(progress) else 0.0
+        added_at = now
+        try:
+            added_on = float(observed.get("added_on") or 0)
+            if added_on > 0:
+                added_at = datetime.fromtimestamp(added_on, timezone.utc).isoformat()
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
         with self._lock, self._connection() as connection:
             connection.execute(
                 """
                 INSERT INTO brush_torrents
                 (mteam_id, qbit_hash, name, category, size_bytes, discount, discount_end_unix, state,
-                 progress, added_at, updated_at, last_seen_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?)
+                 progress, added_at, updated_at, last_seen_at, site_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(mteam_id) DO UPDATE SET
                     qbit_hash = excluded.qbit_hash,
                     name = excluded.name,
@@ -290,7 +309,9 @@ class BrushStateStore(Repository):
                     size_bytes = excluded.size_bytes,
                     discount = excluded.discount,
                     discount_end_unix = excluded.discount_end_unix,
-                    state = 'active',
+                    site_id = excluded.site_id,
+                    state = excluded.state,
+                    progress = excluded.progress,
                     updated_at = excluded.updated_at,
                     last_seen_at = excluded.last_seen_at
                 """,
@@ -302,9 +323,12 @@ class BrushStateStore(Repository):
                     int(size_bytes),
                     discount,
                     discount_end_unix,
+                    str(observed.get("state") or "active"),
+                    progress,
+                    added_at,
                     now,
                     now,
-                    now,
+                    self.site_id,
                 ),
             )
 
@@ -457,8 +481,8 @@ class BrushStateStore(Repository):
                 """
                 INSERT INTO brush_torrent_metrics
                 (qbit_hash, observed_at, observed_unix, progress, downloaded_bytes,
-                 uploaded_bytes, download_speed, upload_speed, state, seeders, leechers, score)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 uploaded_bytes, download_speed, upload_speed, state, seeders, leechers, score, site_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     torrent_hash,
@@ -473,6 +497,7 @@ class BrushStateStore(Repository):
                     seeders,
                     leechers,
                     score,
+                    self.site_id,
                 ),
             )
             connection.execute(
@@ -535,6 +560,7 @@ class BrushStateStore(Repository):
             traceback_text=traceback_text,
             payload=payload,
             occurred_unix=occurred_unix,
+            site_id=self.site_id,
         )
 
     def messages(self, page: int = 1, page_size: int = 20, severity: str = "all") -> dict[str, Any]:
@@ -555,6 +581,9 @@ class BrushStateStore(Repository):
 
     def start_brush_run(self, now_unix: float | None = None) -> int:
         return self.history.start_brush_run(now_unix)
+
+    def latest_brush_cycle_times(self) -> dict[str, str]:
+        return self.history.latest_cycle_times()
 
     def finish_brush_run(
         self,

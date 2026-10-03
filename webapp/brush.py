@@ -1,4 +1,4 @@
-"""SQLite-backed M-Team brushing and its background scheduler."""
+"""Per-site brush scheduler and worker composition."""
 
 from __future__ import annotations
 
@@ -29,11 +29,12 @@ from .brushing.discounts import DiscountRefresh
 from .brushing.policy import BrushPolicy
 from .brushing.retention import BrushRetention
 from .brushing.rss import parse_datetime as parse_datetime
-from .brushing.rss import parse_rss_items, utc_now
+from .brushing.rss import parse_rss_items as parse_rss_items
+from .brushing.rss import utc_now
 from .brushing.runtime import BrushRuntime
 from .cancellation import BrushStopped, CancellationToken
 from .diagnostics import exception_diagnostics
-from .drivers import MTeamClient, QBitClient
+from .drivers import MTeamClient, QBitClient, SiteFactory
 from .drivers import find_added_task as find_added_task
 from .errors import ApiError, WebAppError
 from .formatting import format_bytes as format_bytes
@@ -42,6 +43,8 @@ from .formatting import make_torrent_name as make_torrent_name
 from .settings import SettingsStore
 from .settings_schema import DEFAULT_BRUSH_DATABASE_PATH as DEFAULT_BRUSH_DATABASE_PATH
 from .settings_schema import is_qbit_configured, resolve_database_path
+from .sites import MTEAM_SITE
+from .sites.base import SitePolicy
 from .storage.brush import BrushStateStore
 from .workers import worker_thread
 
@@ -49,25 +52,44 @@ from .workers import worker_thread
 class BrushService:
     """Brush scheduling and service control; workers have explicit dependencies."""
 
-    def __init__(self, settings: SettingsStore, *, state: BrushStateStore | None = None) -> None:
+    def __init__(
+        self,
+        settings: SettingsStore,
+        *,
+        state: BrushStateStore | None = None,
+        site_policy: SitePolicy = MTEAM_SITE,
+        site_client_factory=None,
+    ) -> None:
         self.settings = settings
+        self.site_policy = site_policy
         self.state = state or BrushStateStore(
             resolve_database_path(getattr(settings, "path", None))
         )
+        if site_client_factory is None:
+            if site_policy is MTEAM_SITE:
+                site_client_factory = (
+                    lambda values, cancellation: MTeamClient(values, cancellation=cancellation)
+                )
+            else:
+                site_client_factory = lambda values, cancellation: SiteFactory.create(
+                    values, site_policy.adapter_type, cancellation=cancellation
+                )
         self.runtime = BrushRuntime(
             settings,
             self.state,
             lambda values, cancellation: QBitClient(values, cancellation=cancellation),
-            lambda values, cancellation: MTeamClient(values, cancellation=cancellation),
+            site_client_factory,
+            site_policy=site_policy,
         )
         self.retention = BrushRetention(self.runtime)
-        self.cycle = BrushCycle(self.runtime, self.retention, lambda xml: parse_rss_items(xml))
-        self.discounts = DiscountRefresh(self.runtime)
+        self.cycle = BrushCycle(self.runtime, self.retention)
+        self.discounts = site_policy.create_discount_refresh(self.runtime)
         self._run_lock = threading.Lock()
         self._retention_lock = threading.Lock()
         self._stop = self.runtime._stop
         self._cycle_stop = self.runtime._cycle_stop
         self._wake = threading.Event()
+        self._run_requested = threading.Event()
         self._retention_wake = threading.Event()
         self._thread = None
         self._retention_thread = None
@@ -77,12 +99,18 @@ class BrushService:
             return
         self._stop.clear()
         self._cycle_stop.clear()
-        self._thread = worker_thread("web-brush", self._run_loop, self._stop)
-        self._retention_thread = worker_thread(
-            "web-brush-retention", self._retention_loop, self._stop
+        worker_name = (
+            "web-brush" if self.site_policy.site_id == MTEAM_SITE.site_id
+            else f"web-brush-{self.site_policy.site_id}"
+        )
+        self._thread = worker_thread(worker_name, self._run_loop, self._stop)
+        self._retention_thread = (
+            worker_thread(f"{self.site_policy.site_id}-retention", self._retention_loop, self._stop)
+            if self.site_policy.supports_retention else None
         )
         self._thread.start()
-        self._retention_thread.start()
+        if self._retention_thread:
+            self._retention_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -98,8 +126,8 @@ class BrushService:
         self._wake.set()
 
     def set_enabled(self, enabled: bool) -> dict[str, Any]:
-        was_enabled = bool(self.settings.load().get("brush_enabled", False))
-        self.settings.update({"brush_enabled": bool(enabled)})
+        previous = self.settings.set_brush_enabled(enabled)
+        was_enabled = previous[self.site_policy.site_id]
         return self.apply_enabled(enabled, was_enabled=was_enabled)
 
     def apply_enabled(self, enabled: bool, *, was_enabled: bool) -> dict[str, Any]:
@@ -118,11 +146,17 @@ class BrushService:
                 pass  # A notification write must not prevent service control.
         if enabled:
             self._cycle_stop.clear()
+            self._run_requested.set()
+            self._set_next_brush_at(time.monotonic())
             self._wake.set()
+            self._retention_wake.set()
             return {"message": "刷流已开始", "enabled": True}
         self._cycle_stop.set()
+        self._run_requested.clear()
+        self._set_next_brush_at(None)
         self._cancel_active_http()
         self._wake.set()
+        self._retention_wake.set()
         return {"message": "已停止刷流，正在中断当前请求并停止继续处理", "enabled": False}
 
     def start_brush(self) -> dict[str, Any]:
@@ -288,7 +322,7 @@ class BrushService:
         self.state.remove_hash(torrent_hash)
 
     def _run_loop(self) -> None:
-        """刷流周期与优惠复查。这两件事都要走 M-Team API，放在同一个线程里。"""
+        """刷流周期与本站优惠复查共用一个线程。"""
         next_brush_at = 0.0
         last_discount_refresh_at = time.monotonic()
         while not self._stop.is_set():
@@ -296,7 +330,9 @@ class BrushService:
             config_complete = self._configuration_complete(values)
 
             if not bool(values.get("brush_enabled", False)) or not config_complete:
-                self._cycle_stop.set()
+                # Only explicit controls own cancellation. A Start request may
+                # have arrived after this settings snapshot was read; setting
+                # the flag here would cancel every newly requested cycle.
                 next_brush_at = 0.0
                 self._set_next_brush_at(None)
                 last_discount_refresh_at = time.monotonic()
@@ -304,16 +340,18 @@ class BrushService:
             else:
                 now = time.monotonic()
                 interval = max(30, int(values.get("brush_interval_seconds", 120)))
-                if next_brush_at <= 0:
+                if next_brush_at <= 0 or self._run_requested.is_set():
                     next_brush_at = now
                 self._set_next_brush_at(next_brush_at)
                 if now >= next_brush_at:
-                    self._run_background_cycle()
-                    next_brush_at = time.monotonic() + interval
+                    self._run_requested.clear()
+                    ran_cycle = self._run_background_cycle()
+                    next_brush_at = time.monotonic() + (interval if ran_cycle else 5)
                     self._set_next_brush_at(next_brush_at)
 
                 now = time.monotonic()
-                if now - last_discount_refresh_at >= DISCOUNT_REFRESH_INTERVAL_SECONDS:
+                if (bool(self.settings.load().get("brush_enabled", False))
+                        and now - last_discount_refresh_at >= DISCOUNT_REFRESH_INTERVAL_SECONDS):
                     # 必须兜住：这个循环没有外层保护，异常逃出去会让整个刷流线程静默退出。
                     try:
                         self._run_discount_refresh()
@@ -330,7 +368,7 @@ class BrushService:
     def _retention_loop(self) -> None:
         """保种检查独立成一个线程。
 
-        刷流周期要按通用 API 间隔逐个拉 M-Team 详情，间隔设到
+        刷流周期要按本站 API 间隔逐个拉种子详情，间隔设到
         十几秒时一轮能跑十几分钟。两者原来跑在同一个线程里，这期间保种检查完全不执行，
         指标出现空洞，stallDL 和「持续低分」这类依赖连续采样的判定也跟着失效。
         """
@@ -338,7 +376,7 @@ class BrushService:
         while not self._stop.is_set():
             values = self.settings.load()
             qbit_ok = is_qbit_configured(values)
-            mt_ok = bool(str(values.get("mt_api_key", "")).strip())
+            mt_ok = self.site_policy.account_configured(values)
             config_complete = qbit_ok and mt_ok
 
             if not config_complete:
@@ -349,7 +387,6 @@ class BrushService:
 
             if not bool(values.get("brush_enabled", False)):
                 last_check_at = 0.0
-                self._sync_only()
                 self._retention_wake.wait(30)
                 self._retention_wake.clear()
                 continue
@@ -360,13 +397,13 @@ class BrushService:
             self._retention_wake.wait(max(1.0, remaining))
             self._retention_wake.clear()
 
-    def _run_background_cycle(self) -> None:
+    def _run_background_cycle(self) -> bool:
         if not self._run_lock.acquire(blocking=False):
-            return
+            return False
         activity_started = False
         try:
             if not bool(self.settings.load().get("brush_enabled", False)):
-                return
+                return False
             self._set_activity_active("cycle", True)
             activity_started = True
             self._set_status(
@@ -422,6 +459,7 @@ class BrushService:
             if activity_started:
                 self._set_activity_active("cycle", False)
             self._run_lock.release()
+        return True
 
     def _run_background_retention(self, values: dict[str, Any]) -> None:
         if not self._retention_configured(values):
@@ -495,7 +533,8 @@ class BrushService:
     def _mteam_client(self, values: dict[str, Any]) -> MTeamClient:
         return self.runtime._mteam_client(values)
 
-    missing_required_configuration = staticmethod(BrushRuntime.missing_required_configuration)
+    def missing_required_configuration(self, values: dict[str, Any]) -> list[str]:
+        return self.runtime.missing_required_configuration(values)
 
     def _qbit_connection_failure(self, exc: Exception, context: str) -> WebAppError:
         return self.runtime._qbit_connection_failure(exc, context)
@@ -509,7 +548,8 @@ class BrushService:
     def _set_progress(self, percent: float, label: str, activity: str = "cycle") -> None:
         return self.runtime._set_progress(percent, label, activity)
 
-    _configuration_complete = staticmethod(BrushRuntime._configuration_complete)
+    def _configuration_complete(self, values: dict[str, Any]) -> bool:
+        return self.runtime._configuration_complete(values)
 
     def _set_next_brush_at(self, deadline: float | None) -> None:
         return self.runtime._set_next_brush_at(deadline)
@@ -571,10 +611,12 @@ class BrushService:
     _add_response_ok = staticmethod(BrushCycle._add_response_ok)
 
     def _run_discount_refresh(self) -> None:
-        return self.discounts._run_discount_refresh()
+        if self.discounts is not None:
+            return self.discounts._run_discount_refresh()
 
     def _run_discount_refresh_inner(self) -> None:
-        return self.discounts._run_discount_refresh_inner()
+        if self.discounts is not None:
+            return self.discounts._run_discount_refresh_inner()
 
     _is_torrent_not_found_error = staticmethod(DiscountRefresh._is_torrent_not_found_error)
 

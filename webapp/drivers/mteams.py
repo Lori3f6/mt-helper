@@ -71,6 +71,7 @@ MTEAM_CATEGORY_DATA = {
 # M-Team's discount names are kept as site data.  The brush policy decides
 # which discounts are eligible; this table only normalizes their economics.
 DISCOUNT_MULTIPLIERS: dict[str, tuple[float, float]] = {
+    "NORMAL": (1.0, 1.0),
     "FREE": (0.0, 1.0),
     "_2X_FREE": (0.0, 2.0),
     "FREE_2X": (0.0, 2.0),
@@ -135,6 +136,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         if not host:
             raise WebAppError("请先设置 M-Team API 地址")
         self.host = host
+        self._brush_rss_url = str(settings.get("mt_rss_url_brush") or "").strip()
         self.api_key = str(settings.get("mt_api_key", ""))
         self.use_ipv6 = bool(settings.get("use_ipv6_download", False))
         self.web_origin = DEFAULT_MTEAM_WEB_ORIGIN
@@ -214,8 +216,16 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             raise ApiError("M-Team 种子详情格式无效")
         return details
 
-    def get_torrent(self, torrent_id: str) -> dict[str, Any]:
-        return self.detail(torrent_id)
+    def list_candidates(self) -> list[dict[str, Any]]:
+        from ..sites.mteam_rss import parse_rss_items
+
+        return parse_rss_items(self.get_rss(self._brush_rss_url)[1])
+
+    def get_torrent(self, torrent_id: str) -> TorrentCandidate:
+        return self.normalize_torrent(torrent_id, self.detail(torrent_id))
+
+    def fetch_torrent(self, candidate: TorrentCandidate) -> bytes:
+        return self.download_torrent(self.download_url(candidate.torrent_id))
 
     def download_url(self, torrent_id: str) -> str:
         data = self._request("api/torrent/genDlToken", {"id": torrent_id}, form=True)
@@ -451,30 +461,6 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             raise ApiError("M-Team 账号资料缺少用户 ID")
         return str(member_id)
 
-    @staticmethod
-    def _profile_display_details(*profiles: dict[str, Any]) -> dict[str, str]:
-        """Select safe, useful profile fields without exposing contact details."""
-
-        fields = {
-            "created_at": ("createdDate", "createdAt", "registerDate", "registerTime"),
-            "member_title": ("userTitle", "className", "groupName", "title"),
-            "country": ("countryName", "country"),
-            "last_login": ("lastLoginTime", "lastLoginDate", "lastActiveDate"),
-        }
-        details: dict[str, str] = {}
-        for output_key, candidates in fields.items():
-            for profile in profiles:
-                value = next(
-                    (profile.get(key) for key in candidates if profile.get(key) not in (None, "")),
-                    None,
-                )
-                if isinstance(value, (str, int, float)) and not isinstance(value, bool):
-                    rendered = str(value).strip()
-                    if rendered:
-                        details[output_key] = rendered[:160]
-                        break
-        return details
-
     def get_active_clients(self, uid: int | str) -> list[dict[str, Any]]:
         """Return the current peer clients and their addresses for a member."""
 
@@ -578,7 +564,6 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             "downloaded": downloaded,
             "uploading": self._number_value(peer_status, "seeder", "seeders", "uploading"),
             "downloading": self._number_value(peer_status, "leecher", "leechers", "downloading"),
-            "profile_details": self._profile_display_details(profile, extended_profile),
         }
         if active_clients is not None:
             result["active_clients"] = active_clients
@@ -588,25 +573,35 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         return self.account_info()
 
     def torrent_candidate(self, torrent_id: str, details: dict[str, Any]) -> TorrentCandidate:
+        return self.normalize_torrent(torrent_id, details)
+
+    @staticmethod
+    def normalize_torrent(torrent_id: str, details: dict[str, Any]) -> TorrentCandidate:
+        from ..brushing.rss import parse_datetime
+
         status = details.get("status") if isinstance(details.get("status"), dict) else {}
         discount = str(status.get("discount") or details.get("discount") or "").upper()
-        download_multiplier, upload_multiplier = self.discount_multipliers(discount)
+        multipliers = DISCOUNT_MULTIPLIERS.get(discount, (None, None))
+        def number(key):
+            raw = status.get(key, details.get(key))
+            if raw is None or raw == "":
+                return None
+            try:
+                return max(0, int(raw))
+            except (TypeError, ValueError):
+                return None
+        end = str(status.get("discountEndTime") or details.get("discountEndTime") or "")
+        # Only an explicit permanence flag is unlimited; an absent end is unknown.
+        permanent = status.get("discountUnlimited") is True or status.get("discountPermanent") is True
+        expiry = "expires_at" if parse_datetime(end) else "unlimited" if permanent else "unknown"
         return TorrentCandidate(
-            torrent_id=str(torrent_id),
-            name=str(details.get("smallDescr") or details.get("name") or ""),
-            size_bytes=self._int_value(details, "size"),
-            discount=discount,
-            download_multiplier=download_multiplier,
-            upload_multiplier=upload_multiplier,
-            seeders=self._int_value(status, "seeders", "seeder"),
-            leechers=self._int_value(status, "leechers", "leecher"),
+            torrent_id=str(torrent_id), name=str(details.get("smallDescr") or details.get("name") or "未知名称"),
+            size_bytes=number("size"), discount=discount,
+            download_multiplier=multipliers[0], upload_multiplier=multipliers[1],
+            seeders=number("seeders"), leechers=number("leechers"),
             published_at=str(details.get("createdDate") or details.get("publishDate") or ""),
-            discount_end_at=str(status.get("discountEndTime") or ""),
-            raw=details,
+            discount_end_at=end, discount_end_status=expiry,
         )
-
-    def normalize_torrent(self, torrent_id: str, details: dict[str, Any]) -> TorrentCandidate:
-        return self.torrent_candidate(torrent_id, details)
 
     @staticmethod
     def discount_multipliers(discount: Any) -> tuple[float, float]:

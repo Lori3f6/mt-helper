@@ -30,6 +30,7 @@ def format_bytes(value: Any) -> str:
 def format_discount(value: Any) -> str:
     discount = str(value or "").upper()
     return {
+        "NORMAL": "正常计费",
         "FREE": "免费",
         "_2X_FREE": "2X 免费",
         "FREE_2X": "2X 免费",

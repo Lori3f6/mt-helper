@@ -6,7 +6,10 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from .errors import ApiError, WebAppError
+from .download_admission import add_site_torrent
+from .brushing.existing import sync_existing_task
+from .sites import MTEAM_SITE
+from .errors import ApiError, TorrentAlreadyExists, WebAppError
 from .formatting import format_bytes, format_discount, make_torrent_name, to_int
 from .settings_schema import is_qbit_configured
 from .task_snapshot import TaskSnapshot
@@ -22,15 +25,20 @@ class TaskService:
         magic_state,
         on_magic_removed,
         record_info,
+        brush_states=None,
+        on_qbit_connected=None,
     ):
         self.settings = settings
         self._bt_client = bt_client
         self._site_driver = site_driver
         self.brush_state = brush_state
+        self._brush_states = brush_states or (lambda: {"mteam-default": brush_state})
         self.magic_state = magic_state
         self._on_magic_removed = on_magic_removed
         self._record_info_message = record_info
+        self._on_qbit_connected = on_qbit_connected or (lambda values: None)
         self.snapshot = TaskSnapshot(bt_client)
+        self.download_admission = None
 
     def qbit_free_space(self) -> dict[str, Any]:
         values = self.settings.load()
@@ -39,6 +47,7 @@ class TaskService:
         try:
             client = self._bt_client(values)
             client.test_connection()
+            self._on_qbit_connected(values)
             free_space = int(client.free_space())
         except Exception:
             return {"available": False}
@@ -169,13 +178,22 @@ class TaskService:
                 "qbit_status": {"configured": False, "connected": False, "stats_available": False},
             }
         tasks, qbit_status = self.snapshot.get(values)
+        self._on_qbit_connected(values)
         # Read endpoints never reconcile or delete ownership records. Workers
         # serialize those writes against additions and replacement operations.
-        brush_records = {
-            str(row.get("qbit_hash", "")).lower(): row
-            for row in self.brush_state.rows()
-            if row.get("qbit_hash")
+        brush_records = {}
+        site_names = {
+            site_id: site.get("name", site_id)
+            for site_id, site in values.get("site_configs", {}).items()
         }
+        for site_id, store in self._brush_states().items():
+            for row in store.rows():
+                torrent_hash = str(row.get("qbit_hash", "")).lower()
+                if torrent_hash:
+                    brush_records[torrent_hash] = {
+                        **row, "site_id": site_id, "site_name": site_names.get(site_id, site_id),
+                        "site_deleted": bool(values.get("site_configs", {}).get(site_id, {}).get("deleted"))
+                    }
         magic_records = self.magic_state.record_map()
         brush_hashes = set(brush_records)
         magic_hashes = set(magic_records)
@@ -280,27 +298,46 @@ class TaskService:
         ).strip()
         tags = str(values.get("qbit_default_tags", "")).strip()
         mt = self._site_driver(values)
-        details = mt.get_torrent(torrent_id)
+        details = mt.detail(torrent_id)
         name = make_torrent_name(torrent_id, details, selected_category)
         qbit = self._bt_client(values)
         qbit.test_connection()
-        for existing in qbit.list_tasks():
-            if str(existing.get("name", "")).startswith(f"[{torrent_id}]"):
-                existing_name = existing.get("name", name)
-                self._record_info_message(
-                    source="任务管理",
-                    event_type="add_existing",
-                    title="任务已存在",
-                    message=f"qBittorrent 中已存在种子 {torrent_id}",
-                    payload={"mteam_id": torrent_id, "name": existing_name},
+        def existing_result(existing: dict[str, Any]) -> dict[str, Any]:
+            candidate = MTEAM_SITE.normalize_candidate(torrent_id, details)
+            if self.download_admission is not None:
+                synced = self.download_admission.sync_existing_brush_task(
+                    self.brush_state, existing, torrent_id, candidate=candidate,
                 )
-                return {
-                    "already_exists": True,
-                    "name": existing_name,
-                    "hash": existing.get("hash", ""),
-                }
+            else:
+                owners = [row for state in self._brush_states().values() for row in state.rows()]
+                owners.extend(self.magic_state.rows())
+                synced = sync_existing_task(self.brush_state, existing, torrent_id, candidate=candidate, owners=owners)
+            self.snapshot.invalidate()
+            existing_name = existing.get("name", name)
+            self._record_info_message(
+                source="任务管理", event_type="add_existing", title="任务已存在",
+                message="已有任务已同步到刷流记录" if synced else f"qBittorrent 中已存在种子 {torrent_id}",
+                payload={"mteam_id": torrent_id, "name": existing_name, "synced_to_brush": synced},
+            )
+            return {"already_exists": True, "synced_to_brush": synced,
+                    "name": existing_name, "hash": existing.get("hash", "")}
+
+        known_hashes = {str(row.get("qbit_hash") or "").lower() for row in self.brush_state.rows()
+                        if str(row.get("mteam_id")) == torrent_id and row.get("qbit_hash")}
+        for existing in qbit.list_tasks():
+            if (str(existing.get("hash") or "").lower() in known_hashes or
+                    str(existing.get("name", "")).startswith(f"[{torrent_id}]")
+                    and MTEAM_SITE.matches_task(existing, values)):
+                return existing_result(existing)
         url = mt.get_download_url(torrent_id)
-        response = qbit.add_torrent_url(url, selected_category, tags, name)
+        try:
+            response = add_site_torrent(
+                self, qbit=qbit, site_driver=mt, values=values, torrent_id=torrent_id,
+                size_bytes=to_int(details.get("size")), category=selected_category,
+                tags=tags, name=name, purpose="manual", url=url,
+            )
+        except TorrentAlreadyExists as exc:
+            return existing_result(exc.task)
         self.snapshot.invalidate()
         if response and response.lower() not in {"ok.", "ok"} and not response.startswith("{"):
             raise ApiError(f"qBittorrent 添加任务返回异常：{response}")
@@ -331,7 +368,8 @@ class TaskService:
         client.test_connection()
         client.set_category(torrent_hash.strip(), category.strip())
         self.snapshot.invalidate()
-        self.brush_state.update_category(torrent_hash.strip(), category.strip())
+        for store in self._brush_states().values():
+            store.update_category(torrent_hash.strip(), category.strip())
         self.magic_state.update_category(torrent_hash.strip(), category.strip())
         self._record_info_message(
             source="任务管理",
@@ -349,7 +387,8 @@ class TaskService:
         client.test_connection()
         client.delete_torrent(torrent_hash.strip(), bool(delete_files))
         self.snapshot.invalidate()
-        self.brush_state.remove_hash(torrent_hash.strip())
+        for store in self._brush_states().values():
+            store.remove_hash(torrent_hash.strip())
         self.magic_state.remove_hash(torrent_hash.strip())
         self._on_magic_removed(torrent_hash.strip())
         self._record_info_message(
@@ -384,6 +423,9 @@ class TaskService:
             "is_brush": is_brush,
             "is_magic": is_magic,
             "origin": "magic" if is_magic else "brush" if is_brush else "other",
+            "site_id": stored.get("site_id", ""),
+            "site_name": stored.get("site_name", ""),
+            "site_deleted": stored.get("site_deleted", False),
             "discount": discount,
             "discount_display": format_discount(discount) if discount else "",
             "discount_expired": discount_expired,

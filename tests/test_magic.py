@@ -13,7 +13,6 @@ from unittest.mock import Mock, patch
 from webapp.backend import SettingsStore
 from webapp.magic import MagicService
 from webapp.magic_score import (
-    MagicFormulaParameters,
     count_bonus,
     final_formula_value,
     local_estimate,
@@ -271,7 +270,7 @@ class MagicServiceTests(unittest.TestCase):
                 "common_min_free_space_gb": 0,
             })
             driver = Mock()
-            driver.get_torrent.return_value = {"smallDescr": "Manual", "size": 151 * gib}
+            driver.detail.return_value = {"smallDescr": "Manual", "size": 151 * gib}
             driver.torrent_candidate.return_value = TorrentCandidate(
                 torrent_id="101",
                 name="Manual",

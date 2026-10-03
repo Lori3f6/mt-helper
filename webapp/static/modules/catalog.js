@@ -81,9 +81,9 @@ export async function addSearchResult(button) {
       method: "POST",
       body: JSON.stringify({ id: button.dataset.id, category }),
     });
-    showToast(data.already_exists ? "任务已经存在" : "种子已添加到 qBittorrent");
+    showToast(data.synced_to_brush ? "任务已存在，已同步到刷流列表" : data.already_exists ? "任务已经存在" : "种子已添加到 qBittorrent");
     button.textContent = data.already_exists ? "已存在" : "已添加";
-    if (!data.already_exists) await loadTasks();
+    if (!data.already_exists || data.synced_to_brush) await loadTasks();
   } catch (error) {
     button.disabled = false;
     notifyErrorToast(error);

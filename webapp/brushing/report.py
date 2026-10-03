@@ -62,6 +62,7 @@ class BrushCycleReport:
 
     def snapshot(self) -> dict[str, Any]:
         return {
+            "site_id": self.runtime.site_policy.site_id,
             "run_id": self.run_id,
             "status": self.status,
             "reason": self.reason,

@@ -1,4 +1,4 @@
-"""SQLite-backed M-Team brushing and its background scheduler."""
+"""Per-site brush runtime, cancellation and resource ownership."""
 
 from __future__ import annotations
 
@@ -10,20 +10,28 @@ from typing import Any
 
 from ..cancellation import BrushStopped, CancellationToken
 from ..diagnostics import exception_diagnostics
-from ..drivers import MTeamClient, QBitClient
+from ..drivers import QBitClient, SiteDriver
 from ..errors import WebAppError
 from ..settings_schema import is_qbit_configured
+from ..sites import MTEAM_SITE
+from ..sites.base import SitePolicy
 from .rss import utc_now
 
 
 class BrushRuntime:
     """Shared cancellation and progress state, independent of scheduling."""
 
-    def __init__(self, settings, state, qbit_factory, site_factory):
+    def __init__(
+        self, settings, state, qbit_factory, site_factory, *, site_policy: SitePolicy = MTEAM_SITE
+    ):
         self.settings = settings
         self.state = state
         self.qbit_factory = qbit_factory
         self.site_factory = site_factory
+        self.site_policy = site_policy
+        self.global_hash_provider = None
+        self.download_admission = None
+        self.cookie_expired_notifier = None
         # reconcile 会对比「当前 qBittorrent 任务列表」和数据库记录，删掉对不上的那
         # 些。两个线程各拿一份快照去调它，就会用旧快照删掉对方刚写入的记录，所以统一
         # 串行化。
@@ -38,6 +46,8 @@ class BrushRuntime:
             "running": False,
             "last_started": "",
             "last_finished": "",
+            "last_cycle_started": "",
+            "last_cycle_finished": "",
             "last_added": 0,
             "last_message": "",
             "progress_percent": 0,
@@ -55,6 +65,7 @@ class BrushRuntime:
             "qbit_connection_error": "",
             "qbit_connection_error_at": "",
         }
+        self._status.update(self.state.latest_brush_cycle_times())
         self._cycle_active = False
         self._retention_active = False
         self._activity_progress: dict[str, dict[str, Any]] = {
@@ -79,9 +90,16 @@ class BrushRuntime:
         with self._http_cancellation_lock:
             self._active_http_cancellations.add(token)
         self._http_cancellation_local.token = token
+        self._http_cancellation_local.resources = []
         try:
             yield token
         finally:
+            for resource in reversed(self._http_cancellation_local.resources):
+                try:
+                    resource.close()
+                except Exception:
+                    pass  # Cleanup must not replace cancellation or the operation's error.
+            self._http_cancellation_local.resources = []
             self._http_cancellation_local.token = None
             with self._http_cancellation_lock:
                 self._active_http_cancellations.discard(token)
@@ -98,17 +116,22 @@ class BrushRuntime:
     def _qbit_client(self, values: dict[str, Any]) -> QBitClient:
         return self.qbit_factory(values, self._current_http_cancellation())
 
-    def _mteam_client(self, values: dict[str, Any]) -> MTeamClient:
-        return self.site_factory(values, self._current_http_cancellation())
+    def _site_client(self, values: dict[str, Any]) -> SiteDriver:
+        client = self.site_factory(values, self._current_http_cancellation())
+        if hasattr(client, "cookie_saver"):
+            client.cookie_saver = getattr(self.settings, "save_site_cookie", None)
+        if hasattr(client, "login_failure_callback") and self.cookie_expired_notifier:
+            client.login_failure_callback = lambda: self.cookie_expired_notifier(values)
+        resources = getattr(self._http_cancellation_local, "resources", None)
+        if resources is not None:
+            resources.append(client)
+        return client
 
-    @staticmethod
-    def missing_required_configuration(values: dict[str, Any]) -> list[str]:
-        required = [
-            ("mt_host", "M-Team API 地址"),
-            ("mt_api_key", "M-Team API key"),
-            ("mt_rss_url_brush", "刷流 RSS 地址"),
-        ]
-        missing = [label for key, label in required if not str(values.get(key, "")).strip()]
+    def _mteam_client(self, values: dict[str, Any]) -> SiteDriver:
+        return self._site_client(values)
+
+    def missing_required_configuration(self, values: dict[str, Any]) -> list[str]:
+        missing = self.site_policy.missing_brush_configuration(values)
         if not is_qbit_configured(values):
             missing.insert(0, "qBittorrent WebUI 地址")
         return missing
@@ -155,11 +178,15 @@ class BrushRuntime:
                 result.update(self._activity_progress[active_activity])
                 result["progress_activity"] = active_activity
             result["running"] = cycle_running or retention_running
+            result["cycle_running"] = cycle_running
+            result["retention_running"] = retention_running
         values = self.settings.load()
         enabled = bool(values.get("brush_enabled", False))
         scheduler_ready = enabled and self._configuration_complete(values)
         result.update(
             {
+                "site_id": self.site_policy.site_id,
+                "site_name": self.site_policy.label,
                 "enabled": enabled,
                 "interval_seconds": int(values.get("brush_interval_seconds", 120)),
                 "tracked_count": self.state.count(),
@@ -183,9 +210,8 @@ class BrushRuntime:
             progress_activity=activity,
         )
 
-    @staticmethod
-    def _configuration_complete(values: dict[str, Any]) -> bool:
-        return not BrushRuntime.missing_required_configuration(values)
+    def _configuration_complete(self, values: dict[str, Any]) -> bool:
+        return not self.missing_required_configuration(values)
 
     def _set_next_brush_at(self, deadline: float | None) -> None:
         with self._status_lock:
@@ -195,6 +221,7 @@ class BrushRuntime:
         with self._status_lock:
             if activity == "cycle":
                 self._cycle_active = active
+                self._status["last_cycle_started" if active else "last_cycle_finished"] = utc_now()
             elif activity == "retention":
                 self._retention_active = active
 
@@ -278,7 +305,9 @@ class BrushRuntime:
             raise BrushStopped()
 
     def _delay(self, minimum: float, maximum: float) -> None:
+        self._check_stopped()
         delay = random.uniform(minimum, maximum)
         if delay > 0:
             if self._cycle_stop.wait(delay):
                 raise BrushStopped()
+        self._check_stopped()

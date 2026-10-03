@@ -15,5 +15,14 @@ class WebAppError(Exception):
 class ApiError(WebAppError):
     """An upstream HTTP/API failure."""
 
-    def __init__(self, message: str, status: int = 502) -> None:
+    def __init__(self, message: str, status: int = 502, *, upstream_status: int | None = None) -> None:
         super().__init__(message, status)
+        self.upstream_status = upstream_status
+
+
+class TorrentAlreadyExists(WebAppError):
+    """A matching torrent already exists, including outside this site's tasks."""
+
+    def __init__(self, task: dict) -> None:
+        super().__init__("相同种子哈希已存在于 qBittorrent", 409)
+        self.task = task

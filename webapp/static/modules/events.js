@@ -1,6 +1,7 @@
 import { loadAccountInfo } from "./account.js";
 import { bindAuthAutoSave, copyServiceApiKey, loadAuthSettings, logout, registerPasskey, removePasskey, rotateServiceApiKey, submitPasskeyLogin, submitPasswordLogin } from "./auth.js";
-import { closeBrushCandidateDialog, migrateBrushCategory, openBrushCandidateDialog, toggleBrush } from "./brush.js";
+import { bindBrushDashboard, closeBrushCandidateDialog, loadBrushStatus, migrateBrushCategory, openBrushCandidateDialog, renderBrushToggles, toggleAllBrush, toggleBrush } from "./brush.js";
+import { brushTasksForSite } from "./brush-sites.js";
 import { addSearchResult, loadCategories, loadSearch } from "./catalog.js";
 import { bindTaskTabs } from "./dashboard.js";
 import { $, alignHelpTip, showToast } from "./dom.js";
@@ -8,10 +9,10 @@ import { refreshMagic, renderMagicCandidatePage, toggleMagic } from "./magic.js"
 import { addManualMagic, closeManualPreview, submitManualMagic } from "./manual.js";
 import { closeMessageDetail, copyMessageStack, loadMessages, notifyErrorToast, openMessageDetail, setMessagePanelOpen, updateRelativeMessageTimes } from "./messages.js";
 import { bindPagination } from "./pagination.js";
-import { bindSettingsAutoSave, syncIncompleteTimeoutField, testService, toggleSecretField } from "./settings.js";
+import { bindSettingsAutoSave, bindSiteSettingsUi, loadSettings, syncIncompleteTimeoutField, testService, toggleSecretField, updateBrushSpaceLimitHint } from "./settings.js";
 import { updateSortIndicators } from "./sorting.js";
 import { state } from "./state.js";
-import { deleteTask, loadQbitFreeSpace, loadTasks, reannounceTasks, refreshTaskGroup, updateBrushTaskSelectionUi } from "./tasks.js";
+import { deleteTask, loadQbitFreeSpace, loadTasks, reannounceTasks, refreshTaskGroup, selectBrushTaskSite, updateBrushTaskSelectionUi } from "./tasks.js";
 
 export function switchView(viewName) {
   state.currentView = viewName;
@@ -23,8 +24,14 @@ export function switchView(viewName) {
     section.hidden = !active;
     section.classList.toggle("active", active);
   });
-  if (viewName === "tasks") loadTasks({ refreshMTeam: true });
-  if (viewName === "common-settings") loadQbitFreeSpace();
+  if (viewName === "tasks") {
+    loadTasks({ refreshMTeam: true });
+    loadBrushStatus();
+  }
+  if (viewName === "common-settings") {
+    loadQbitFreeSpace();
+    void loadSettings().catch(() => {});
+  }
   if (viewName === "connection-settings") loadAuthSettings();
 }
 
@@ -43,6 +50,32 @@ export function bindSortHandlers() {
 }
 
 export function bindEvents() {
+  bindBrushDashboard();
+  try {
+    state.brushTaskSiteId = window.localStorage.getItem("brush-task-site") || state.brushTaskSiteId;
+  } catch (_error) { /* Optional preference. */ }
+  const siteTabs = $("#brush-task-site-tabs");
+  siteTabs.addEventListener("click", (event) => {
+    const tab = event.target.closest("[data-brush-task-site]");
+    if (tab) {
+      selectBrushTaskSite(tab.dataset.brushTaskSite);
+      renderBrushToggles();
+    }
+  });
+  siteTabs.addEventListener("keydown", (event) => {
+    const tabs = [...siteTabs.querySelectorAll("[data-brush-task-site]")];
+    const index = tabs.indexOf(event.target.closest("[data-brush-task-site]"));
+    if (index < 0) return;
+    let next;
+    if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (index + tabs.length - 1) % tabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    selectBrushTaskSite(tabs[next].dataset.brushTaskSite, { focus: true });
+    renderBrushToggles();
+  });
   bindTaskTabs((table) => refreshTaskGroup(table, { forcePeerStats: true }));
   const qbitDashboard = $("#qbit-dashboard");
   try {
@@ -102,19 +135,12 @@ export function bindEvents() {
     });
   });
   $("#account-info").addEventListener("click", (event) => {
-    const button = event.target.closest(".masked-address, .privacy-reveal");
+    const button = event.target.closest(".privacy-reveal");
     if (!button) return;
     const revealed = button.classList.toggle("is-revealed");
-    if (button.matches(".privacy-reveal")) {
-      button.setAttribute("aria-expanded", String(revealed));
-      button.setAttribute("aria-label", `${revealed ? "隐藏" : "显示"} UID`);
-      button.title = revealed ? "点击隐藏 UID" : "点击显示 UID";
-      return;
-    }
-    const family = button.dataset.family;
     button.setAttribute("aria-expanded", String(revealed));
-    button.setAttribute("aria-label", `${revealed ? "隐藏" : "显示"}完整 ${family} 地址`);
-    button.title = revealed ? "点击隐藏地址" : "点击显示完整地址";
+    button.setAttribute("aria-label", `${revealed ? "隐藏" : "显示"} UID`);
+    button.title = revealed ? "点击隐藏 UID" : "点击显示 UID";
   });
   bindPagination("brush-task", page => {
     state.brushTaskPage = page;
@@ -126,7 +152,7 @@ export function bindEvents() {
     refreshTaskGroup("brush", { forcePeerStats: true });
   });
   $("#brush-select-page").addEventListener("change", (event) => {
-    const ordered = TaskSort.sortTasks(state.taskItems.brush || [], state.taskSort.brush);
+    const ordered = TaskSort.sortTasks(brushTasksForSite(), state.taskSort.brush);
     const start = (state.brushTaskPage - 1) * state.brushTaskPageSize;
     const visible = ordered.slice(start, start + state.brushTaskPageSize);
     for (const task of visible) {
@@ -147,7 +173,12 @@ export function bindEvents() {
   $("#brush-reannounce-selected").addEventListener("click", (event) => {
     reannounceTasks([...state.selectedBrushHashes], event.currentTarget);
   });
-  $("#brush-candidate-trigger").addEventListener("click", openBrushCandidateDialog);
+  $("#brush-site-list").addEventListener("click", (event) => {
+    const candidate = event.target.closest("[data-brush-candidate-site]");
+    if (candidate) openBrushCandidateDialog(candidate.dataset.brushCandidateSite);
+    const toggle = event.target.closest("[data-brush-site-toggle]");
+    if (toggle) toggleBrush(toggle.dataset.brushSiteToggle);
+  });
   $("#brush-candidate-close").addEventListener("click", closeBrushCandidateDialog);
   $("#brush-candidate-done").addEventListener("click", closeBrushCandidateDialog);
   document.querySelectorAll(".nav-button").forEach((button) => {
@@ -182,8 +213,11 @@ export function bindEvents() {
   document.addEventListener("click", (event) => {
     if (state.messagePanelOpen && !$("#message-center").contains(event.target)) setMessagePanelOpen(false);
   });
-  $("#refresh-tasks").addEventListener("click", () => loadTasks({ refreshMTeam: true }));
-  $("#toggle-brush").addEventListener("click", toggleBrush);
+  $("#refresh-tasks").addEventListener("click", () => {
+    loadTasks({ refreshMTeam: true });
+    loadBrushStatus();
+  });
+  $("#toggle-brush").addEventListener("click", () => toggleAllBrush());
   $("#toggle-magic").addEventListener("click", toggleMagic);
   $("#refresh-magic").addEventListener("click", refreshMagic);
   $("#add-manual-magic").addEventListener("click", addManualMagic);
@@ -222,6 +256,7 @@ export function bindEvents() {
     if (state.searchKeyword) loadSearch(1);
   });
   bindSettingsAutoSave();
+  bindSiteSettingsUi();
   bindAuthAutoSave();
   $("#auth-login-form").addEventListener("submit", submitPasswordLogin);
   $("#auth-passkey-login").addEventListener("click", submitPasskeyLogin);
@@ -236,7 +271,11 @@ export function bindEvents() {
   $("#magic-settings-form").elements.namedItem("magic_target_bonus").addEventListener("input", (event) => {
     $("#magic-target-output").textContent = event.target.value;
   });
-  $("#common-settings-form").elements.namedItem("common_incomplete_timeout_same_as_free_time").addEventListener("change", syncIncompleteTimeoutField);
+  $("#brush-settings-form").elements.namedItem("common_incomplete_timeout_same_as_free_time").addEventListener("change", syncIncompleteTimeoutField);
+  for (const name of ["common_brush_max_space_gb", "brush_max_space_gb"]) {
+    const form = name.startsWith("common_") ? $("#common-settings-form") : $("#brush-settings-form");
+    form.elements.namedItem(name).addEventListener("input", updateBrushSpaceLimitHint);
+  }
   document.querySelectorAll("[data-test]").forEach((button) => {
     button.addEventListener("click", () => testService(button.dataset.test));
   });

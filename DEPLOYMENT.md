@@ -108,7 +108,7 @@ docker compose up -d --build
 docker compose logs -f mt-helper
 ```
 
-镜像构建时通过 `start_web.sh --prepare-only` 安装依赖，正常容器启动复用已就绪的环境。项目 `data/` 会挂载到容器 `/app/data`。Compose 使用 host 网络，服务端口默认为 `8765`，容器可以通过 `127.0.0.1` 访问宿主机上的 qBittorrent；其他容器或远程机器请使用实际可达的 Web UI 地址。此 Compose 配置不额外映射端口。
+镜像构建时通过 `start_web.sh --prepare-only` 安装 Python、Chromium 及所需系统依赖，正常容器启动复用已就绪的环境。项目 `data/` 会挂载到容器 `/app/data`。Compose 使用 host 网络，服务端口默认为 `8765`，容器可以通过 `127.0.0.1` 访问宿主机上的 qBittorrent；其他容器或远程机器请使用实际可达的 Web UI 地址。此 Compose 配置不额外映射端口。
 
 升级前执行 `docker compose stop`、备份 `data/`，更新代码后再次执行 `docker compose up -d --build`。不要同时运行本机 Python 服务和使用相同数据目录的容器。
 
@@ -167,7 +167,7 @@ journalctl -u mt-helper -f
   backup --destination "/absolute/path/to/backups/$(date +%Y%m%d_%H%M%S)"
 ```
 
-目标必须是新目录。此命令使用 SQLite backup API，备份配置、认证和数据库，不包含已下载文件及 `.torrent` 缓存。回退方式见 [MIGRATION.md](MIGRATION.md)。
+目标必须是新目录。此命令使用 SQLite backup API，备份配置、认证、主数据库和新增站点的 `brush_site-*.sqlite3`，不包含已下载文件及 `.torrent` 缓存。回退方式见 [MIGRATION.md](MIGRATION.md)。
 
 如使用仓库的 SSH 部署脚本，先在目标服务器停止原服务，再在本地源码目录运行：
 

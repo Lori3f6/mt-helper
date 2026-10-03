@@ -24,13 +24,14 @@ class MessageStore(Repository):
         traceback_text: str = "",
         payload: dict[str, Any] | None = None,
         occurred_unix: float | None = None,
+        site_id: str = "",
     ) -> int:
         """Persist a message or error in the shared message center."""
         level = str(severity).lower()
         if level not in {"info", "warning", "error"}:
             level = "info"
         with self._lock, self._connection() as connection:
-            return _insert_message(
+            message_id = _insert_message(
                 connection,
                 source=source,
                 event_type=event_type,
@@ -44,6 +45,11 @@ class MessageStore(Repository):
                 payload=payload,
                 occurred_unix=occurred_unix,
             )
+            if site_id:
+                connection.execute(
+                    "UPDATE messages SET site_id = ? WHERE id = ?", (str(site_id), message_id)
+                )
+            return message_id
 
     def messages(self, page: int = 1, page_size: int = 20, severity: str = "all") -> dict[str, Any]:
         page = max(1, int(page))

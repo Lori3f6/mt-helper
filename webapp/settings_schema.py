@@ -27,8 +27,11 @@ BARK_NOTIFICATION_LEVEL_SETTINGS = frozenset(
         "bark_account_info_failure_level",
         "bark_brush_failure_level",
         "bark_download_complete_level",
+        "bark_cookie_expired_level",
+        "bark_examination_passed_level",
     }
 )
+
 
 
 def resolve_database_path(settings_path: Path | str | None = None) -> Path:
@@ -44,6 +47,7 @@ SECRET_KEYS = frozenset(
         "qbit_password",
         "qbit_api_key",
         "mt_api_key",
+        "nexusphp_cookie",
         "bark_api_key",
     }
 )
@@ -53,6 +57,7 @@ BOOLEAN_SETTINGS = frozenset(
         "qbit_verify_cert",
         "use_ipv6_download",
         "brush_enabled",
+        "brush_free_only",
         "magic_enabled",
         "magic_replacement_enabled",
         "magic_allow_2x_free",
@@ -65,6 +70,8 @@ BOOLEAN_SETTINGS = frozenset(
         "bark_account_info_failure_enabled",
         "bark_brush_failure_enabled",
         "bark_download_complete_enabled",
+        "bark_cookie_expired_enabled",
+        "bark_examination_passed_enabled",
         "brush_incomplete_timeout_same_as_free_time",
         "brush_delete_unfinished_not_free",
         "brush_check_tracker_status",
@@ -120,6 +127,7 @@ INTEGER_SETTINGS = {
 }
 
 FLOAT_SETTINGS = {
+    "common_brush_max_space_gb": (0, 1000000),
     "brush_min_torrent_size_gb": (0, 100000),
     "brush_max_torrent_size_gb": (0, 100000),
     "brush_downloaders_to_seeders_ratio": (0, 100000),
@@ -187,6 +195,7 @@ DEFAULT_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:155.0) Gecko/20100101 F
 
 
 DEFAULT_SETTINGS: dict[str, Any] = {
+    "brush_free_only": True,
     "common_user_agent": os.environ.get("COMMON_USER_AGENT", DEFAULT_USER_AGENT),
     "common_auto_reannounce_enabled": (
         os.environ.get("WEB_COMMON_AUTO_REANNOUNCE_ENABLED", "false").lower() == "true"
@@ -275,7 +284,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     == "true",
     "brush_interval_seconds": int(os.environ.get("WEB_BRUSH_INTERVAL_SECONDS", "240")),
     "brush_category": os.environ.get("QBIT_CATEGORY", "刷流"),
-    "brush_tags": os.environ.get("QBIT_TAGS", "brush"),
+    "brush_tags": os.environ.get("QBIT_TAGS", "M-Team"),
     "brush_save_path": os.environ.get("QBIT_SAVE_PATH", "/downloads"),
     "brush_torrent_dir": default_brush_torrent_dir(),
     "brush_min_torrent_size_gb": float(os.environ.get("MIN_TORRENT_SIZE_GB", "0.1")),
@@ -367,6 +376,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         os.environ.get("WEB_MAGIC_REPLACEMENT_VERIFY_TIMEOUT_SECONDS", "600")
     ),
     "common_max_total_tasks": int(os.environ.get("WEB_COMMON_MAX_TOTAL_TASKS", "500")),
+    "common_brush_max_space_gb": float(os.environ.get("WEB_COMMON_BRUSH_MAX_SPACE_GB", "0")),
     "common_qbit_healthy_empty_confirmations": int(
         os.environ.get("WEB_COMMON_EMPTY_CONFIRMATIONS", "3")
     ),
@@ -398,6 +408,59 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "common_log_retention_days": int(os.environ.get("WEB_COMMON_LOG_RETENTION_DAYS", "30")),
 }
 
+# Site-owned fields are persisted under site_configs[mteam-default]. The
+# runtime still receives flat aliases until its legacy M-Team code is retired.
+GLOBAL_BARK_SETTING_KEYS = frozenset({"bark_enabled", "bark_api_key"})
+MTEAM_SITE_SETTING_KEYS = frozenset(
+    key for key in DEFAULT_SETTINGS
+    if key.startswith(("mt_", "brush_", "bark_", "seedbox_"))
+    or key in {"use_ipv6_download", "qbit_default_category", "qbit_default_tags"}
+    or key in {
+        "common_api_delay_min_seconds", "common_api_delay_max_seconds",
+        "common_free_remaining_hours", "common_incomplete_timeout_hours",
+        "common_incomplete_timeout_same_as_free_time", "common_delete_unfinished_not_free",
+        "common_stall_dl_timeout_minutes", "common_stall_dl_cooldown_hours",
+    }
+) - GLOBAL_BARK_SETTING_KEYS
+
+GENERIC_BRUSH_DEFAULTS: dict[str, Any] = {
+    "rss_url": "",
+    "qbit_tag": "",
+    "qbit_category": "刷流",
+    "enabled": False,
+    "interval_seconds": 240,
+    "min_torrent_size_gb": 0.1,
+    "max_torrent_size_gb": 50.0,
+    "max_space_gb": 100.0,
+    "publish_before_hours": 24,
+    "max_unfinished_downloads": 50,
+    "free_only": True,
+    "delete_unfinished_not_free": False,
+    "free_remaining_hours": 0,
+    "downloaders_to_seeders_ratio": 0.0,
+}
+
+
+NEXUSPHP_DEFAULTS: dict[str, Any] = {
+    **{key: value for key, value in GENERIC_BRUSH_DEFAULTS.items() if key != "rss_url"},
+    "delete_unfinished_not_free": True,
+    "nexusphp_url": "",
+    "nexusphp_cookie": "",
+    "nexusphp_auto_refresh_cookie": True,
+    "nexusphp_cookie_refresh_minutes": 15,
+    "nexusphp_torrents_path": "/torrents.php",
+    "nexusphp_timezone": "Asia/Shanghai",
+    "nexusphp_timeout_seconds": 30,
+    "nexusphp_request_delay_seconds": 3.0,
+    "bark_cookie_expired_enabled": False,
+    "bark_cookie_expired_level": "active",
+}
+
+KAMEPT_DEFAULTS: dict[str, Any] = {
+    **NEXUSPHP_DEFAULTS, "nexusphp_url": "https://kamept.com", "kamept_user_id": "",
+    "bark_examination_passed_enabled": False,
+    "bark_examination_passed_level": "active",
+}
 
 COMMON_LEGACY_KEYS: dict[str, tuple[str, ...]] = {
     "common_save_path": ("brush_save_path", "magic_save_path"),

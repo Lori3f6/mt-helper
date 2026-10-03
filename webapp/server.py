@@ -98,6 +98,26 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             if route == "/api/settings":
                 self._send_json(self.backend.public_settings())
                 return
+            if route == "/api/sites":
+                self._send_json(self.backend.sites())
+                return
+            if route.startswith("/api/sites/") and route.endswith("/account"):
+                site_id = route[len("/api/sites/"):-len("/account")].strip("/")
+                force = parse_qs(parsed.query).get("refresh", ["0"])[0] == "1"
+                self._send_json(self.backend.site_account_info(site_id, force_refresh=force))
+                return
+            if route.startswith("/api/sites/") and route.endswith("/examinations"):
+                site_id = route[len("/api/sites/"):-len("/examinations")].strip("/")
+                self._send_json(self.backend.site_examinations(site_id))
+                return
+            if route.startswith("/api/sites/") and route.endswith("/secrets"):
+                site_id = route[len("/api/sites/"):-len("/secrets")].strip("/")
+                name = parse_qs(parsed.query).get("name", [""])[0]
+                self._send_json(self.backend.site_secret(site_id, name))
+                return
+            if route == "/api/downloads/pending":
+                self._send_json(self.backend.pending_downloads())
+                return
             if route == "/api/settings/secrets":
                 name = parse_qs(parsed.query).get("name", [""])[0]
                 self._send_json(self.backend.setting_secret(name))
@@ -142,14 +162,33 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             if parsed.path.startswith("/api/") and not self._authorize_api_request(is_write=True):
                 return
             payload = self._read_json()
+            if parsed.path == "/api/downloads/resolve":
+                self._send_json(self.backend.resolve_download(payload))
+                return
             if parsed.path == "/api/settings":
                 self._send_json(self.backend.save_settings(payload))
                 return
+            if parsed.path == "/api/sites":
+                self._send_json(self.backend.create_site(payload), status=201)
+                return
+            if parsed.path.startswith("/api/sites/") and "/test/" in parsed.path:
+                suffix = parsed.path.removeprefix("/api/sites/")
+                site_id, service = suffix.split("/test/", 1)
+                self._send_json(self.backend.test_service(service, payload, site_id=site_id))
+                return
+            if parsed.path.startswith("/api/sites/"):
+                site_id = parsed.path.removeprefix("/api/sites/").strip("/")
+                self._send_json(self.backend.update_site(site_id, payload))
+                return
             if parsed.path == "/api/brush/start":
-                self._send_json(self.backend.start_brush())
+                self._send_json(self.backend.start_brush(
+                    str(payload["site_id"]) if "site_id" in payload else None
+                ))
                 return
             if parsed.path == "/api/brush/stop":
-                self._send_json(self.backend.stop_brush())
+                self._send_json(self.backend.stop_brush(
+                    str(payload["site_id"]) if "site_id" in payload else None
+                ))
                 return
             if parsed.path == "/api/brush/run":
                 self._send_json(self.backend.trigger_brush())
@@ -221,6 +260,10 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         try:
             if parsed.path.startswith("/api/") and not self._authorize_api_request(is_write=True):
+                return
+            if parsed.path.startswith("/api/sites/"):
+                site_id = unquote(parsed.path.removeprefix("/api/sites/")).strip("/")
+                self._send_json(self.backend.delete_site(site_id))
                 return
             if not parsed.path.startswith("/api/tasks/"):
                 raise WebAppError(f"接口不存在：{parsed.path}", 404)

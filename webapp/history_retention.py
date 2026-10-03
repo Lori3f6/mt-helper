@@ -11,10 +11,11 @@ RETENTION_CHECK_INTERVAL_SECONDS = 24 * 60 * 60
 
 
 class HistoryRetentionService:
-    def __init__(self, settings, brush_state, magic_state) -> None:
+    def __init__(self, settings, brush_state, magic_state, *, extra_brush_states=None) -> None:
         self.settings = settings
         self.brush_state = brush_state
         self.magic_state = magic_state
+        self.extra_brush_states = extra_brush_states or (lambda: ())
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -59,6 +60,9 @@ class HistoryRetentionService:
             return
 
         self.brush_state.purge_logs(retention_days)
+        for state in self.extra_brush_states():
+            state.purge_logs(retention_days)
+            state.message_store.purge(retention_days)
         self.magic_state.purge_history(
             MagicPolicy._magic_history_retention_days(values)
         )

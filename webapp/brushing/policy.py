@@ -1,4 +1,4 @@
-"""SQLite-backed M-Team brushing and its background scheduler."""
+"""Shared brush eligibility, retention and disk-budget calculations."""
 
 from __future__ import annotations
 
@@ -6,8 +6,9 @@ from typing import Any
 
 from ..brush_score import efficiency_score, swarm_counts
 from ..formatting import format_bytes, format_discount
+from ..sites import MTEAM_SITE
+from ..sites.base import SitePolicy
 from .constants import (
-    FREE_DISCOUNTS,
     NOT_FREE_REASON_PREFIX,
     SCORE_REASON_PREFIX,
     UPLOAD_RATE_WINDOW_SECONDS,
@@ -57,7 +58,9 @@ class BrushPolicy:
         return efficiency_score(actual_bytes_per_hour, size_bytes, reference_efficiency)
 
     @staticmethod
-    def _not_free_reason(record: dict[str, Any], now: float) -> str:
+    def _not_free_reason(
+        record: dict[str, Any], now: float, site_policy: SitePolicy = MTEAM_SITE
+    ) -> str:
         """未完成的刷流任务是否已经失去免费优惠。
 
         `discount_end_unix` 的三种取值：NULL 表示还没回填、不知道；0 表示免费且没有
@@ -68,7 +71,7 @@ class BrushPolicy:
         end_unix = record.get("discount_end_unix")
         if end_unix is not None and float(end_unix) > 0 and now > float(end_unix):
             return f"{NOT_FREE_REASON_PREFIX}免费期已结束"
-        if discount and discount not in FREE_DISCOUNTS:
+        if discount and site_policy.discount_is_free(discount) is False:
             return f"{NOT_FREE_REASON_PREFIX}当前优惠为 {format_discount(discount)}"
         return ""
 
@@ -136,6 +139,7 @@ class BrushPolicy:
         history: list[dict[str, Any]],
         values: dict[str, Any],
         now: float,
+        site_policy: SitePolicy = MTEAM_SITE,
     ) -> str:
         progress = float(task.get("progress", 0) or 0)
         if progress < 1 and bool(
@@ -144,7 +148,7 @@ class BrushPolicy:
                 values.get("brush_delete_unfinished_not_free", True),
             )
         ):
-            reason = cls._not_free_reason(record, now)
+            reason = cls._not_free_reason(record, now, site_policy)
             if reason:
                 return reason
         timeout_hours = cls._incomplete_timeout_hours(values)
@@ -330,26 +334,24 @@ class BrushPolicy:
         available: int,
         values: dict[str, Any],
         extra: int = 0,
+        *, global_size: int | None = None,
     ) -> bool:
-        """刷流是否已经越过了空间上限，两个条件只要有一个不满足就算越线。
+        """Check configured logical quotas and physical free space after all pending data.
 
-        - `brush_max_space_gb`（刷流任务空间最大占用）：所有刷流任务的种子总大小之和
-          不能超过它。按总大小而不是已落盘的字节算，是为了不让「先批量加进来、慢慢下载」
-          绕过上限。
-        - `brush_disk_space_limit_gb`（刷流可用空间下限）：`available`（qBittorrent 剩余
-          空间，加回非刷流任务已经占用的逻辑字节，再扣掉未完成刷流任务还需占用的字节）
-          不能低于它。用户自己添加的 qBittorrent 任务不计入刷流预算。
-
-        `extra` 是准备新增任务的体积，用来判断加进去之后是否越线。任一为 0 表示不启用
-        该条，两条都为 0 时不做任何限制。
+        Site/global quotas count managed brush tasks. Physical availability is
+        shared with every downloader task, even when the reserve setting is zero.
         """
-        return bool(BrushPolicy._space_rejection_reason(brush_size, available, values, extra))
+        return bool(BrushPolicy._space_rejection_reason(
+            brush_size, available, values, extra, global_size=global_size
+        ))
 
     @staticmethod
     def _space_rejection_reason(
-        brush_size: int, available: int, values: dict[str, Any], extra: int = 0
+        brush_size: int, available: int, values: dict[str, Any], extra: int = 0,
+        *, global_size: int | None = None,
     ) -> str:
-        max_space = int(float(values.get("brush_max_space_gb", 0) or 0) * 1024**3)
+        site_max_space = int(float(values.get("brush_max_space_gb", 0) or 0) * 1024**3)
+        global_max_space = int(float(values.get("common_brush_max_space_gb", 0) or 0) * 1024**3)
         min_free = int(
             float(
                 values.get("common_min_free_space_gb", values.get("brush_disk_space_limit_gb", 0))
@@ -358,20 +360,28 @@ class BrushPolicy:
             * 1024**3
         )
         reasons = []
-        if max_space > 0 and brush_size + extra > max_space:
+        total_size = brush_size if global_size is None else global_size
+        if global_max_space > 0 and total_size + extra > global_max_space:
             reasons.append(
-                f"刷流空间超出上限（添加后 {format_bytes(brush_size + extra)}"
-                f" > {format_bytes(max_space)}）"
+                f"总刷流空间超出上限（添加后 {format_bytes(total_size + extra)}"
+                f" > {format_bytes(global_max_space)}）"
             )
-        if min_free > 0 and available - extra < min_free:
+        if site_max_space > 0 and brush_size + extra > site_max_space:
             reasons.append(
-                f"剩余刷流空间不足（添加后预算 {format_bytes(available - extra)}"
+                f"本站刷流空间超出上限（添加后 {format_bytes(brush_size + extra)}"
+                f" > {format_bytes(site_max_space)}）"
+            )
+        if available - extra < max(0, min_free):
+            reasons.append(
+                f"磁盘可用空间不足（扣除所有未完成任务后 {format_bytes(available - extra)}"
                 f" < {format_bytes(min_free)}）"
             )
         return "；".join(reasons)
 
     @staticmethod
-    def _candidate_size_reason(size: int, minimum: int, maximum: int) -> str:
+    def _candidate_size_reason(size: int | None, minimum: int, maximum: int) -> str:
+        if size is None:
+            return "缺少种子大小信息"
         if size <= 0:
             return f"种子大小无效（{format_bytes(size)}）"
         if size < minimum:
@@ -386,6 +396,21 @@ class BrushPolicy:
             return max(0, int(task.get("size") or 0))
         except (TypeError, ValueError):
             return 0
+
+    @classmethod
+    def _task_pending_bytes(cls, task: dict[str, Any]) -> int:
+        remaining = task.get("amount_left")
+        try:
+            if remaining is not None and int(remaining) >= 0:
+                return int(remaining)
+        except (TypeError, ValueError, OverflowError):
+            pass
+        size = cls._task_size_bytes(task)
+        try:
+            progress = max(0.0, min(1.0, float(task.get("progress") or 0)))
+        except (TypeError, ValueError, OverflowError):
+            progress = 0.0
+        return max(0, round(size * (1 - progress)))
 
     @classmethod
     def _task_used_bytes(cls, task: dict[str, Any]) -> int:

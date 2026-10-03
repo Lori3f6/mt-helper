@@ -21,13 +21,17 @@ from .exceptions import MagicStopped
 
 
 class MagicRuntime:
-    def __init__(self, settings, state, messages, qbit_factory, site_factory):
+    def __init__(
+        self, settings, state, messages, qbit_factory, site_factory,
+        *, site_id: str = "mteam-default",
+    ):
         self.cancellation = CancellationToken()
         self.settings = settings
         self.state = state
         self.message_store = messages
         self.qbit_factory = qbit_factory
         self.site_factory = site_factory
+        self.site_id = site_id
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._status_lock = threading.RLock()
@@ -287,6 +291,7 @@ class MagicRuntime:
                     trace_id=diagnostic["trace_id"],
                     error_type=diagnostic["error_type"],
                     traceback_text=diagnostic["traceback"],
+                    site_id=self.site_id,
                 )
             except Exception:
                 pass  # Keep the background scheduler alive if message storage is unavailable.
@@ -304,6 +309,7 @@ class MagicRuntime:
                     severity="info",
                     title="刷魔状态更新",
                     message=new_message,
+                    site_id=self.site_id,
                 )
             except Exception:
                 pass  # Notification storage must not interrupt the automation cycle.
