@@ -1,6 +1,6 @@
 # 项目结构与依赖规则
 
-当前版本：0.4.0。网页、后台调度和 CLI 共用一个 Python 包；源码运行入口为 `start_web.sh`。
+当前版本：0.5.0。网页、后台调度和 CLI 共用一个 Python 包；源码运行入口为 `start_web.sh`。
 
 ## 请求与执行流程
 
@@ -14,6 +14,7 @@ flowchart TD
     App --> Brush[刷流调度]
     App --> Magic[刷魔调度]
     App --> Reannounce[自动 reannounce]
+    App --> Retention[历史记录定期清理]
     Brush --> BrushWorkers[RSS 周期 / 保种清理 / 优惠复查]
     Magic --> MagicWorkers[网站快照 / 候选 / 预算 / 替换 / 手动添加]
     Account --> Drivers[外部服务驱动]
@@ -44,6 +45,7 @@ flowchart TD
 | `brush.py`、`brushing/` | 刷流调度与控制；RSS、策略、周期、候选报告、保种、优惠复查分别实现。 |
 | `magic.py`、`magic_farming/` | 刷魔调度与控制；数据转换、规则、预算、网站、候选、替换、清理、手动操作分别实现。 |
 | `reannounce.py` | 独立的自动 reannounce 生命周期、次数与增长判定。 |
+| `history_retention.py` | 按通用设置定期清理过期任务记录与通知；保留天数为 0 时不清理。 |
 | `brush_score.py`、`magic_score.py` | 纯计算规则，不执行网络或文件操作。 |
 | `drivers/` | M-Team、qBittorrent、Bark 适配；HTTP 传输、取消和审计分别实现。 |
 | `storage/` | 数据库连接、迁移、任务/历史/消息/候选/替换等持久化操作。 |

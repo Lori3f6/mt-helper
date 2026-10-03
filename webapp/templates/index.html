@@ -409,21 +409,41 @@
         </fieldset>
 
         <fieldset>
-          <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">目前支持 Seedbox 检测和账号信息读取失败推送；其他推送项尚未完成。</span></span></legend>
+          <legend>Bark 推送 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">每类通知独立设置级别并可单独测试；分组和图标由系统固定。刷流失败与种子下载完成的自动检测尚未实现。</span></span></legend>
           <label class="check"><input name="bark_enabled" type="checkbox"> 启用 Bark 推送</label>
           <label><span class="label-with-help">Bark API Key <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">修改或清空后，离开输入框即自动保存。</span></span></span>
             <span class="secret-control"><input name="bark_api_key" data-secret-name="bark_api_key" type="password" autocomplete="new-password" placeholder="未设置"><button class="secret-toggle" type="button" aria-label="显示内容" title="显示内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
             <small class="field-help field-help-inline" id="bark-api-key-status">API Key 尚未设置</small>
           </label>
-          <div class="test-line">
-            <button class="button secondary" type="button" data-test="bark">测试 Bark 推送</button>
-            <span id="test-bark" class="test-result"></span>
-          </div>
-          <div class="settings-suboptions">
-            <label class="check"><input name="bark_seedbox_enabled" type="checkbox"> Seedbox 检测</label>
-            <label class="check"><input name="bark_account_info_failure_enabled" type="checkbox"> 账号信息读取失败</label>
-            <label class="check"><input name="bark_brush_failure_enabled" type="checkbox" disabled> 刷流失败检测 <span class="field-help-inline">（未完成）</span></label>
-            <label class="check"><input name="bark_download_complete_enabled" type="checkbox" disabled> 种子下载完成检测 <span class="field-help-inline">（未完成）</span></label>
+          <div class="settings-suboptions bark-rules">
+            <div class="bark-rule">
+              <label class="check"><input name="bark_seedbox_enabled" type="checkbox"> Seedbox 检测</label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_seedbox_level"><option value="critical">‼️重要警告</option><option value="timeSensitive" selected>⚠️时效性通知</option><option value="active">亮屏通知</option><option value="passive">安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-seedbox">测试此规则</button><span id="test-bark-seedbox" class="test-result"></span></div>
+            </div>
+            <div class="bark-rule">
+              <label class="check"><input name="bark_account_info_failure_enabled" type="checkbox"> 账号信息读取失败</label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_account_info_failure_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-account_info_failure">测试此规则</button><span id="test-bark-account_info_failure" class="test-result"></span></div>
+            </div>
+            <div class="bark-rule">
+              <label class="check"><input name="bark_brush_failure_enabled" type="checkbox" disabled> 刷流失败检测 <small class="field-help-inline">（检测未完成）</small></label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_brush_failure_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active" selected>亮屏通知</option><option value="passive">安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-brush_failure">测试此规则</button><span id="test-bark-brush_failure" class="test-result"></span></div>
+            </div>
+            <div class="bark-rule">
+              <label class="check"><input name="bark_download_complete_enabled" type="checkbox" disabled> 种子下载完成检测 <small class="field-help-inline">（检测未完成）</small></label>
+              <label class="bark-level-control">通知优先级 <span class="help-tip"><button class="help-trigger" type="button" aria-label="通知优先级说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">‼️重要警告会忽略静音和勿扰并播放声音；⚠️时效性通知可在专注模式下显示；亮屏通知会立即显示；安静通知只加入通知列表，不亮屏。</span></span>
+                <select name="bark_download_complete_level"><option value="critical">‼️重要警告</option><option value="timeSensitive">⚠️时效性通知</option><option value="active">亮屏通知</option><option value="passive" selected>安静通知</option></select>
+              </label>
+              <div class="bark-rule-actions"><button class="button secondary small" type="button" data-test="bark-download_complete">测试此规则</button><span id="test-bark-download_complete" class="test-result"></span></div>
+            </div>
           </div>
         </fieldset>
 
@@ -443,7 +463,7 @@
             <label>未完成任务超时（小时）<input name="common_incomplete_timeout_hours" type="number" min="0" step="1" value="8"></label>
             <label>stallDL 连续时间（分钟）<input name="common_stall_dl_timeout_minutes" type="number" min="0" step="1" value="0"></label>
             <label>stallDL 删除后冷却（小时）<input name="common_stall_dl_cooldown_hours" type="number" min="0" step="1" value="8"></label>
-            <label>日志和消息保留时间（天）<input name="common_log_retention_days" type="number" min="0" step="1" value="30"></label>
+            <label><span class="label-with-help">日志、消息和历史记录保留时间（天） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">过期记录每天自动清理；设为 0 则不限制。刷魔判定所需的监控采样可能保留更久。</span></span></span><input name="common_log_retention_days" type="number" min="0" step="1" value="30"></label>
           </div>
           <label class="check"><input name="common_incomplete_timeout_same_as_free_time" type="checkbox" checked> 未完成任务超时与免费剩余时间相同</label>
           <label class="check"><input name="common_delete_unfinished_not_free" type="checkbox" checked> 未完成且失去免费优惠时删除</label>
@@ -465,7 +485,7 @@
         </div>
         <div class="notice settings-autosave-banner" role="note">设置项会自动保存并应用</div>
         <fieldset>
-          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址和网段离开输入框后自动保存，监听地址需重启服务生效。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
+          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址须为有效的 IPv4/IPv6 地址或主机名，例如 0.0.0.0 或 localhost；离开输入框后自动保存，需重启生效。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
           <label>监听地址<input name="web_host" type="text" form="connection-settings-form" placeholder="0.0.0.0"></label>
           <label>允许访问网段（CIDR）<input name="web_allowed_subnets" type="text" form="connection-settings-form"></label>
           <div class="auth-security-block">
@@ -585,7 +605,19 @@
             <label>发布时间范围（小时）<input name="brush_seed_publish_before_hours" type="number" min="1" step="1" value="24"></label>
             <label><span class="label-with-help">下载者/做种者最低比例 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">下载人数 ÷ 做种人数不得低于此值；做种人数为 0 时跳过比例检查。</span></span></span><input name="brush_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="1"></label>
             <label>刷流未完成任务数上限<input name="brush_max_unfinished_downloads" type="number" min="0" step="1" value="500"></label>
-            <label>不符合候选缓存时间（分钟）<input name="brush_candidate_reject_cache_minutes" type="number" min="0" max="525600" step="1" value="480"></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">只缓存已启用的种子状态判定；关闭总开关后不读取或写入任何 RSS 状态缓存。空间不足等动态条件不缓存。</span></span></legend>
+          <label class="check"><input name="brush_rss_cache_enabled" type="checkbox" checked> 启用 RSS 种子状态缓存</label>
+          <div class="settings-suboptions">
+            <label>缓存时间（分钟，0 表示不保留）<input name="brush_candidate_reject_cache_minutes" type="number" min="0" max="525600" step="1" value="480"></label>
+            <label class="check"><input name="brush_rss_cache_free_status_enabled" type="checkbox" checked> 缓存非免费状态判定 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">仅在种子当前不是免费或 2x 时缓存拒绝结果；免费或 2x 的种子不会因此被缓存。</span></span></label>
+            <label class="check"><input name="brush_rss_cache_download_ratio_enabled" type="checkbox"> 缓存下载比例不足 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">下载人数 ÷ 做种人数低于设定值时缓存；下载人数为 0 时比例视为无穷大，不按此条件拒绝或缓存。</span></span></label>
+            <label class="check"><input name="brush_rss_cache_free_time_enabled" type="checkbox" checked> 缓存免费时间不足</label>
+            <label class="check"><input name="brush_rss_cache_size_enabled" type="checkbox" checked> 缓存种子大小超出限制 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">仅包括低于最小种子大小（种子大小 &lt; 最小值）或超过最大种子大小（种子大小 &gt; 最大值）；种子大小发布后通常不变。</span></span></label>
+            <label class="check"><input name="brush_rss_cache_publish_time_enabled" type="checkbox"> 缓存发布时间超出限制</label>
           </div>
           <label class="check"><input name="brush_rss_cache_reset_daily" type="checkbox" checked> 每日重置 RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">GMT+8 每天 0 点后首次请求时清空全部 RSS 判定缓存；关闭后不按日期重置。</span></span></label>
           <label class="check"><input name="brush_rss_cache_reset_on_start" type="checkbox" checked> 启动网页服务时清空 RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">每次启动或重启网页服务时清空 RSS 判定缓存，下一轮重新筛选。修改后在下次启动时生效。</span></span></label>

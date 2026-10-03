@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,8 @@ from .errors import WebAppError
 from .files import atomic_write_json
 from .settings_schema import (
     BOOLEAN_SETTINGS,
+    BARK_NOTIFICATION_LEVELS,
+    BARK_NOTIFICATION_LEVEL_SETTINGS,
     COMMON_LEGACY_KEYS,
     DEFAULT_SETTINGS,
     DEFAULT_SETTINGS_PATH,
@@ -118,6 +121,11 @@ class SettingsStore:
                 values[key] = str(value or "").strip()
             elif key in BOOLEAN_SETTINGS:
                 values[key] = bool(value)
+            elif key in BARK_NOTIFICATION_LEVEL_SETTINGS:
+                level = str(value).strip()
+                if level not in BARK_NOTIFICATION_LEVELS:
+                    raise WebAppError(f"{key} 不是有效的 Bark 通知级别")
+                values[key] = level
             elif key in INTEGER_SETTINGS:
                 try:
                     number = int(value)
@@ -150,6 +158,31 @@ class SettingsStore:
             raise WebAppError("网页监听地址不能为空")
         if any(char in web_host for char in "\r\n"):
             raise WebAppError("网页监听地址不能包含换行")
+        if ":" in web_host:
+            try:
+                ipaddress.IPv6Address(web_host)
+            except ValueError as exc:
+                raise WebAppError("IPv6 监听地址格式无效，请填写有效的 IPv6 地址") from exc
+        elif all(char in "0123456789." for char in web_host):
+            try:
+                ipaddress.IPv4Address(web_host)
+            except ValueError as exc:
+                raise WebAppError(
+                    "IPv4 监听地址格式无效，请填写完整地址，例如 192.168.1.10"
+                ) from exc
+        else:
+            hostname = web_host[:-1] if web_host.endswith(".") else web_host
+            labels = hostname.split(".")
+            valid_hostname = (
+                len(hostname) <= 253
+                and all(
+                    0 < len(label) <= 63
+                    and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", label)
+                    for label in labels
+                )
+            )
+            if not valid_hostname:
+                raise WebAppError("网页监听地址格式无效，请填写 IP 地址或有效的主机名")
         values["web_host"] = web_host
 
         subnet_text = str(values.get("web_allowed_subnets", "")).strip()

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import ipaddress
 import json
 import logging
 import mimetypes
 import os
 import signal
+import socket
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -197,6 +199,14 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 hashes = payload.get("hashes")
                 self._send_json(self.backend.reannounce_tasks(hashes))
                 return
+            if parsed.path == "/api/tasks/reannounce-info":
+                hashes = payload.get("hashes")
+                self._send_json(self.backend.reannounce_info(hashes))
+                return
+            if parsed.path == "/api/tasks/peer-stats":
+                hashes = payload.get("hashes")
+                self._send_json({"peer_stats": self.backend.task_peer_stats(hashes)})
+                return
             if parsed.path.startswith("/api/tasks/") and parsed.path.endswith("/category"):
                 hash_value = unquote(parsed.path[len("/api/tasks/") : -len("/category")]).strip("/")
                 self._send_json(
@@ -361,6 +371,12 @@ class WebServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
     def __init__(self, address: tuple[str, int], backend: WebBackend) -> None:
+        host, port = address
+        if ":" in host:
+            self.address_family = socket.AF_INET6
+            address = (host, port, 0, 0)
+        else:
+            self.address_family = socket.AF_INET
         super().__init__(address, WebRequestHandler)
         self.backend = backend
         auth_path = backend.settings.path.with_name("web_auth.json")
@@ -412,7 +428,24 @@ def main(argv=None) -> None:
             configured_host = str(settings.load().get("web_host", "0.0.0.0")).strip() or "0.0.0.0"
             host = args.host if args.host is not None else configured_host
             # Bind before starting workers: a failed bind must never launch automation.
-            server = WebServer((host, args.port), backend)
+            try:
+                server = WebServer((host, args.port), backend)
+            except OSError as exc:
+                if args.host is not None or exc.errno != errno.EADDRNOTAVAIL:
+                    raise
+                fallback_host = "0.0.0.0"
+                logging.warning(
+                    "网页监听地址 %r 当前无法绑定（%s），已回退到默认地址 %s。",
+                    host,
+                    exc,
+                    fallback_host,
+                )
+                try:
+                    settings.update({"web_host": fallback_host})
+                except OSError as save_error:
+                    logging.warning("无法保存回退后的监听地址：%s", save_error)
+                host = fallback_host
+                server = WebServer((host, args.port), backend)
             if threading.current_thread() is threading.main_thread():
                 previous_sigterm = signal.getsignal(signal.SIGTERM)
                 signal.signal(
@@ -420,7 +453,8 @@ def main(argv=None) -> None:
                     lambda *_: threading.Thread(target=server.shutdown, daemon=True).start(),
                 )
             backend.start()
-            print(f"M-Team 网页管理服务已启动：http://{host}:{args.port}", flush=True)
+            display_host = f"[{host}]" if ":" in host else host
+            print(f"M-Team 网页管理服务已启动：http://{display_host}:{args.port}", flush=True)
             server.serve_forever(poll_interval=0.2)
         except KeyboardInterrupt:
             pass

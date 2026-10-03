@@ -16,7 +16,8 @@ from .reannounce import ReannounceStateStore
 
 ID_IN_NAME = re.compile(r"\[(\d+)\]")
 RSS_CACHE_TIMEZONE = timezone(timedelta(hours=8))
-RSS_REJECTION_RULES_VERSION = "2"
+RSS_REJECTION_RULES_VERSION = "4"
+TRACKER_UNREGISTERED_REASON = "Tracker 报告 Not registered"
 
 
 class BrushStateStore(Repository):
@@ -115,6 +116,21 @@ class BrushStateStore(Repository):
                 """,
                 (key, str(reason), float(now_unix), float(now_unix) + ttl * 60),
             )
+
+    def clear_filter_rejections(self) -> int:
+        """Clear RSS filter judgments while retaining tracker safety blocks."""
+        with self._lock, self._connection() as connection:
+            cursor = connection.execute(
+                "DELETE FROM brush_rss_rejections WHERE reason <> ?",
+                (TRACKER_UNREGISTERED_REASON,),
+            )
+            return max(0, int(cursor.rowcount))
+
+    def clear_all_rss_rejections(self) -> int:
+        """Clear every cached RSS rejection, including tracker status blocks."""
+        with self._lock, self._connection() as connection:
+            cursor = connection.execute("DELETE FROM brush_rss_rejections")
+            return max(0, int(cursor.rowcount))
 
     def purge_expired_rejections(self, now_unix: float | None = None) -> int:
         if now_unix is None:

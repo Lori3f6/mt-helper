@@ -8,6 +8,138 @@ import { errorText, notifyErrorToast } from "./messages.js";
 import { updatePagination } from "./pagination.js";
 import { TASK_GROUPS, state } from "./state.js";
 
+const REANNOUNCE_COOLDOWN_MS = 30_000;
+const REANNOUNCE_INFO_REFRESH_MS = 15_000;
+const REANNOUNCE_COOLDOWN_WARNING = "高频率 reannounce 可能导致账号被限制，请等待冷却结束。";
+
+function reannounceTimer(hash) {
+  const key = String(hash || "").toLowerCase();
+  if (!state.reannounceTimers.has(key)) {
+    state.reannounceTimers.set(key, {
+      suggestedSeconds: null,
+      trackerDueAt: 0,
+      trackerDurationSeconds: 0,
+      lastFetchedAt: 0,
+      stale: true,
+      loading: false,
+      pending: false,
+      cooldownUntil: 0,
+      cooldownStartedAt: 0,
+    });
+  }
+  return state.reannounceTimers.get(key);
+}
+
+function reannounceProgress(timer, now = Date.now()) {
+  if (timer.stale && timer.cooldownUntil > now) {
+    return Math.max(0, Math.min(100, ((now - timer.cooldownStartedAt) / REANNOUNCE_COOLDOWN_MS) * 100));
+  }
+  if (!timer.trackerDurationSeconds) return timer.trackerDueAt && now >= timer.trackerDueAt ? 100 : 0;
+  const remaining = Math.max(0, (timer.trackerDueAt - now) / 1000);
+  return Math.max(0, Math.min(100, (1 - remaining / timer.trackerDurationSeconds) * 100));
+}
+
+function formatReannounceCountdown(seconds) {
+  if (!Number.isFinite(seconds)) return "—";
+  const remaining = Math.max(0, seconds);
+  return remaining < 60 ? `${Math.ceil(remaining)}秒` : `${Math.ceil(remaining / 60)}分`;
+}
+
+function reannounceButtonMarkup(task) {
+  const hash = String(task.hash || "").toLowerCase();
+  const timer = reannounceTimer(hash);
+  const cooling = timer.pending || timer.cooldownUntil > Date.now();
+  const countdown = timer.suggestedSeconds === null || timer.stale
+    ? "—"
+    : formatReannounceCountdown(Math.max(0, (timer.trackerDueAt - Date.now()) / 1000));
+  const progress = reannounceProgress(timer);
+  const tooltip = cooling ? ` title="${REANNOUNCE_COOLDOWN_WARNING}"` : "";
+  return `<span class="reannounce-control"${tooltip}><button class="button secondary small reannounce-task${cooling ? " cooling" : ""}" data-hash="${escapeHtml(task.hash)}" style="--reannounce-progress:${progress}%" ${cooling ? "disabled" : ""}><span class="reannounce-task-progress" aria-hidden="true"></span><span class="reannounce-task-label">Reannounce (${countdown})</span></button></span>`;
+}
+
+async function refreshReannounceSuggestions(tasks) {
+  const now = Date.now();
+  const hashes = [...new Set(tasks.map(task => String(task.hash || "").toLowerCase()).filter(Boolean))];
+  const requested = hashes.filter(hash => {
+    const timer = reannounceTimer(hash);
+    return !timer.loading && (timer.stale || now - timer.lastFetchedAt >= REANNOUNCE_INFO_REFRESH_MS);
+  });
+  if (!requested.length) return;
+  requested.forEach(hash => { reannounceTimer(hash).loading = true; });
+  updateReannounceButtons();
+  try {
+    const data = await requestJson("/api/tasks/reannounce-info", {
+      method: "POST",
+      body: JSON.stringify({ hashes: requested }),
+      notifyErrors: false,
+    });
+    const refreshedAt = Date.now();
+    for (const hash of requested) {
+      const timer = reannounceTimer(hash);
+      const raw = data.reannounce_seconds?.[hash];
+      const seconds = raw === null || raw === undefined ? null : Number(raw);
+      const valid = Number.isFinite(seconds) && seconds >= 0;
+      const previousRemaining = timer.trackerDueAt
+        ? Math.max(0, (timer.trackerDueAt - refreshedAt) / 1000)
+        : null;
+      if (valid) {
+        const trackerAnnounced = timer.lastFetchedAt > 0
+          && timer.suggestedSeconds !== null
+          && previousRemaining !== null
+          && seconds > previousRemaining + 3;
+        if (trackerAnnounced) {
+          timer.cooldownStartedAt = refreshedAt;
+          timer.cooldownUntil = Math.max(timer.cooldownUntil, refreshedAt + REANNOUNCE_COOLDOWN_MS);
+        }
+        if (timer.stale || previousRemaining === null || trackerAnnounced) {
+          timer.trackerDurationSeconds = seconds;
+        }
+        timer.suggestedSeconds = seconds;
+        timer.trackerDueAt = refreshedAt + seconds * 1000;
+      } else {
+        timer.suggestedSeconds = null;
+        timer.trackerDueAt = 0;
+        timer.trackerDurationSeconds = 0;
+      }
+      timer.lastFetchedAt = refreshedAt;
+      timer.stale = false;
+      timer.loading = false;
+    }
+  } catch (_error) {
+    const failedAt = Date.now();
+    for (const hash of requested) {
+      const timer = reannounceTimer(hash);
+      timer.suggestedSeconds = null;
+      timer.trackerDueAt = 0;
+      timer.trackerDurationSeconds = 0;
+      timer.lastFetchedAt = failedAt;
+      timer.stale = false;
+      timer.loading = false;
+    }
+  }
+  updateReannounceButtons();
+}
+
+export function updateReannounceButtons() {
+  const now = Date.now();
+  document.querySelectorAll(".reannounce-task").forEach(button => {
+    const timer = reannounceTimer(button.dataset.hash);
+    const cooling = timer.pending || timer.cooldownUntil > now;
+    button.disabled = cooling;
+    button.classList.toggle("cooling", cooling);
+    const wrapper = button.closest(".reannounce-control");
+    if (wrapper) wrapper.title = cooling ? REANNOUNCE_COOLDOWN_WARNING : "";
+    const label = button.querySelector(".reannounce-task-label");
+    if (label) {
+      const countdown = timer.suggestedSeconds === null || timer.stale
+        ? "—"
+        : formatReannounceCountdown((timer.trackerDueAt - now) / 1000);
+      label.textContent = `Reannounce (${countdown})`;
+    }
+    button.style.setProperty("--reannounce-progress", `${reannounceProgress(timer, now)}%`);
+  });
+}
+
 export function replacementMeta(task) {
   if (!task.replacement_status) return "";
   const statuses = {
@@ -63,24 +195,29 @@ export function taskRow(task, table = "brush") {
     const stateLabel = table === "brush"
       ? `${stateEmojis[task.state] || "🔹"} ${plainStateLabel}`
       : plainStateLabel;
+    const peerStats = state.taskPeerStats.get(String(task.hash || "").toLowerCase());
+    const peerCounts = peerStats
+      ? `${Math.max(0, Number(peerStats.seeders) || 0)}/${Math.max(0, Number(peerStats.peers) || 0)}`
+      : "—/—";
+    const peerMeta = `<span class="task-peer-count" title="做种人数 / 下载人数"> (${peerCounts})</span>`;
     const score = isMagic ? task.local_a ?? task.magic_a_estimate : task.score;
     const scoreTitle = isMagic ? "按本地公式估算的单任务 A 贡献" : "与保种清理判定同一套算法，可据此设置最低收益分";
     const trafficCells = table === "brush"
-      ? `<td class="task-traffic"><strong>${escapeHtml(formatSpeed(task.upspeed))}</strong><small>${escapeHtml(formatBytes(task.uploaded))}</small></td>
-      <td class="task-traffic"><strong>${escapeHtml(formatSpeed(task.dlspeed))}</strong><small>${escapeHtml(formatBytes(task.downloaded))}</small></td>`
-      : `<td>${escapeHtml(formatSpeed(task.upspeed))}</td>
-      <td>${escapeHtml(formatSpeed(task.dlspeed))}</td>
+      ? `<td class="task-traffic"><strong><span class="speed-arrow up" aria-hidden="true">↑</span>${escapeHtml(formatSpeed(task.upspeed))}</strong><small>${escapeHtml(formatBytes(task.uploaded))}</small></td>
+      <td class="task-traffic"><strong><span class="speed-arrow down" aria-hidden="true">↓</span>${escapeHtml(formatSpeed(task.dlspeed))}</strong><small>${escapeHtml(formatBytes(task.downloaded))}</small></td>`
+      : `<td><span class="speed-arrow up" aria-hidden="true">↑</span>${escapeHtml(formatSpeed(task.upspeed))}</td>
+      <td><span class="speed-arrow down" aria-hidden="true">↓</span>${escapeHtml(formatSpeed(task.dlspeed))}</td>
       <td>${escapeHtml(formatBytes(task.uploaded))}</td>
       <td>${escapeHtml(formatBytes(task.downloaded))}</td>`;
     const selectionCell = table === "brush"
       ? `<td><input class="table-checkbox brush-task-select" type="checkbox" data-hash="${hash}" aria-label="选择任务 ${escapeHtml(task.name)}" ${state.selectedBrushHashes.has(String(task.hash).toLowerCase()) ? "checked" : ""}></td>`
       : "";
     const reannounceButton = table === "brush"
-      ? `<button class="button secondary small reannounce-task" data-hash="${hash}">Reannounce</button>`
+      ? reannounceButtonMarkup(task)
       : "";
     const progressCells = table === "brush"
-      ? `<td class="task-progress"><span class="task-progress-label">${progress.toFixed(1)}% <span class="task-progress-state">(${escapeHtml(stateLabel)})</span></span><div class="progress" role="progressbar" aria-label="任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}" aria-valuetext="${progress.toFixed(1)}%，${escapeHtml(plainStateLabel)}"><span style="width:${progress}%"></span></div></td>`
-      : `<td>${escapeHtml(stateLabel)}</td><td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>`;
+      ? `<td class="task-progress"><span class="task-progress-label">${progress.toFixed(1)}% <span class="task-progress-state">(${escapeHtml(stateLabel)})</span>${peerMeta}</span><div class="progress" role="progressbar" aria-label="任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}" aria-valuetext="${progress.toFixed(1)}%，${escapeHtml(plainStateLabel)}，做种/下载 ${escapeHtml(peerCounts)}"><span style="width:${progress}%"></span></div></td>`
+      : `<td>${escapeHtml(stateLabel)}${peerMeta}</td><td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>`;
     return `<tr>
       ${selectionCell}
       <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}</div><div class="task-meta">${hash}</div>${replacementMeta(task)}</td>
@@ -121,7 +258,10 @@ export function renderTaskGroup(bodySelector, items, sortState, table = "brush")
     return;
   }
   body.innerHTML = visible.map((task) => taskRow(task, table)).join("");
-  if (table === "brush") updateBrushTaskSelectionUi(visible);
+  if (table === "brush") {
+    updateBrushTaskSelectionUi(visible);
+    refreshReannounceSuggestions(visible);
+  }
 }
 
 export function updateBrushTaskSelectionUi(visible = null) {
@@ -145,6 +285,12 @@ export function renderTasks(data) {
   state.taskItems.brush = data.brush_items || [];
   state.taskItems.magic = data.magic_items || [];
   state.taskItems.other = data.other_items || [];
+  const currentHashes = new Set(
+    Object.values(state.taskItems).flat().map((task) => String(task.hash || "").toLowerCase()),
+  );
+  for (const hash of state.taskPeerStats.keys()) {
+    if (!currentHashes.has(hash)) state.taskPeerStats.delete(hash);
+  }
   const activeBrushHashes = new Set(state.taskItems.brush.map((task) => String(task.hash || "").toLowerCase()));
   state.selectedBrushHashes = new Set([...state.selectedBrushHashes].filter((hash) => activeBrushHashes.has(hash)));
   $("#brush-task-count").textContent = `共 ${data.brush_total ?? state.taskItems.brush.length} 个`;
@@ -173,6 +319,8 @@ export function renderTasks(data) {
   renderTaskGroup("#magic-tasks-body", state.taskItems.magic, state.taskSort.magic, "magic");
   renderTaskGroup("#other-tasks-body", state.taskItems.other, state.taskSort.other, "other");
   renderQbitStatus(data.qbit_status);
+  const activeTable = document.querySelector("[data-task-tab][aria-selected=\"true\"]")?.dataset.taskTab || "brush";
+  void refreshTaskPeerStats(activeTable, { force: true });
   if ($("#brush-candidate-dialog").open || $("#brush-candidate-dialog").hasAttribute("open")) {
     renderCycleReport($("#brush-cycle-report"), state.brushCycleReport, {
       liveTasks: Object.values(state.taskItems).flat(), liveTasksAt: state.tasksReadAt,
@@ -242,10 +390,60 @@ export async function loadQbitFreeSpace() {
   }
 }
 
-export function refreshTaskGroup(table) {
+function getVisibleTasks(table) {
+  const ordered = TaskSort.sortTasks(state.taskItems[table] || [], state.taskSort[table]);
+  if (table !== "brush") return ordered;
+  const start = (state.brushTaskPage - 1) * state.brushTaskPageSize;
+  return ordered.slice(start, start + state.brushTaskPageSize);
+}
+
+async function refreshTaskPeerStats(table, { force = false } = {}) {
+  const activeTable = document.querySelector("[data-task-tab][aria-selected=\"true\"]")?.dataset.taskTab || "brush";
+  if (table !== activeTable) return;
+  const hashes = [...new Set(getVisibleTasks(table)
+    .map((task) => String(task.hash || "").toLowerCase())
+    .filter(Boolean))];
+  const requested = hashes.filter((hash) => (
+    !state.taskPeerStatsLoading.has(hash)
+    && (force || !state.taskPeerStats.has(hash))
+  ));
+  if (!requested.length) return;
+  requested.forEach((hash) => state.taskPeerStatsLoading.add(hash));
+  for (let offset = 0; offset < requested.length; offset += 100) {
+    const batch = requested.slice(offset, offset + 100);
+    try {
+      const data = await requestJson("/api/tasks/peer-stats", {
+        method: "POST",
+        body: JSON.stringify({ hashes: batch }),
+        notifyErrors: false,
+      });
+      const updatedAt = Date.now();
+      for (const [hash, stats] of Object.entries(data.peer_stats || {})) {
+        state.taskPeerStats.set(String(hash).toLowerCase(), {
+          seeders: stats.seeders,
+          peers: stats.peers,
+          updatedAt,
+        });
+      }
+    } catch (_error) {
+      // Counts stay as the last known values; revisit or refresh the page to retry.
+    } finally {
+      batch.forEach((hash) => state.taskPeerStatsLoading.delete(hash));
+    }
+  }
+  const stillActiveTable = document.querySelector("[data-task-tab][aria-selected=\"true\"]")?.dataset.taskTab || "brush";
+  if (table === stillActiveTable) {
+    const group = TASK_GROUPS.find((item) => item.table === table);
+    if (group) renderTaskGroup(group.bodySelector, state.taskItems[table], state.taskSort[table], table);
+  }
+}
+
+export function refreshTaskGroup(table, { forcePeerStats = false } = {}) {
   const group = TASK_GROUPS.find((item) => item.table === table);
   if (!group) return;
   renderTaskGroup(group.bodySelector, state.taskItems[table], state.taskSort[table], table);
+  const activeTable = document.querySelector("[data-task-tab][aria-selected=\"true\"]")?.dataset.taskTab || "brush";
+  if (table === activeTable) void refreshTaskPeerStats(table, { force: forcePeerStats });
 }
 
 export async function loadTasks({ refreshMTeam = false } = {}) {
@@ -276,15 +474,35 @@ export async function loadTasks({ refreshMTeam = false } = {}) {
 
 export async function reannounceTasks(hashes, button = null) {
   if (!hashes.length) return;
-  const originalText = button?.textContent;
-  if (button) {
+  const selectedHashes = [...new Set(hashes.map(hash => String(hash || "").toLowerCase()).filter(Boolean))];
+  if (!selectedHashes.length) return;
+  const now = Date.now();
+  const stillCooling = selectedHashes.some(hash => {
+    const timer = reannounceTimer(hash);
+    return timer.pending || timer.cooldownUntil > now;
+  });
+  if (stillCooling) {
+    showToast("所选任务的 reannounce 仍在冷却中，请等待至少 30 秒。");
+    return;
+  }
+  const originalText = button?.id === "brush-reannounce-selected" ? button.textContent : "";
+  selectedHashes.forEach(hash => {
+    const timer = reannounceTimer(hash);
+    timer.pending = true;
+    timer.cooldownStartedAt = now;
+    timer.cooldownUntil = now + REANNOUNCE_COOLDOWN_MS;
+    timer.stale = true;
+    timer.loading = false;
+  });
+  updateReannounceButtons();
+  if (button?.id === "brush-reannounce-selected") {
     button.disabled = true;
     button.textContent = "请求中…";
   }
   try {
     const result = await requestJson("/api/tasks/reannounce", {
       method: "POST",
-      body: JSON.stringify({ hashes }),
+      body: JSON.stringify({ hashes: selectedHashes }),
     });
     state.selectedBrushHashes.clear();
     showToast(result.message || "已发送 reannounce 请求");
@@ -292,11 +510,13 @@ export async function reannounceTasks(hashes, button = null) {
   } catch (error) {
     notifyErrorToast(error);
   } finally {
-    if (button) {
+    selectedHashes.forEach(hash => {
+      reannounceTimer(hash).pending = false;
+    });
+    updateReannounceButtons();
+    if (button?.id === "brush-reannounce-selected") {
       button.textContent = originalText || "重新汇报 tracker";
-      button.disabled = button.id === "brush-reannounce-selected"
-        ? state.selectedBrushHashes.size === 0
-        : false;
+      button.disabled = state.selectedBrushHashes.size === 0;
     }
   }
 }

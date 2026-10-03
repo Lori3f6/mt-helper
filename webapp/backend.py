@@ -24,8 +24,9 @@ from .errors import WebAppError
 from .formatting import format_bytes, format_discount
 from .formatting import make_torrent_name as make_torrent_name
 from .formatting import to_int as to_int
+from .history_retention import HistoryRetentionService
 from .magic import MagicService
-from .notifications import BarkNotifier
+from .notifications import BARK_NOTIFICATION_RULES, BarkNotifier, send_bark_rule_notification
 from .reannounce import ReannounceService
 from .seedbox import SeedboxGuard
 from .settings import SettingsStore
@@ -49,6 +50,23 @@ from .storage.messages import MessageStore
 from .storage.reannounce import ReannounceStateStore
 from .tasks import TaskService
 
+RSS_CACHE_POLICY_SETTINGS = frozenset(
+    {
+        "brush_rss_cache_enabled",
+        "brush_rss_cache_free_status_enabled",
+        "brush_rss_cache_download_ratio_enabled",
+        "brush_rss_cache_free_time_enabled",
+        "brush_rss_cache_size_enabled",
+        "brush_rss_cache_publish_time_enabled",
+        "brush_candidate_reject_cache_minutes",
+        "brush_seed_publish_before_hours",
+        "brush_downloaders_to_seeders_ratio",
+        "brush_min_torrent_size_gb",
+        "brush_max_torrent_size_gb",
+        "common_free_remaining_hours",
+    }
+)
+
 
 class WebBackend:
     """Composition root and compatibility facade for HTTP and local commands."""
@@ -66,6 +84,9 @@ class WebBackend:
             self.settings,
             message_store=self.message_store,
             state=MagicStateStore(database=self.database),
+        )
+        self.history_retention = HistoryRetentionService(
+            self.settings, self.brush.state, self.magic.state
         )
         self.reannounce = ReannounceService(
             self.settings, ReannounceStateStore(self.database), self.message_store, self._bt_client
@@ -106,8 +127,10 @@ class WebBackend:
         self.magic.start()
         self.reannounce.start()
         self.account.start()
+        self.history_retention.start()
 
     def stop(self) -> None:
+        self.history_retention.stop()
         self.account.stop()
         self.brush.stop()
         self.magic.stop()
@@ -124,6 +147,11 @@ class WebBackend:
             changed = {key: value for key, value in values.items() if previous.get(key) != value}
             if not changed:
                 return result
+            if changed.keys() & RSS_CACHE_POLICY_SETTINGS:
+                if values.get("brush_rss_cache_enabled", True):
+                    self.brush.state.clear_filter_rejections()
+                else:
+                    self.brush.state.clear_all_rss_rejections()
             self.account.settings_changed(values, changed)
             if "brush_enabled" in changed:
                 self.brush.apply_enabled(
@@ -143,6 +171,8 @@ class WebBackend:
                 self.magic.wake()
             if any(key.startswith(("common_auto_reannounce_", "qbit_")) for key in changed):
                 self.reannounce.wake()
+            if "common_log_retention_days" in changed:
+                self.history_retention.wake()
             return result
 
     def setting_secret(self, name: str) -> dict[str, str]:
@@ -292,6 +322,19 @@ class WebBackend:
 
     def test_service(self, service: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         values = self.settings.resolve_request(payload)
+        if service.startswith("bark-"):
+            rule_name = service.removeprefix("bark-")
+            rule = BARK_NOTIFICATION_RULES.get(rule_name)
+            if rule is None:
+                raise WebAppError("未知的 Bark 推送规则", 404)
+            send_bark_rule_notification(
+                send_bark_notification,
+                values,
+                rule_name,
+                f"{rule['label']}测试",
+                rule["test_body"],
+            )
+            return {"message": f"{rule['label']}测试推送已发送"}
         if service == "bark":
             send_bark_notification(
                 values,
@@ -321,6 +364,12 @@ class WebBackend:
 
     def reannounce_tasks(self, hashes: list[Any]) -> dict[str, Any]:
         return self.tasks.reannounce_tasks(hashes)
+
+    def reannounce_info(self, hashes: list[Any]) -> dict[str, Any]:
+        return self.tasks.reannounce_info(hashes)
+
+    def task_peer_stats(self, hashes: list[Any]) -> dict[str, dict[str, int]]:
+        return self.tasks.task_peer_stats(hashes)
 
     def list_tasks(
         self, page: int = 1, page_size: int = 20, group: str | None = None

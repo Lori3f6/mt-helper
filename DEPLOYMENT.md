@@ -1,6 +1,6 @@
-# 部署 0.4.0
+# 部署 0.5.0
 
-0.4.0 当前位于 `anchey-dev`，对 `main` 的 PR 仍为 draft。以下命令安装开发分支中的新版，不假定已有 GitHub Release 附件。
+0.5.0 开发版本位于 `anchey-dev-v0.5.0`。以下命令安装此分支，不假定已有 GitHub Release 附件。
 
 新版仍使用 `start_web.sh`，一个进程同时提供网页与后台调度。刷流、刷魔和自动 reannounce 在网页中启停，无需旧的刷流 Shell 循环。
 
@@ -9,7 +9,7 @@
 需要标准 Python 3.11+（含 SSL、SQLite）和可写项目目录。源码克隆需要 Git，使用 tar 包时无需 Git。首次初始化需要访问 Python 包索引；缺少系统 venv/ensurepip 时还需访问 `bootstrap.pypa.io`。服务运行时需要能访问 M-Team 和 qBittorrent Web UI。
 
 ```sh
-git clone --branch anchey-dev --single-branch https://github.com/Lori3f6/mt-helper.git
+git clone --branch anchey-dev-v0.5.0 --single-branch https://github.com/Lori3f6/mt-helper.git
 cd mt-helper
 ./start_web.sh --port 8765
 ```
@@ -43,7 +43,7 @@ PIP_INDEX_URL=https://pypi.org/simple ./start_web.sh
 
 ## 2. 从旧版升级
 
-先停止原服务及旧 cron/systemd 刷流循环。0.4.0 的进程锁不能阻止已启动的旧版本进程继续工作。仅关闭网页中的刷流开关不会停止整个服务。
+先停止原服务及旧 cron/systemd 刷流循环。新版进程锁不能阻止已启动的旧版本进程继续工作。仅关闭网页中的刷流开关不会停止整个服务。
 
 ### 已有 Git 工作目录
 
@@ -51,8 +51,9 @@ PIP_INDEX_URL=https://pypi.org/simple ./start_web.sh
 
 ```sh
 cp -a data "data_backup_$(date +%Y%m%d_%H%M%S)"
-git switch anchey-dev
-git pull --ff-only origin anchey-dev
+git fetch origin anchey-dev-v0.5.0
+git switch anchey-dev-v0.5.0
+git pull --ff-only origin anchey-dev-v0.5.0
 ```
 
 更新后直接启动，脚本会检查已有环境并补齐新版依赖：
@@ -87,12 +88,12 @@ WEB_SETTINGS_PATH=/absolute/path/to/old/data/web_settings.json ./start_web.sh --
 ./build_web_release.sh
 ```
 
-产物为 `dist/mt-helper-web-0.4.0.tar.gz` 及同名 `.sha256`。把两个文件复制到服务器同一目录，在该目录执行：
+产物为 `dist/mt-helper-web-0.5.0.tar.gz` 及同名 `.sha256`。把两个文件复制到服务器同一目录，在该目录执行：
 
 ```sh
-sha256sum -c mt-helper-web-0.4.0.tar.gz.sha256
-tar -xzf mt-helper-web-0.4.0.tar.gz
-cd mt-helper-web-0.4.0
+sha256sum -c mt-helper-web-0.5.0.tar.gz.sha256
+tar -xzf mt-helper-web-0.5.0.tar.gz
+cd mt-helper-web-0.5.0
 ./start_web.sh --port 8765
 ```
 

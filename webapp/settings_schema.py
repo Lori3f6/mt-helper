@@ -20,6 +20,15 @@ DEFAULT_BRUSH_DATABASE_PATH = DEFAULT_DATA_PATH / "brush_state.sqlite3"
 ACCOUNT_CACHE_INTERVAL_SECONDS = 60
 ACCOUNT_INFO_RETRY_COUNT = 3
 ACCOUNT_INFO_RETRY_DELAY_SECONDS = 1
+BARK_NOTIFICATION_LEVELS = frozenset({"critical", "timeSensitive", "active", "passive"})
+BARK_NOTIFICATION_LEVEL_SETTINGS = frozenset(
+    {
+        "bark_seedbox_level",
+        "bark_account_info_failure_level",
+        "bark_brush_failure_level",
+        "bark_download_complete_level",
+    }
+)
 
 
 def resolve_database_path(settings_path: Path | str | None = None) -> Path:
@@ -59,6 +68,12 @@ BOOLEAN_SETTINGS = frozenset(
         "brush_incomplete_timeout_same_as_free_time",
         "brush_delete_unfinished_not_free",
         "brush_check_tracker_status",
+        "brush_rss_cache_enabled",
+        "brush_rss_cache_free_status_enabled",
+        "brush_rss_cache_download_ratio_enabled",
+        "brush_rss_cache_free_time_enabled",
+        "brush_rss_cache_size_enabled",
+        "brush_rss_cache_publish_time_enabled",
         "brush_rss_cache_reset_daily",
         "brush_rss_cache_reset_on_start",
     }
@@ -195,9 +210,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "bark_enabled": False,
     "bark_api_key": os.environ.get("BARK_API_KEY", ""),
     "bark_seedbox_enabled": False,
+    "bark_seedbox_level": "timeSensitive",
     "bark_account_info_failure_enabled": False,
+    "bark_account_info_failure_level": "active",
     "bark_brush_failure_enabled": False,
+    "bark_brush_failure_level": "active",
     "bark_download_complete_enabled": False,
+    "bark_download_complete_level": "passive",
     "web_host": os.environ.get("WEB_HOST", "0.0.0.0"),
     "web_allowed_subnets": os.environ.get("WEB_ALLOWED_SUBNETS", ""),
     "qbit_url": os.environ.get("QBIT_URL", default_qbit_url()),
@@ -218,6 +237,28 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "brush_candidate_reject_cache_minutes": int(
         os.environ.get("WEB_BRUSH_CANDIDATE_REJECT_CACHE_MINUTES", "480")
     ),
+    "brush_rss_cache_enabled": os.environ.get("WEB_BRUSH_RSS_CACHE_ENABLED", "true").lower()
+    != "false",
+    "brush_rss_cache_free_status_enabled": os.environ.get(
+        "WEB_BRUSH_RSS_CACHE_FREE_STATUS", "true"
+    ).lower()
+    != "false",
+    "brush_rss_cache_download_ratio_enabled": os.environ.get(
+        "WEB_BRUSH_RSS_CACHE_DOWNLOAD_RATIO", "false"
+    ).lower()
+    == "true",
+    "brush_rss_cache_free_time_enabled": os.environ.get(
+        "WEB_BRUSH_RSS_CACHE_FREE_TIME", "true"
+    ).lower()
+    != "false",
+    "brush_rss_cache_size_enabled": os.environ.get(
+        "WEB_BRUSH_RSS_CACHE_SIZE", "true"
+    ).lower()
+    != "false",
+    "brush_rss_cache_publish_time_enabled": os.environ.get(
+        "WEB_BRUSH_RSS_CACHE_PUBLISH_TIME", "false"
+    ).lower()
+    == "true",
     "brush_rss_cache_reset_daily": os.environ.get("WEB_BRUSH_RSS_CACHE_RESET_DAILY", "true").lower()
     != "false",
     "brush_rss_cache_reset_on_start": os.environ.get(

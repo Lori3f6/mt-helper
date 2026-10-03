@@ -13,7 +13,10 @@ export const CONNECTION_SETTING_FIELDS = [
 
 export const BRUSH_SETTING_FIELDS = [
   "brush_enabled", "brush_interval_seconds", "brush_category", "brush_tags",
-  "brush_candidate_reject_cache_minutes", "brush_rss_cache_reset_daily", "brush_rss_cache_reset_on_start",
+  "brush_candidate_reject_cache_minutes", "brush_rss_cache_enabled",
+  "brush_rss_cache_free_status_enabled", "brush_rss_cache_download_ratio_enabled",
+  "brush_rss_cache_free_time_enabled", "brush_rss_cache_size_enabled",
+  "brush_rss_cache_publish_time_enabled", "brush_rss_cache_reset_daily", "brush_rss_cache_reset_on_start",
   "brush_check_tracker_status",
   "brush_min_torrent_size_gb", "brush_max_torrent_size_gb",
   "brush_seed_publish_before_hours",
@@ -31,7 +34,8 @@ export const COMMON_SETTING_FIELDS = [
   "common_auto_reannounce_peer_growth_percent", "common_auto_reannounce_max_attempts",
   "seedbox_auto_pause_tasks",
   "bark_enabled", "bark_api_key", "bark_seedbox_enabled", "bark_account_info_failure_enabled",
-  "bark_brush_failure_enabled", "bark_download_complete_enabled",
+  "bark_seedbox_level", "bark_account_info_failure_level", "bark_brush_failure_enabled",
+  "bark_brush_failure_level", "bark_download_complete_enabled", "bark_download_complete_level",
   "common_qbit_healthy_empty_confirmations", "common_api_delay_min_seconds", "common_api_delay_max_seconds",
   "common_free_remaining_hours", "common_incomplete_timeout_hours",
   "common_incomplete_timeout_same_as_free_time", "common_delete_unfinished_not_free",
@@ -221,7 +225,33 @@ export function validateSettings(values) {
       return `${label}的最小值不能大于最大值`;
     }
   }
-  if (values.web_host !== undefined && !values.web_host.trim()) return "请填写网页监听地址";
+  if (values.web_host !== undefined) {
+    const host = values.web_host.trim();
+    if (!host) return "请填写网页监听地址";
+    if (/^[0-9.]+$/.test(host)) {
+      const octets = host.split(".");
+      const validIPv4 = octets.length === 4 && octets.every((octet) => {
+        const value = Number(octet);
+        return octet.length > 0 && !(octet.length > 1 && octet.startsWith("0"))
+          && Number.isInteger(value) && value >= 0 && value <= 255;
+      });
+      if (!validIPv4) return "IPv4 监听地址请填写完整地址，例如 192.168.1.10";
+    } else if (host.includes(":")) {
+      try {
+        new URL(`http://[${host}]/`);
+      } catch {
+        return "IPv6 监听地址格式无效，请填写有效的 IPv6 地址";
+      }
+    } else {
+      const hostname = host.endsWith(".") ? host.slice(0, -1) : host;
+      const labels = hostname.split(".");
+      const validHostname = hostname.length <= 253 && labels.every((label) => (
+        label.length > 0 && label.length <= 63
+        && /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label)
+      ));
+      if (!validHostname) return "网页监听地址格式无效，请填写 IP 地址或有效的主机名";
+    }
+  }
   return "";
 }
 
@@ -229,7 +259,9 @@ export async function testService(service) {
   const resultId = service === "rss" ? "test-rss" : `test-${service}`;
   setTestResult(resultId, "测试中…");
   try {
-    const formId = service === "bark" ? "common-settings-form" : "connection-settings-form";
+    const formId = service === "bark" || service.startsWith("bark-")
+      ? "common-settings-form"
+      : "connection-settings-form";
     const data = await requestJson(`/api/test/${service}`, {
       method: "POST",
       body: JSON.stringify(readSettingsForm(formId)),

@@ -10,7 +10,7 @@ import { notifyErrorToast, showErrorToast } from "./modules/messages.js";
 import { loadSettings } from "./modules/settings.js";
 import { appAccessGranted, state } from "./modules/state.js";
 import { connectStatusEvents, disconnectStatusEvents } from "./modules/streams.js";
-import { loadQbitFreeSpace, loadTasks } from "./modules/tasks.js";
+import { loadQbitFreeSpace, loadTasks, updateReannounceButtons } from "./modules/tasks.js";
 import { bindThemeToggle } from "./modules/theme.js";
 
 export async function ensureAppStarted() {
@@ -18,6 +18,7 @@ export async function ensureAppStarted() {
   state.auth.booted = true;
   connectStatusEvents();
   window.setInterval(renderBrushCountdown, 1000);
+  window.setInterval(updateReannounceButtons, 1000);
   try {
     await loadSettings();
   } catch (error) {

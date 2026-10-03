@@ -250,6 +250,18 @@ class BrushCycle:
         )
         ratio_limit = float(values.get("brush_downloaders_to_seeders_ratio", 1.0))
         rejection_cache_minutes = int(values.get("brush_candidate_reject_cache_minutes", 480) or 0)
+        rejection_cache_enabled = bool(values.get("brush_rss_cache_enabled", True))
+        cache_condition_settings = {
+            "free_status": "brush_rss_cache_free_status_enabled",
+            "download_ratio": "brush_rss_cache_download_ratio_enabled",
+            "free_time": "brush_rss_cache_free_time_enabled",
+            "size": "brush_rss_cache_size_enabled",
+            "publish_time": "brush_rss_cache_publish_time_enabled",
+        }
+        cache_conditions = {
+            key: bool(values.get(setting, key in {"free_status", "free_time", "size"}))
+            for key, setting in cache_condition_settings.items()
+        }
         category = str(values.get("brush_category", "刷流")).strip() or "刷流"
         tags = str(values.get("brush_tags", "刷流")).strip()
         save_path = str(
@@ -263,6 +275,21 @@ class BrushCycle:
         failed_seeds: list[dict[str, str]] = []
         average_wait_seconds = max(0.0, (delay_min + delay_max) / 2)
         completed_indices: set[int] = set()
+
+        def cache_candidate_rejection(
+            torrent_id: str, reasons: list[tuple[str, str]]
+        ) -> None:
+            selected = [
+                reason
+                for condition, reason in reasons
+                if rejection_cache_enabled and cache_conditions.get(condition, False)
+            ]
+            if selected:
+                self.state.cache_rejection(
+                    torrent_id, "、".join(selected), rejection_cache_minutes
+                )
+            else:
+                self.state.cache_rejection(torrent_id, "", 0)
 
         def set_candidate_progress(
             item_index: int,
@@ -375,7 +402,9 @@ class BrushCycle:
                     item_index, rss_name, f"不符合：仍在冷却期（删除后 {cooldown_hours:g} 小时）"
                 )
                 continue
-            cached_reason = self.state.cached_rejection(torrent_id)
+            cached_reason = (
+                self.state.cached_rejection(torrent_id) if rejection_cache_enabled else None
+            )
             if cached_reason:
                 set_candidate_progress(
                     item_index, rss_name, f"不符合：{cached_reason}", cached=True
@@ -404,7 +433,7 @@ class BrushCycle:
                     f"发布时间超出限制（已发布 {age_hours:.2f} 小时"
                     f" > {publish_before / 3600:g} 小时）"
                 )
-                self.state.cache_rejection(torrent_id, reason, rejection_cache_minutes)
+                cache_candidate_rejection(torrent_id, [("publish_time", reason)])
                 set_candidate_progress(item_index, rss_name, f"不符合：{reason}")
                 continue
             rss_size = int(item.get("size", -1) or -1)
@@ -412,7 +441,7 @@ class BrushCycle:
                 reason = BrushPolicy._candidate_size_reason(
                     rss_size, min_size_bytes, max_size_bytes
                 )
-                self.state.cache_rejection(torrent_id, reason, rejection_cache_minutes)
+                cache_candidate_rejection(torrent_id, [("size", reason)])
                 set_candidate_progress(item_index, rss_name, f"不符合：{reason}")
                 continue
             space_reason = BrushPolicy._space_rejection_reason(
@@ -474,35 +503,48 @@ class BrushCycle:
             seeders = int(status.get("seeders", details.get("seeders", 0)) or 0)
             leechers = int(status.get("leechers", details.get("leechers", 0)) or 0)
             reasons: list[str] = []
+            cacheable_reasons: list[tuple[str, str]] = []
             size_reason = BrushPolicy._candidate_size_reason(size, min_size_bytes, max_size_bytes)
             if size_reason:
                 reasons.append(size_reason)
+                if size > 0:
+                    cacheable_reasons.append(("size", size_reason))
             if discount not in FREE_DISCOUNTS:
                 reasons.append("非免费")
+                cacheable_reasons.append(("free_status", "非免费"))
             free_end = parse_datetime(status.get("discountEndTime"))
             if free_end and free_end <= now:
-                reasons.append(
+                free_time_reason = (
                     f"免费期已结束（{free_end.astimezone(SHANGHAI_TIMEZONE):%m-%d %H:%M} GMT+8）"
                 )
+                reasons.append(free_time_reason)
+                cacheable_reasons.append(("free_time", free_time_reason))
             elif free_end and (free_end - now).total_seconds() < free_time_hours * 3600:
                 remaining_hours = max(0, (free_end - now).total_seconds() / 3600)
-                reasons.append(
+                free_time_reason = (
                     f"剩余免费时间不足（{remaining_hours:.2f} 小时 < {free_time_hours:g} 小时）"
                 )
+                reasons.append(free_time_reason)
+                cacheable_reasons.append(("free_time", free_time_reason))
             swarm_reason = f"{seeders} 做种 / {leechers} 下载"
             if seeders > 0:
-                ratio = leechers / seeders
+                # With no downloaders the download-to-seeder ratio is unbounded,
+                # so it must pass the minimum ratio check instead of being cached.
+                ratio = float("inf") if leechers == 0 else leechers / seeders
                 if ratio < ratio_limit:
-                    reasons.append(
+                    ratio_reason = (
                         f"下载比例不足（{swarm_reason}；下载/做种 {ratio:.3f} < {ratio_limit:g}）"
                     )
-                swarm_reason += f"，下载/做种 {ratio:.3f}（要求 ≥ {ratio_limit:g}）"
+                    reasons.append(ratio_reason)
+                    cacheable_reasons.append(("download_ratio", ratio_reason))
+                ratio_display = "∞" if leechers == 0 else f"{ratio:.3f}"
+                swarm_reason += f"，下载/做种 {ratio_display}（要求 ≥ {ratio_limit:g}）"
             else:
                 swarm_reason += "，零做种免检下载比例"
 
             if reasons:
                 reason_text = "、".join(reasons)
-                self.state.cache_rejection(torrent_id, reason_text, rejection_cache_minutes)
+                cache_candidate_rejection(torrent_id, cacheable_reasons)
                 set_candidate_progress(
                     item_index,
                     name,
