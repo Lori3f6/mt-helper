@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,18 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding='utf-8').splitlines():
     assert importlib.metadata.version(match[1]) == match[2], match[1]
 import webauthn
 """
+
+
+BROWSER_PROBE = """
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True)
+    page = browser.new_page()
+    page.set_content('<title>bootstrap</title>')
+    assert page.title() == 'bootstrap'
+    browser.close()
+"""
+
 
 
 class BootstrapError(Exception):
@@ -233,18 +246,96 @@ def prepare_environment() -> Path:
     return python
 
 
+def enable_browser_libraries(directory: Path) -> None:
+    if sys.platform != "linux" or not directory.is_dir():
+        return
+    paths = sorted({str(path.parent) for path in directory.rglob("*.so*")
+                    if path.is_file()})
+    if not paths:
+        return
+    existing = os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep)
+    os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(dict.fromkeys(paths + [p for p in existing if p]))
+
+
+def prepare_user_browser_libraries(python: Path, directory: Path) -> None:
+    if not shutil.which("apt-get") or not shutil.which("dpkg-deb"):
+        raise BootstrapError(
+            "Chromium 缺少系统依赖。请管理员运行 .venv/bin/python -m playwright install-deps chromium；"
+            "无 sudo 自动补齐目前仅支持 Debian/Ubuntu。"
+        )
+    result = run([str(python), "-I", "-m", "playwright", "install-deps", "--dry-run", "chromium"], quiet=True)
+    # Playwright reports the distro-specific missing package names. Only accept
+    # package lines, never execute the diagnostic output as a shell command.
+    packages = [line.strip() for line in (result.stdout or "").splitlines()
+                if line.startswith("  ") and re.fullmatch(r"[a-z0-9][a-z0-9+.-]*", line.strip())]
+    if not packages:
+        raise BootstrapError("无法确定 Chromium 缺少的依赖，请管理员运行 playwright install-deps chromium")
+    announce("没有免密 sudo，下载 Chromium 依赖到项目缓存（不修改系统）…")
+    directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="browser-packages-", dir=CACHE) as temporary:
+        result = subprocess.run(
+            ["apt-get", "download", *packages], cwd=temporary, env=child_environment(), check=False,
+        )
+        if result.returncode:
+            raise BootstrapError("浏览器系统依赖下载失败，请检查 apt 软件源或由管理员安装依赖")
+        archives = sorted(Path(temporary).glob("*.deb"))
+        if not archives:
+            raise BootstrapError("未下载到浏览器依赖包")
+        for archive in archives:
+            if run(["dpkg-deb", "--extract", str(archive), str(directory)]).returncode:
+                raise BootstrapError("浏览器依赖包解压失败")
+    enable_browser_libraries(directory)
+
+
+def prepare_browser(python: Path) -> None:
+    libraries = CACHE / "browser-system"
+    enable_browser_libraries(libraries)
+    if probe(python, "-c", BROWSER_PROBE):
+        announce("无头 Chromium 已就绪，跳过依赖安装")
+        return
+    # Install also repairs a partially missing browser cache; intact downloads
+    # are reused by Playwright before diagnosing system libraries.
+    announce("安装或补齐 Playwright Chromium…")
+    if run([str(python), "-I", "-m", "playwright", "install", "chromium"]).returncode:
+        raise BootstrapError("Chromium 安装失败，请检查网络或 PLAYWRIGHT_DOWNLOAD_HOST")
+    if probe(python, "-c", BROWSER_PROBE):
+        announce("无头 Chromium 已就绪")
+        return
+    if sys.platform == "linux":
+        privileged = os.geteuid() == 0
+        sudo = shutil.which("sudo")
+        if not privileged and sudo:
+            privileged = run([sudo, "-n", "true"], quiet=True).returncode == 0
+        if privileged:
+            announce("安装 Chromium 系统依赖…")
+            command = [str(python), "-I", "-m", "playwright", "install-deps", "chromium"]
+            if os.geteuid() != 0:
+                command = [sudo, "-n", *command]
+            if run(command).returncode:
+                raise BootstrapError("Chromium 系统依赖安装失败，请检查软件源")
+        else:
+            prepare_user_browser_libraries(python, libraries)
+    result = run([str(python), "-I", "-c", BROWSER_PROBE], quiet=True)
+    if result.returncode:
+        raise BootstrapError("无头 Chromium 启动校验失败：\n" + (result.stdout or "")[-3000:])
+    announce("无头 Chromium 和系统依赖已就绪")
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
-        description="自动准备 .venv 与依赖，并启动网页服务。首次运行需要联网。",
+        description="自动准备 .venv、Python 依赖与无头 Chromium，并启动网页服务。首次运行需要联网。",
         epilog="服务参数直接透传，例如 --host 127.0.0.1 --port 8765。需要 Python 3.11+。",
         allow_abbrev=False,
     )
-    parser.add_argument("--prepare-only", action="store_true", help="只初始化环境，不启动服务")
+    parser.add_argument("--prepare-only", action="store_true", help="只初始化 Python 与浏览器环境，不启动服务")
+    parser.add_argument("--skip-browser", action="store_true", help="跳过浏览器准备（仅用于不使用 NexusPHP/KamePT 的部署）")
     options, server_arguments = parser.parse_known_args(arguments)
     try:
         with setup_lock():
             python = prepare_environment()
+            if not options.skip_browser:
+                prepare_browser(python)
         if options.prepare_only:
             announce("初始化完成，可运行 ./start_web.sh 启动服务")
             return 0

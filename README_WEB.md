@@ -4,7 +4,7 @@
 
 ## 启动
 
-首次部署准备标准 Python 3.11+（含 SSL、SQLite）、可写项目目录和网络连接即可。启动脚本自动创建/修复 `.venv`、安装依赖，后续启动会复用已就绪的环境。新安装、旧版升级、Docker 和 systemd 的完整步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
+首次部署准备标准 Python 3.11+（含 SSL、SQLite）、可写项目目录和网络连接即可。启动脚本自动创建/修复 `.venv`、安装 Python 依赖及 Chromium，并验证无头浏览器可启动；后续启动会复用已就绪的环境。新安装、旧版升级、Docker 和 systemd 的完整步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
 
 Linux 或 macOS 在发布版目录执行：
 
@@ -12,7 +12,7 @@ Linux 或 macOS 在发布版目录执行：
 ./start_web.sh
 ```
 
-只准备环境使用 `./start_web.sh --prepare-only`。可用 `MT_HELPER_PYTHON` 指定 Python；缺少 venv/ensurepip 时会自动下载 PyPA virtualenv 引导包。
+只准备 Python 与浏览器环境使用 `./start_web.sh --prepare-only`。Linux 缺少浏览器共享库时，root / 免密 sudo 会补齐系统依赖；没有免密权限的 Debian/Ubuntu 会下载缺失包到 `.bootstrap-cache/browser-system`，启动时自动应用库路径，不修改系统。仅使用 M-Team / RSS 时可加 `--skip-browser` 跳过浏览器准备。可用 `MT_HELPER_PYTHON` 指定 Python；缺少 venv/ensurepip 时会自动下载 PyPA virtualenv 引导包。
 
 Windows 或没有 Bash 时手动安装依赖并启动：
 
@@ -49,7 +49,7 @@ Cookie 输入框旁可开启“自动刷新并保存 Cookie”：默认每 15 �
 
 所有站点均可设置 qBittorrent 分类和标签；新站点默认分类为“刷流”、标签为站点名称。已保存的标签保留，改名不会自动改变标签或历史任务归属。
 
-首次使用浏览器适配器前安装 Chromium（[官方安装说明](https://playwright.dev/python/docs/browsers)）：
+使用 `start_web.sh` 会自动准备 Chromium。手动安装或 Windows 部署可参考以下命令（[官方安装说明](https://playwright.dev/python/docs/browsers)）：
 
 ```bash
 # macOS / Linux：先通过 ./start_web.sh --prepare-only 安装项目依赖

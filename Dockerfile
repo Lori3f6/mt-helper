@@ -14,7 +14,6 @@ COPY start_web.sh VERSION README_WEB.md requirements-web.txt /app/
 # Ensure start script is executable and data directory exists
 RUN chmod +x /app/start_web.sh \
     && /app/start_web.sh --prepare-only \
-    && /app/.venv/bin/python -m playwright install --with-deps chromium \
     && mkdir -p /app/data
 
 VOLUME ["/app/data"]
