@@ -5,6 +5,7 @@ import { closeDialog, openDialog } from "./dialogs.js";
 import { $, setTestResult, showToast } from "./dom.js";
 import { errorText, notifyErrorToast } from "./messages.js";
 import { appAccessGranted, state } from "./state.js";
+import { bindAllowedSubnets, renderAllowedSubnets, validateAllowedSubnets } from "./subnets.js";
 import { loadTasks } from "./tasks.js";
 
 export const CONNECTION_SETTING_FIELDS = [
@@ -373,6 +374,7 @@ export function fillSettings(data) {
       else field.value = source[name] ?? "";
     }
   }
+  renderAllowedSubnets();
   if (magicForm) {
     const target = magicForm.elements.namedItem("magic_target_bonus");
     const output = $("#magic-target-output");
@@ -466,6 +468,7 @@ export function hideSecretField(input) {
 }
 
 export function bindSettingsAutoSave() {
+  bindAllowedSubnets();
   for (const id of SETTINGS_FORMS) {
     const form = $(`#${id}`);
     bindAutoSave(form, {
@@ -515,6 +518,7 @@ export function bindSettingsAutoSave() {
           else if (PERCENT_SETTING_FIELDS.has(name)) field.value = Number(data[name] ?? 0) * 100;
           else if (data[name] !== undefined) field.value = data[name];
         }
+        if (id === "connection-settings-form") renderAllowedSubnets();
         if (id === "common-settings-form") $("#bark-api-key-status").textContent = data.secret_status?.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
         syncIncompleteTimeoutField();
         if (id === "connection-settings-form" && Object.keys(submitted).some(key => key.startsWith("qbit_"))) {
@@ -539,6 +543,10 @@ export function bindSettingsAutoSave() {
 }
 
 export function validateSettings(values) {
+  if (values.web_allowed_subnets !== undefined) {
+    const invalidSubnet = validateAllowedSubnets();
+    if (invalidSubnet) return invalidSubnet;
+  }
   for (const [low, high, label] of [
     ["common_api_delay_min_seconds", "common_api_delay_max_seconds", "API 请求间隔"],
     ["common_auto_reannounce_interval_min_seconds", "common_auto_reannounce_interval_max_seconds", "reannounce 间隔"],

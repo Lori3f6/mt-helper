@@ -439,9 +439,21 @@
         </div>
         <div class="notice settings-autosave-banner" role="note">修改后，请点击“确认保存”应用设置</div>
         <fieldset>
-          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址须为有效的 IPv4/IPv6 地址或主机名，例如 0.0.0.0 或 localhost；点击“确认保存”后应用，需重启生效。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
+          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址决定服务绑定在哪个网卡，修改后需重启；允许网段决定哪些来源可以连接，保存后立即生效。</span></span></legend>
           <label>监听地址<input name="web_host" type="text" form="connection-settings-form" placeholder="0.0.0.0"></label>
-          <label>允许访问网段（CIDR）<input name="web_allowed_subnets" type="text" form="connection-settings-form"></label>
+          <div class="allowed-subnets" id="allowed-subnets">
+            <label class="check"><input id="limit-web-subnets" type="checkbox"> 仅允许指定 IP 网段访问</label>
+            <p class="field-help">关闭时不限制访问来源；默认网页端口为 8765，直接打开 Tailscale IP 时需要加上端口。</p>
+            <input name="web_allowed_subnets" type="hidden" form="connection-settings-form">
+            <div id="allowed-subnet-editor" hidden>
+              <div id="allowed-subnet-list" class="allowed-subnet-list" aria-label="允许访问的 IP 网段"></div>
+              <div class="allowed-subnet-actions">
+                <button id="add-allowed-subnet" class="button secondary small" type="button">添加网段</button>
+                <button id="add-tailscale-subnets" class="button secondary small" type="button">添加 Tailscale 网段</button>
+              </div>
+              <p class="field-help">每行一个 IPv4 或 IPv6 CIDR；未列出的局域网也会被拒绝。Tailscale 预设包含整个地址段及本机回环地址，以便 Tailscale Serve 转发。</p>
+            </div>
+          </div>
           <div class="auth-security-block">
             <form id="auth-settings-form" class="settings-form auth-security-form">
               <fieldset>

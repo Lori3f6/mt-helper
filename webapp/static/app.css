@@ -639,6 +639,12 @@ body:has(.view:not([hidden]) .settings-form) .message-center { bottom: 108px; }
 .auth-login-card form { display: grid; gap: 13px; margin-top: 18px; }
 .auth-login-card label, .settings-form label, .auth-passkey-panel label { display: grid; gap: 5px; }
 .auth-login-card input, .settings-form input { width: 100%; }
+.allowed-subnets { display: grid; gap: 10px; margin-top: 14px; }
+.allowed-subnet-list { display: grid; gap: 8px; }
+.allowed-subnet-row, .allowed-subnet-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.allowed-subnet-row input { flex: 1; min-width: min(100%, 220px); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.allowed-subnet-row button { flex: none; }
+.allowed-subnet-actions { margin-top: 10px; }
 .auth-login-error { min-height: 22px; margin-top: 8px; color: var(--danger); white-space: pre-wrap; }
 .one-time-secret { display: flex; gap: 8px; align-items: end; margin-top: 12px; }
 .one-time-secret[hidden] { display: none; }
