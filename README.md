@@ -72,6 +72,17 @@ Docker 容器使用主机网络，服务默认端口为 8765。容器连接 qBit
 
 端口可通过 <code>WEB_PORT</code> 或启动参数 <code>--port</code> 指定；监听地址可通过 <code>--host</code> 指定。页面保存的监听地址在重启服务后生效。启用访问限制时，可在网页服务设置中填写 IPv4/IPv6 子网范围。
 
+### 通过 Tailscale 访问
+
+网页服务默认使用 8765 端口，所以可从 tailnet 访问 `http://<本机 Tailscale IP>:8765/`。若希望直接打开 `http://<本机 Tailscale IP>/`，在运行网页服务的设备上配置 Tailscale Serve，将 tailnet 内的 80 端口转发到本机服务：
+
+```sh
+sudo tailscale serve --bg --http=80 http://127.0.0.1:8765
+tailscale serve status
+```
+
+这不会占用已有的 HTTPS 443 转发。连接设置中的“仅允许指定 IP 网段访问”可逐条添加 CIDR；“添加 Tailscale 网段”会加入 `100.64.0.0/10`、`fd7a:115c:a1e0::/48` 和本机回环地址。使用 Serve 时，网页服务看到的转发来源是本机回环地址，因此必须同时保留回环网段。未启用网段限制时，网页服务不会按来源 IP 拦截请求。Tailnet 的访问权限仍由 Tailscale 策略控制。
+
 ## 安全
 
 服务默认监听所有网络接口，且网页登录验证默认关闭。只应在可信的本机或受控网络中直接访问；需要从其他设备访问时，请启用网页登录验证并限制子网。通过公网访问时，应使用 HTTPS 反向代理并限制网络入口。通行密钥要求 HTTPS 或 localhost 安全上下文。
