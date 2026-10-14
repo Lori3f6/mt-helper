@@ -326,6 +326,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
                 if not isinstance(item, dict):
                     continue
                 status = item.get("status") if isinstance(item.get("status"), dict) else {}
+                candidate = self.normalize_torrent(str(item.get("id", "")), item)
                 category_id = str(item.get("category", ""))
                 items.append(
                     {
@@ -335,13 +336,11 @@ class MTeamsDriver(SiteDriver, MagicDriver):
                         "size": item.get("size", 0),
                         "category": MTEAM_CATEGORY_DATA.get(category_id, f"分类ID:{category_id}"),
                         "category_id": category_id,
-                        "discount": status.get("discount") or item.get("discount") or "",
+                        "discount": candidate.discount,
                         "seeders": status.get("seeders", item.get("seeders", 0)),
                         "leechers": status.get("leechers", item.get("leechers", 0)),
                         "created_at": item.get("createdDate") or item.get("publishDate") or "",
-                        "discount_end_at": status.get("discountEndTime")
-                        or item.get("discountEndTime")
-                        or "",
+                        "discount_end_at": candidate.discount_end_at,
                         "raw": item,
                     }
                 )
@@ -580,8 +579,8 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         from ..brushing.rss import parse_datetime
 
         status = details.get("status") if isinstance(details.get("status"), dict) else {}
-        discount = str(status.get("discount") or details.get("discount") or "").upper()
-        multipliers = DISCOUNT_MULTIPLIERS.get(discount, (None, None))
+        reported_discount = str(status.get("discount") or details.get("discount") or "").upper()
+        reported_multipliers = DISCOUNT_MULTIPLIERS.get(reported_discount, (None, None))
         def number(key):
             raw = status.get(key, details.get(key))
             if raw is None or raw == "":
@@ -590,10 +589,37 @@ class MTeamsDriver(SiteDriver, MagicDriver):
                 return max(0, int(raw))
             except (TypeError, ValueError):
                 return None
-        end = str(status.get("discountEndTime") or details.get("discountEndTime") or "")
-        # Only an explicit permanence flag is unlimited; an absent end is unknown.
-        permanent = status.get("discountUnlimited") is True or status.get("discountPermanent") is True
-        expiry = "expires_at" if parse_datetime(end) else "unlimited" if permanent else "unknown"
+        reported_end = status.get("discountEndTime", details.get("discountEndTime"))
+        discount_end = parse_datetime(reported_end)
+        # M-Team's level-1 topping grants free download independently of the
+        # ordinary discount. Its deadline is reported as toppingEndTime, while
+        # discountEndTime may be null even for a time-limited free torrent.
+        topping_free = str(status.get("toppingLevel") or "") == "1"
+        topping_end = parse_datetime(status.get("toppingEndTime")) if topping_free else None
+        reported_free = reported_multipliers[0] == 0
+        discount = (
+            "_2X_FREE" if reported_multipliers[1] == 2 else "FREE"
+        ) if topping_free else reported_discount
+        multipliers = DISCOUNT_MULTIPLIERS.get(discount, reported_multipliers)
+        free_deadlines = [
+            end for end in (discount_end if reported_free else None, topping_end) if end
+        ]
+        if free_deadlines:
+            end = max(free_deadlines).isoformat()
+            expiry = "expires_at"
+        elif reported_free and reported_end is None and not topping_free and (
+            "discountEndTime" in status or "discountEndTime" in details
+        ) and status.get("promotionRule") is None and status.get("mallSingleFree") is None:
+            # An explicit null for an ordinary free discount has no deadline.
+            end, expiry = "", "unlimited"
+        elif reported_free and (
+            status.get("discountUnlimited") is True or status.get("discountPermanent") is True
+        ):
+            end, expiry = "", "unlimited"
+        elif discount_end and not topping_free:
+            end, expiry = discount_end.isoformat(), "expires_at"
+        else:
+            end, expiry = str(reported_end or ""), "unknown"
         return TorrentCandidate(
             torrent_id=str(torrent_id), name=str(details.get("smallDescr") or details.get("name") or "未知名称"),
             size_bytes=number("size"), discount=discount,
