@@ -10,10 +10,11 @@ from ..drivers import QBitClient
 from ..errors import WebAppError
 from ..settings_schema import is_qbit_configured
 from ..storage.brush import TRACKER_UNREGISTERED_REASON
-from .constants import EFFICIENCY_MIN_SAMPLE_TASKS, EVICT_REASON_PREFIX, SCORE_REASON_PREFIX
+from .constants import EFFICIENCY_MIN_SAMPLE_TASKS, EVICT_REASON_PREFIX
 from .deletion_report import deletion_snapshot
 from .policy import BrushPolicy
 from .runtime import BrushRuntime
+from .rss import parse_datetime
 
 
 class BrushRetention:
@@ -107,10 +108,6 @@ class BrushRetention:
             scores[torrent_hash] = score
             self.state.record_metric(task, record, score)
 
-        # 低分淘汰单独限流：swarm 数据来自 tracker announce，通常 30-60 分钟才刷新一次，
-        # 每个 tick 只删少量可以避免拿一份滞后的数据在一轮里清空一批任务。
-        score_delete_limit = max(0, int(values.get("brush_max_score_deletes_per_cycle", 0) or 0))
-        score_deleted = 0
         deleted = 0
         retention_total = len(tracked_rows)
         self.runtime._set_progress(60, f"检查保种条件（{retention_total} 个任务）", "retention")
@@ -142,11 +139,6 @@ class BrushRetention:
                 )
             if not reason:
                 continue
-            is_score_delete = reason.startswith(SCORE_REASON_PREFIX)
-            if is_score_delete:
-                if score_delete_limit > 0 and score_deleted >= score_delete_limit:
-                    continue
-                score_deleted += 1
             self.runtime._check_stopped()
             delete_files = reason != "Tracker 报告 Not registered"
             snapshot = deletion_snapshot(
@@ -178,20 +170,12 @@ class BrushRetention:
                 ),
                 task_snapshot=snapshot,
             )
-            # 两种自动删除都要写冷却，否则同一个种子下一轮会被 RSS 重新收录进来，
-            # 形成「加进来-分太低-删掉-再加进来」的空转。
+            # 自动删除后写冷却，避免下一轮 RSS 立即重新添加。
             if reason.startswith("stallDL "):
                 self.state.record_deletion_cooldown(
                     str(record.get("mteam_id", "")),
                     BrushPolicy._stall_dl_cooldown_hours(values),
                     "stallDL",
-                    now,
-                )
-            elif is_score_delete:
-                self.state.record_deletion_cooldown(
-                    str(record.get("mteam_id", "")),
-                    BrushPolicy._stall_dl_cooldown_hours(values),
-                    "score",
                     now,
                 )
             elif reason == TRACKER_UNREGISTERED_REASON and values.get(
@@ -206,6 +190,29 @@ class BrushRetention:
             self.state.remove_hash(str(task.get("hash", "")))
             deleted += 1
 
+        # 独立保种线程也执行空间回收；否则刷流因空间不足停下来后无法自行恢复。
+        tasks = qbit.tasks()
+        brush_hashes = set(tracked_hashes)
+        provider = self.runtime.global_hash_provider
+        all_hashes = (
+            {str(value).lower() for value in provider(tasks)} | brush_hashes
+            if provider else brush_hashes
+        )
+        brush_size = sum(
+            BrushPolicy._task_size_bytes(task) for task in tasks
+            if str(task.get("hash", "")).lower() in brush_hashes
+        )
+        global_size = sum(
+            BrushPolicy._task_size_bytes(task) for task in tasks
+            if str(task.get("hash", "")).lower() in all_hashes
+        )
+        available = qbit.free_space() - sum(BrushPolicy._task_pending_bytes(task) for task in tasks)
+        if BrushPolicy._over_space_budget(brush_size, available, values, global_size=global_size):
+            evicted, _ = self._evict_for_space(
+                qbit, tasks, brush_hashes, tracked_rows, brush_size, available, values,
+                global_size=global_size,
+            )
+            deleted += evicted
         return {"deleted": deleted, "message": f"保种检查完成，删除 {deleted} 个刷流任务"}
 
     def _evict_for_space(
@@ -217,54 +224,113 @@ class BrushRetention:
         brush_size: int,
         available: int,
         values: dict[str, Any],
+        *,
+        global_size: int | None = None,
     ) -> tuple[int, int]:
-        """空间超出上限时，按收益分从低到高淘汰已完成的任务，直到回到线上。
+        """空间不足时逐个删除最早加入的已完成刷流任务，每次重新读取 qBittorrent。"""
+        # 刷流和保种线程都可能触发清理。串行化并在锁内重读，避免用旧快照
+        # 重复删除同一任务或在空间已恢复后继续删除。
+        with self.runtime._reconcile_lock:
+            tasks = qbit.tasks()
+            tracked_rows = {
+                str(row.get("qbit_hash", "")).lower(): row
+                for row in self.state.rows() if row.get("qbit_hash")
+            }
+            brush_hashes = set(tracked_rows)
+            brush_size = sum(
+                BrushPolicy._task_size_bytes(task) for task in tasks
+                if str(task.get("hash", "")).lower() in brush_hashes
+            )
+            provider = self.runtime.global_hash_provider
+            all_hashes = (
+                {str(value).lower() for value in provider(tasks)} | brush_hashes
+                if provider else brush_hashes
+            )
+            global_size = sum(
+                BrushPolicy._task_size_bytes(task) for task in tasks
+                if str(task.get("hash", "")).lower() in all_hashes
+            )
+            available = qbit.free_space() - sum(
+                BrushPolicy._task_pending_bytes(task) for task in tasks
+            )
+            return self._evict_for_space_inner(
+                qbit, tasks, brush_hashes, tracked_rows, brush_size, available, values,
+                global_size=global_size,
+            )
 
-        只挑已完成、且已经过了最小保种时间的任务：未完成的还在下载，删掉等于白费
-        已经下载的部分，那种情况交给超时和 stallDL 那几条规则处理。每轮有数量上限
-        （沿用 `brush_max_score_deletes_per_cycle`），避免一次删掉一大批。
-
-        返回（删除数量，腾出的字节数）。调用方据此同时更新刷流占用和可用空间：这两项
-        一个减一个增，都是删掉的那些任务的大小。
-        """
-        min_seeding_hours = int(values.get("brush_retention_min_seeding_hours", 0) or 0)
-        per_cycle_limit = max(0, int(values.get("brush_max_score_deletes_per_cycle", 0) or 0))
+    def _evict_for_space_inner(
+        self,
+        qbit: QBitClient,
+        tasks: list[dict[str, Any]],
+        brush_hashes: set[str],
+        tracked_rows: dict[str, dict[str, Any]],
+        brush_size: int,
+        available: int,
+        values: dict[str, Any],
+        *,
+        global_size: int | None = None,
+    ) -> tuple[int, int]:
         now = time.time()
-        candidates: list[tuple[float, dict[str, Any]]] = []
+        candidates: list[dict[str, Any]] = []
         for task in tasks:
             torrent_hash = str(task.get("hash", "")).lower()
-            if torrent_hash not in brush_hashes:
+            if torrent_hash not in brush_hashes or torrent_hash not in tracked_rows:
                 continue
             if float(task.get("progress", 0) or 0) < 1:
                 continue
-            if (
-                min_seeding_hours > 0
-                and BrushPolicy._seeding_seconds(task, now) < min_seeding_hours * 3600
-            ):
-                continue
-            score = tracked_rows.get(torrent_hash, {}).get("score")
-            if score is None:
-                # 没有分数说明还判断不了（实测历史不足、或样本太少），不按分数淘汰它
-                continue
-            candidates.append((float(score), task))
-        candidates.sort(key=lambda item: item[0])
+            candidates.append(task)
+
+        def added_at(task: dict[str, Any]) -> float:
+            torrent_hash = str(task.get("hash", "")).lower()
+            try:
+                timestamp = float(task.get("added_on") or 0)
+            except (TypeError, ValueError, OverflowError):
+                timestamp = 0
+            if timestamp > 0:
+                return timestamp
+            recorded = parse_datetime(tracked_rows[torrent_hash].get("added_at"))
+            return recorded.timestamp() if recorded else float("inf")
+
+        candidates.sort(key=added_at)
 
         deleted = 0
         freed = 0
-        for score, task in candidates:
+        for task in candidates:
             self.runtime._check_stopped()
-            if not BrushPolicy._over_space_budget(brush_size - freed, available + freed, values):
-                break
-            if per_cycle_limit > 0 and deleted >= per_cycle_limit:
+            if not BrushPolicy._over_space_budget(
+                brush_size - freed, available, values,
+                global_size=None if global_size is None else global_size - freed,
+            ):
                 break
             torrent_hash = str(task.get("hash", ""))
             record = tracked_rows.get(torrent_hash.lower(), {})
-            size = int(task.get("size") or 0)
-            reason = f"{EVICT_REASON_PREFIX}(收益分 {score:.1f})"
+            size = BrushPolicy._task_size_bytes(task)
+            reason = f"{EVICT_REASON_PREFIX}(空间不足，优先清理最早加入的任务)"
             snapshot = deletion_snapshot(
-                task, record, observed_unix=now, delete_files=True, score=score
+                task, record, observed_unix=now, delete_files=True,
             )
             qbit.delete(torrent_hash, delete_files=True)
+            # 删除和文件释放可能异步完成。每次都重新读取实际剩余空间；
+            # 至多等待 10 秒，再用最新值决定是否继续清理。
+            previous_available = available
+            minimum_free = int(float(values.get("common_min_free_space_gb", 0) or 0) * 1024**3)
+            needs_disk_recovery = available < minimum_free
+            removed = False
+            for _ in range(20):
+                self.runtime._check_stopped()
+                remaining_tasks = qbit.tasks()
+                removed = not any(
+                    str(item.get("hash", "")).lower() == torrent_hash.lower()
+                    for item in remaining_tasks
+                )
+                available = qbit.free_space() - sum(
+                    BrushPolicy._task_pending_bytes(item) for item in remaining_tasks
+                )
+                if removed and (not needs_disk_recovery or available > previous_available):
+                    break
+                time.sleep(0.5)
+            if not removed:
+                break
             self.state.record_log_event(
                 "deleted",
                 source="磁盘超限",
@@ -275,7 +341,7 @@ class BrushRetention:
                 size_bytes=size,
                 discount=str(record.get("discount", "")),
                 reason=reason,
-                message="磁盘占用超过保留空间，按收益分淘汰",
+                message="空间不足，已删除最早加入的已完成刷流任务",
                 task_snapshot=snapshot,
             )
             # 和另外两种自动删除一样写冷却，否则下一轮 RSS 又会把它加回来。

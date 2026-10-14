@@ -658,15 +658,7 @@
         </fieldset>
 
         <fieldset>
-          <legend>保种条件 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">只检查已完成且达到最小保种时间的任务。收益分按最近一小时上传量与体积计算，再和有产出任务的中位效率比较；样本不足时不打分。</span></span></legend>
-          <div class="grid two">
-            <label><span class="label-with-help">下载人数/做种人数低于 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 可关闭此条件。</span></span></span><input name="brush_retention_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="0"></label>
-            <label><span class="label-with-help">最近一小时上传增量低于（MB） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 可关闭此条件。</span></span></span><input name="brush_retention_upload_mb_per_hour" type="number" min="0" step="any" value="0"></label>
-            <label><span class="label-with-help">最小保种时间（小时） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 表示任务完成后立即检查。</span></span></span><input name="brush_retention_min_seeding_hours" type="number" min="0" step="1" value="0"></label>
-            <label><span class="label-with-help">最低收益分 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 可关闭低收益清理。</span></span></span><input name="brush_score_min" type="number" min="0" step="1" value="0"></label>
-            <label><span class="label-with-help">收益分低于阈值持续（分钟） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">满足持续时间后才会删除；填 0 表示立即。</span></span></span><input name="brush_score_min_minutes" type="number" min="0" step="1" value="30"></label>
-            <label><span class="label-with-help">每轮最多按低分删除 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 表示不限；默认每轮最多删除 5 个。</span></span></span><input name="brush_max_score_deletes_per_cycle" type="number" min="0" step="1" value="5"></label>
-          </div>
+          <legend>保种清理 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">空间不足时，从最早加入的已完成刷流任务开始逐个删除；每次都重新读取 qBittorrent 的剩余空间，够用即停止。空间下限在通用设置中调整。</span></span></legend>
           <label class="check"><input name="brush_check_tracker_status" type="checkbox"> 检查 tracker 状态 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">Tracker 报告 Not registered 时自动删除对应任务。</span></span></label>
 
           <div class="test-line"><span id="brush-settings-status" class="test-result"></span></div>

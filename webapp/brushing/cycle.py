@@ -208,24 +208,31 @@ class BrushCycle:
             BrushPolicy._task_size_bytes(task)
             for task in tasks if str(task.get("hash", "")).lower() in all_brush_hashes
         )
-        evicted, freed = 0, 0
+        evicted = 0
         if (self.runtime.site_policy.supports_retention
                 and BrushPolicy._over_space_budget(
                     brush_size, available, values, global_size=global_size
                 )):
-            # 超支了就先按收益分淘汰一批低产出的任务腾空间，再决定这一轮能不能加。
-            evicted, freed = self.retention._evict_for_space(
-                qbit, tasks, brush_hashes, tracked_rows, brush_size, available, values
+            # 按加入时间逐个回收已完成任务，每删一个就重新核实可用空间。
+            evicted, _ = self.retention._evict_for_space(
+                qbit, tasks, brush_hashes, tracked_rows, brush_size, available, values,
+                global_size=global_size,
             )
-            brush_size -= freed
-            global_size -= freed
             # Deletion can be asynchronous; only the downloader confirms reclaimed bytes.
             tasks = qbit.tasks()
             current_free = qbit.free_space()
             pending_bytes = sum(BrushPolicy._task_pending_bytes(task) for task in tasks)
             available = current_free - pending_bytes
+            brush_size = sum(
+                BrushPolicy._task_size_bytes(task) for task in tasks
+                if str(task.get("hash", "")).lower() in brush_hashes_lower
+            )
+            global_size = sum(
+                BrushPolicy._task_size_bytes(task) for task in tasks
+                if str(task.get("hash", "")).lower() in all_brush_hashes
+            )
         if BrushPolicy._over_space_budget(brush_size, available, values, global_size=global_size):
-            suffix = f"；已按收益分淘汰 {evicted} 个任务" if evicted else ""
+            suffix = f"；已按加入时间清理 {evicted} 个任务" if evicted else ""
             return {
                 "added": 0,
                 "message": (

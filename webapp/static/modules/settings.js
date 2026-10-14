@@ -34,9 +34,6 @@ export const BRUSH_SETTING_FIELDS = [
   "brush_seed_publish_before_hours",
   "brush_downloaders_to_seeders_ratio",
   "brush_max_space_gb", "brush_max_unfinished_downloads",
-  "brush_retention_downloaders_to_seeders_ratio", "brush_retention_upload_mb_per_hour",
-  "brush_retention_min_seeding_hours", "brush_score_min", "brush_score_min_minutes",
-  "brush_max_score_deletes_per_cycle",
 ];
 
 export const COMMON_SETTING_FIELDS = [
