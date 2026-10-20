@@ -97,7 +97,7 @@ class HeadlessBrowser:
             await self._release()
             raise OperationCancelled()
         try:
-            self._browser = await self._playwright.chromium.launch(headless=True)
+            self._browser = await self._playwright.chromium.launch(headless=True, proxy={"server": "http://192.168.31.203:7890"})
             if self._closing.is_set():
                 await self._release()
                 raise OperationCancelled()
