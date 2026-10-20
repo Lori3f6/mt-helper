@@ -83,10 +83,15 @@ def _add_site_message_imports(connection):
     )
 
 
+def _add_brush_protection(connection):
+    ensure_columns(connection, "brush_torrents", (("protected", "INTEGER NOT NULL DEFAULT 0"),))
+
+
 MIGRATIONS = (
     (_initial_schema, "adopt brush, magic and notification schemas"),
     (_add_site_identity, "identify the original M-Team site instance"),
     (_add_site_message_imports, "merge site brush notifications centrally"),
+    (_add_brush_protection, "persist manual brush retention protection"),
 )
 
 

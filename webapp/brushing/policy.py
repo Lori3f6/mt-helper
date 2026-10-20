@@ -125,33 +125,7 @@ class BrushPolicy:
         now: float,
         site_policy: SitePolicy = MTEAM_SITE,
     ) -> str:
-        progress = float(task.get("progress", 0) or 0)
-        if progress < 1 and bool(
-            values.get(
-                "common_delete_unfinished_not_free",
-                values.get("brush_delete_unfinished_not_free", True),
-            )
-        ):
-            reason = cls._not_free_reason(record, now, site_policy)
-            if reason:
-                return reason
-        timeout_hours = cls._incomplete_timeout_hours(values)
-        if progress < 1 and timeout_hours > 0:
-            age_seconds = cls._task_age_seconds(task, record, now)
-            if age_seconds >= timeout_hours * 3600:
-                return f"未完成时间 {age_seconds / 3600:.1f} 小时达到上限 {timeout_hours} 小时"
-
-        stall_minutes = int(
-            values.get(
-                "common_stall_dl_timeout_minutes",
-                values.get("brush_retention_stall_dl_minutes", 0),
-            )
-            or 0
-        )
-        stalled_seconds = cls._stalled_seconds(history)
-        if stall_minutes > 0 and stalled_seconds >= stall_minutes * 60:
-            return f"stallDL 已持续 {stalled_seconds / 60:.1f} 分钟，达到上限 {stall_minutes} 分钟"
-
+        # Legacy deletion settings no longer apply to brushing.
         return ""
 
     @staticmethod
@@ -274,6 +248,11 @@ class BrushPolicy:
         if delta < 0:
             return None
         return delta / (elapsed / 3600)
+
+    @staticmethod
+    def _needs_space_recovery(available: int, values: dict[str, Any]) -> bool:
+        minimum = max(0, int(float(values.get("common_min_free_space_gb", 0) or 0) * 1024**3))
+        return available <= minimum
 
     @staticmethod
     def _over_space_budget(

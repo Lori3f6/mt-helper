@@ -234,6 +234,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                     )
                 )
                 return
+            if parsed.path == "/api/tasks/protection":
+                self._send_json(self.backend.protect_brush_tasks(payload.get("hashes"), payload.get("protected")))
+                return
             if parsed.path == "/api/tasks/reannounce":
                 hashes = payload.get("hashes")
                 self._send_json(self.backend.reannounce_tasks(hashes))

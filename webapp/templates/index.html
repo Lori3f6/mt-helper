@@ -131,6 +131,7 @@
               </header>
               <div class="brush-task-selection">
                 <span id="brush-task-selection-count" class="task-meta">已选 0 项</span>
+                <button type="button" class="button secondary small" id="brush-protect-selected" disabled>保留所选</button>
                 <button class="button secondary small" id="brush-reannounce-selected" type="button" disabled>重新汇报 tracker</button>
               </div>
               <div class="table-wrap">
@@ -604,19 +605,7 @@
         </fieldset>
 
         <fieldset>
-          <legend>未完成任务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">时间值为 0 时关闭检查；日志保留时间为 0 时不自动清除。启用“超时与免费时间相同”后使用免费剩余时间。</span></span></legend>
-          <div class="grid two">
-            <label>免费剩余时间（小时）<input name="common_free_remaining_hours" type="number" min="0" step="1" value="8"></label>
-            <label>未完成任务超时（小时）<input name="common_incomplete_timeout_hours" type="number" min="0" step="1" value="8"></label>
-            <label>stallDL 连续时间（分钟）<input name="common_stall_dl_timeout_minutes" type="number" min="0" step="1" value="0"></label>
-            <label>stallDL 删除后冷却（小时）<input name="common_stall_dl_cooldown_hours" type="number" min="0" step="1" value="8"></label>
-          </div>
-          <label class="check"><input name="common_incomplete_timeout_same_as_free_time" type="checkbox" checked> 未完成任务超时与免费剩余时间相同</label>
-          <label class="check"><input name="common_delete_unfinished_not_free" type="checkbox" checked> 未完成且失去免费优惠时删除</label>
-        </fieldset>
-
-        <fieldset>
-          <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">空间上限按刷流任务总大小计算；0 表示不限，通用设置的磁盘下限仍生效。</span></span></legend>
+          <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">容量上限仅限制新增；保留任务不计入。达到容量上限不会删除已有任务。0 表示不限。</span></span></legend>
           <div class="grid two">
             <label class="check"><input name="brush_enabled" type="checkbox"> 启用后台刷流</label>
             <label>运行间隔（秒）<input name="brush_interval_seconds" type="number" min="30" step="1" value="120"></label>
@@ -636,6 +625,7 @@
           <div class="grid two">
             <label>最小种子大小（GB）<input name="brush_min_torrent_size_gb" type="number" min="0" step="any" value="0.1"></label>
             <label>最大种子大小（GB）<input name="brush_max_torrent_size_gb" type="number" min="0" step="any" value="150"></label>
+            <label>免费剩余时间（小时）<input name="common_free_remaining_hours" type="number" min="0" step="1" value="8"></label>
             <label>发布时间范围（小时）<input name="brush_seed_publish_before_hours" type="number" min="1" step="1" value="24"></label>
             <label><span class="label-with-help">下载者/做种者最低比例 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">下载人数 ÷ 做种人数不得低于此值；做种人数为 0 时跳过比例检查。</span></span></span><input name="brush_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="1"></label>
             <label>刷流未完成任务数上限<input name="brush_max_unfinished_downloads" type="number" min="0" step="1" value="500"></label>
@@ -658,8 +648,9 @@
         </fieldset>
 
         <fieldset>
-          <legend>保种清理 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">空间不足时，从最早加入的已完成刷流任务开始逐个删除；每次都重新读取 qBittorrent 的剩余空间，够用即停止。空间下限在通用设置中调整。</span></span></legend>
-          <label class="check"><input name="brush_check_tracker_status" type="checkbox"> 检查 tracker 状态 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">Tracker 报告 Not registered 时自动删除对应任务。</span></span></label>
+          <legend>长期保种</legend>
+          <p class="field-help">空间充足时一直保留。扣除所有任务待下载部分后，剩余空间达到通用设置的下限时，跨站点按添加时间从早到晚清理已完成任务；每删除一个检查一次，超过下限即停止。容量额度只限制新增，不触发删除。</p>
+          <p class="field-help">在任务列表点击“保留”，或在 qBittorrent 中改变任务分类，即可退出自动清理和刷流空间统计。保留状态持续生效；点击“恢复刷流管理”可重新纳入。保留文件的实际磁盘占用仍会影响物理剩余空间。</p>
 
           <div class="test-line"><span id="brush-settings-status" class="test-result"></span></div>
         </fieldset>
@@ -689,7 +680,6 @@
             <label data-nexusphp-setting hidden>页面超时（秒）<input name="nexusphp_timeout_seconds" type="number" min="5" max="120" value="30" disabled></label>
             <label data-nexusphp-setting hidden>请求间隔（秒）<input name="nexusphp_request_delay_seconds" type="number" min="0.1" max="3600" step="0.1" value="3" disabled></label>
             <label class="check"><input name="free_only" type="checkbox" checked> 只刷明确免费的种子</label>
-            <label class="check" data-nexusphp-setting hidden><input name="delete_unfinished_not_free" type="checkbox" checked disabled> 明确非免费或已知免费期结束时，删除未完成任务及文件</label>
             <label>最低剩余免费时间（小时，0 不限制期限）<input name="free_remaining_hours" type="number" min="0" max="720" value="0"></label>
             <label>最低下载 / 做种人数比例（0 不限制）<input name="downloaders_to_seeders_ratio" type="number" min="0" step="any" value="0"></label>
             <label>本站刷流空间上限（GB，0 不限制）<input name="max_space_gb" type="number" min="0" step="any" value="100"></label>
@@ -719,6 +709,7 @@
           </div>
           <p class="field-help">仅确认登录失效时发送 Cookie 通知；KamePT 全部考核指标明确通过时发送通过通知。同一 Cookie 或同一次考核只推送一次。</p>
         </fieldset>
+        <p class="field-help">空间充足时长期保种；剩余空间达到通用下限时，跨站点按添加时间清理已完成任务，每删除一个检查一次。在任务列表保留任务，或在 qBittorrent 中改变分类，可退出自动清理和刷流空间统计。</p>
         <div class="form-actions" data-autosave-feedback hidden>
           <span class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
           <button class="button primary" type="submit" data-settings-save>确认保存</button>

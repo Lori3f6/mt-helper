@@ -9,10 +9,10 @@ import { refreshMagic, renderMagicCandidatePage, toggleMagic } from "./magic.js"
 import { addManualMagic, closeManualPreview, submitManualMagic } from "./manual.js";
 import { closeMessageDetail, copyMessageStack, loadMessages, notifyErrorToast, openMessageDetail, setMessagePanelOpen, updateRelativeMessageTimes } from "./messages.js";
 import { bindPagination } from "./pagination.js";
-import { bindSettingsAutoSave, bindSiteSettingsUi, loadSettings, syncIncompleteTimeoutField, testService, toggleSecretField, updateBrushSpaceLimitHint } from "./settings.js";
+import { bindSettingsAutoSave, bindSiteSettingsUi, loadSettings, testService, toggleSecretField, updateBrushSpaceLimitHint } from "./settings.js";
 import { updateSortIndicators } from "./sorting.js";
 import { state } from "./state.js";
-import { deleteTask, loadQbitFreeSpace, loadTasks, reannounceTasks, refreshTaskGroup, selectBrushTaskSite, updateBrushTaskSelectionUi } from "./tasks.js";
+import { protectBrushTasks, deleteTask, loadQbitFreeSpace, loadTasks, reannounceTasks, refreshTaskGroup, selectBrushTaskSite, updateBrushTaskSelectionUi } from "./tasks.js";
 
 export function switchView(viewName) {
   state.currentView = viewName;
@@ -271,7 +271,7 @@ export function bindEvents() {
   $("#magic-settings-form").elements.namedItem("magic_target_bonus").addEventListener("input", (event) => {
     $("#magic-target-output").textContent = event.target.value;
   });
-  $("#brush-settings-form").elements.namedItem("common_incomplete_timeout_same_as_free_time").addEventListener("change", syncIncompleteTimeoutField);
+  $("#brush-protect-selected").addEventListener("click", () => protectBrushTasks([...state.selectedBrushHashes]));
   for (const name of ["common_brush_max_space_gb", "brush_max_space_gb"]) {
     const form = name.startsWith("common_") ? $("#common-settings-form") : $("#brush-settings-form");
     form.elements.namedItem(name).addEventListener("input", updateBrushSpaceLimitHint);
@@ -280,6 +280,8 @@ export function bindEvents() {
     button.addEventListener("click", () => testService(button.dataset.test));
   });
   ["#brush-tasks-body", "#magic-tasks-body", "#other-tasks-body"].forEach((selector) => $(selector).addEventListener("click", (event) => {
+    const protectButton = event.target.closest(".protect-task");
+    if (protectButton) protectBrushTasks([protectButton.dataset.hash], protectButton.dataset.protected === "true");
     const deleteButton = event.target.closest(".delete-task");
     const reannounceButton = event.target.closest(".reannounce-task");
     if (deleteButton) deleteTask(deleteButton);

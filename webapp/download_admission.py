@@ -253,7 +253,10 @@ class DownloadAdmission:
             shadow = next((item for item in entries if set(item.info_hashes).intersection(hashes)), None)
             if owner is None and shadow is not None:
                 owner = asdict(shadow)
-            if owner is None:
+            if owner is None or owner.get("protected") or (
+                owner.get("purpose", "brush") == "brush"
+                and str(task.get("category", owner.get("category", ""))) != str(owner.get("category", ""))
+            ):
                 continue
             size = max(_integer(task.get("size")), _integer(owner.get("size_bytes")),
                        shadow.size_bytes if shadow is not None else 0)

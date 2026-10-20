@@ -43,8 +43,10 @@ export function ensureBrushTaskSite() {
 export function brushTaskMetrics(tasks) {
   return tasks.reduce((metrics, task) => {
     const size = Math.max(0, Number(task.size) || 0);
-    metrics.size += size;
-    metrics.downloadedSize += size * Math.max(0, Math.min(1, (Number(task.progress) || 0) / 100));
+    if (!task.protected) {
+      metrics.size += size;
+      metrics.downloadedSize += size * Math.max(0, Math.min(1, (Number(task.progress) || 0) / 100));
+    }
     metrics.uploadSpeed += Math.max(0, Number(task.upspeed) || 0);
     metrics.downloadSpeed += Math.max(0, Number(task.dlspeed) || 0);
     return metrics;

@@ -12,6 +12,7 @@ from .sites import MTEAM_SITE
 from .errors import ApiError, TorrentAlreadyExists, WebAppError
 from .formatting import format_bytes, format_discount, make_torrent_name, to_int
 from .settings_schema import is_qbit_configured
+from .storage.brush import BRUSH_MANAGEMENT_LOCK
 from .task_snapshot import TaskSnapshot
 
 
@@ -179,14 +180,14 @@ class TaskService:
             }
         tasks, qbit_status = self.snapshot.get(values)
         self._on_qbit_connected(values)
-        # Read endpoints never reconcile or delete ownership records. Workers
-        # serialize those writes against additions and replacement operations.
+        # Detect external category changes without reconciling ownership records.
         brush_records = {}
         site_names = {
             site_id: site.get("name", site_id)
             for site_id, site in values.get("site_configs", {}).items()
         }
         for site_id, store in self._brush_states().items():
+            store.refresh_protection(tasks)
             for row in store.rows():
                 torrent_hash = str(row.get("qbit_hash", "")).lower()
                 if torrent_hash:
@@ -361,15 +362,33 @@ class TaskService:
             ),
         }
 
+    def protect_brush_tasks(self, hashes: list[Any], protected: bool) -> dict[str, Any]:
+        if not isinstance(hashes, list) or not hashes or len(hashes) > 1000 or not isinstance(protected, bool):
+            raise WebAppError("请选择 1 至 1000 个刷流任务，并指定保留状态")
+        selected = {str(value).strip().lower() for value in hashes}
+        with BRUSH_MANAGEMENT_LOCK:
+            client = self._bt_client()
+            client.test_connection()
+            tasks = {str(task.get("hash", "")).lower(): task for task in client.list_tasks()}
+            owners = {str(row.get("qbit_hash", "")).lower(): store
+                      for store in self._brush_states().values() for row in store.rows()}
+            if any(value not in tasks or value not in owners for value in selected):
+                raise WebAppError("部分刷流任务不存在，请刷新后重试", 404)
+            for value in selected:
+                owners[value].set_protected(value, protected, str(tasks[value].get("category", "")))
+        self.snapshot.invalidate()
+        return {"message": "已保留所选任务，退出自动清理和刷流空间统计" if protected else "已恢复所选任务的刷流管理"}
+
     def set_category(self, torrent_hash: str, category: str) -> dict[str, Any]:
         if not torrent_hash.strip():
             raise WebAppError("任务 hash 不能为空")
         client = self._bt_client()
         client.test_connection()
-        client.set_category(torrent_hash.strip(), category.strip())
+        with BRUSH_MANAGEMENT_LOCK:
+            client.set_category(torrent_hash.strip(), category.strip())
+            for store in self._brush_states().values():
+                store.update_category(torrent_hash.strip(), category.strip(), user_initiated=True)
         self.snapshot.invalidate()
-        for store in self._brush_states().values():
-            store.update_category(torrent_hash.strip(), category.strip())
         self.magic_state.update_category(torrent_hash.strip(), category.strip())
         self._record_info_message(
             source="任务管理",
@@ -421,6 +440,7 @@ class TaskService:
         result = {
             "hash": task.get("hash", ""),
             "is_brush": is_brush,
+            "protected": bool(stored.get("protected")) if is_brush else False,
             "is_magic": is_magic,
             "origin": "magic" if is_magic else "brush" if is_brush else "other",
             "site_id": stored.get("site_id", ""),

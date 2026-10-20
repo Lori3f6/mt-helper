@@ -169,9 +169,9 @@ class BrushCycle:
         tracked_rows = {
             str(row.get("qbit_hash", "")).lower(): row
             for row in self.state.rows()
-            if row.get("qbit_hash")
+            if row.get("qbit_hash") and not row.get("protected")
         }
-        cooldown_hours = BrushPolicy._stall_dl_cooldown_hours(values)
+        cooldown_hours = 24
         self.state.purge_expired_cooldowns(cooldown_hours=cooldown_hours)
         self.state.purge_expired_rejections()
         unfinished = sum(
@@ -180,13 +180,6 @@ class BrushCycle:
             if str(task.get("hash", "")).lower() in brush_hashes
             and float(task.get("progress", 0) or 0) < 1
         )
-        unfinished_limit = int(values.get("brush_max_unfinished_downloads", 500))
-        if unfinished_limit > 0 and unfinished > unfinished_limit:
-            return {"added": 0, "message": f"未完成任务数 {unfinished} 超过限制 {unfinished_limit}"}
-        total_limit = max(1, int(values.get("common_max_total_tasks", 500) or 500))
-        if len(tasks) >= total_limit:
-            return {"added": 0, "message": f"qBittorrent 任务数已达到 {total_limit}"}
-
         self.runtime._set_progress(21, "核算刷流空间")
         current_free = qbit.free_space()
         self.runtime._check_stopped()
@@ -210,14 +203,9 @@ class BrushCycle:
         )
         evicted = 0
         if (self.runtime.site_policy.supports_retention
-                and BrushPolicy._over_space_budget(
-                    brush_size, available, values, global_size=global_size
-                )):
+                and BrushPolicy._needs_space_recovery(available, values)):
             # 按加入时间逐个回收已完成任务，每删一个就重新核实可用空间。
-            evicted, _ = self.retention._evict_for_space(
-                qbit, tasks, brush_hashes, tracked_rows, brush_size, available, values,
-                global_size=global_size,
-            )
+            evicted, _ = self.retention.reclaim_space(qbit, values)
             # Deletion can be asynchronous; only the downloader confirms reclaimed bytes.
             tasks = qbit.tasks()
             current_free = qbit.free_space()
@@ -233,6 +221,8 @@ class BrushCycle:
             )
         if BrushPolicy._over_space_budget(brush_size, available, values, global_size=global_size):
             suffix = f"；已按加入时间清理 {evicted} 个任务" if evicted else ""
+            if self.retention.last_recovery_message:
+                suffix += f"；{self.retention.last_recovery_message}"
             return {
                 "added": 0,
                 "message": (
@@ -241,6 +231,13 @@ class BrushCycle:
                     f"已达到设定的空间上限{suffix}"
                 ),
             }
+
+        unfinished_limit = int(values.get("brush_max_unfinished_downloads", 500))
+        if unfinished_limit > 0 and unfinished > unfinished_limit:
+            return {"added": 0, "message": f"未完成任务数 {unfinished} 超过限制 {unfinished_limit}"}
+        total_limit = max(1, int(values.get("common_max_total_tasks", 500) or 500))
+        if len(tasks) >= total_limit:
+            return {"added": 0, "message": f"qBittorrent 任务数已达到 {total_limit}"}
 
         if evicted:
             tasks = qbit.tasks()

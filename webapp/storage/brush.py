@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-import re
+import json
 import math
+import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -14,6 +16,8 @@ from .brush_history import BrushHistory
 from .database import Database, Repository, utc_now
 from .messages import MessageStore
 from .reannounce import ReannounceStateStore
+
+BRUSH_MANAGEMENT_LOCK = threading.RLock()
 
 ID_IN_NAME = re.compile(r"\[(\d+)\]")
 RSS_CACHE_TIMEZONE = timezone(timedelta(hours=8))
@@ -268,6 +272,39 @@ class BrushStateStore(Repository):
                 ).fetchall()
             ]
 
+    def pending_space_deletion(self) -> dict[str, Any] | None:
+        with self._lock, self._connection() as connection:
+            row = connection.execute("SELECT value FROM brush_meta WHERE key = 'pending_space_deletion'").fetchone()
+            return json.loads(row[0]) if row else None
+
+    def set_pending_space_deletion(self, pending: dict[str, Any] | None) -> None:
+        with self._lock, self._connection() as connection:
+            if pending is None:
+                connection.execute("DELETE FROM brush_meta WHERE key = 'pending_space_deletion'")
+            else:
+                connection.execute("INSERT OR REPLACE INTO brush_meta (key, value) VALUES (?, ?)",
+                                   ("pending_space_deletion", json.dumps(pending)))
+
+    def refresh_protection(self, tasks: list[dict[str, Any]]) -> None:
+        """Category changes transfer management to the user, permanently until resumed."""
+        by_hash = {str(task.get("hash", "")).lower(): task for task in tasks}
+        with BRUSH_MANAGEMENT_LOCK, self._lock, self._connection() as connection:
+            for row in connection.execute("SELECT qbit_hash, category FROM brush_torrents").fetchall():
+                task = by_hash.get(str(row["qbit_hash"]).lower())
+                if task is not None and str(task.get("category", row["category"])) != row["category"]:
+                    connection.execute(
+                        "UPDATE brush_torrents SET protected = 1 WHERE lower(qbit_hash) = lower(?)",
+                        (row["qbit_hash"],),
+                    )
+
+    def set_protected(self, torrent_hash: str, protected: bool, category: str | None = None) -> None:
+        with BRUSH_MANAGEMENT_LOCK, self._lock, self._connection() as connection:
+            connection.execute(
+                "UPDATE brush_torrents SET protected = ?, category = COALESCE(?, category), updated_at = ? "
+                "WHERE lower(qbit_hash) = lower(?)",
+                (int(protected), category, utc_now(), torrent_hash),
+            )
+
     def count(self) -> int:
         with self._lock, self._connection() as connection:
             return int(connection.execute("SELECT COUNT(*) FROM brush_torrents").fetchone()[0])
@@ -386,6 +423,7 @@ class BrushStateStore(Repository):
 
     def reconcile(self, tasks: list[dict[str, Any]]) -> set[str]:
         """Refresh tracked tasks and remove records whose qB task disappeared."""
+        self.refresh_protection(tasks)
         by_hash = {str(task.get("hash", "")).lower(): task for task in tasks if task.get("hash")}
         by_id: dict[str, dict[str, Any]] = {}
         for task in tasks:
@@ -416,7 +454,8 @@ class BrushStateStore(Repository):
                         )
                     continue
                 task_hash = str(task.get("hash", ""))
-                active_hashes.add(task_hash.lower())
+                if not record["protected"]:
+                    active_hashes.add(task_hash.lower())
                 if record["qbit_hash"] and record["qbit_hash"].lower() != task_hash.lower():
                     connection.execute(
                         "UPDATE brush_torrent_metrics SET qbit_hash = ? WHERE lower(qbit_hash) = lower(?)",
@@ -442,11 +481,12 @@ class BrushStateStore(Repository):
                 )
         return active_hashes
 
-    def update_category(self, torrent_hash: str, category: str) -> None:
-        with self._lock, self._connection() as connection:
+    def update_category(self, torrent_hash: str, category: str, *, user_initiated: bool = False) -> None:
+        with BRUSH_MANAGEMENT_LOCK, self._lock, self._connection() as connection:
             connection.execute(
-                "UPDATE brush_torrents SET category = ?, updated_at = ? WHERE lower(qbit_hash) = lower(?)",
-                (category, utc_now(), torrent_hash),
+                "UPDATE brush_torrents SET protected = CASE WHEN ? AND category <> ? THEN 1 ELSE protected END, "
+                "category = ?, updated_at = ? WHERE lower(qbit_hash) = lower(?)",
+                (int(user_initiated), category, category, utc_now(), torrent_hash),
             )
 
     def remove_hash(self, torrent_hash: str) -> None:

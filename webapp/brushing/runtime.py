@@ -12,6 +12,7 @@ from ..cancellation import BrushStopped, CancellationToken
 from ..diagnostics import exception_diagnostics
 from ..drivers import QBitClient, SiteDriver
 from ..errors import WebAppError
+from ..storage.brush import BRUSH_MANAGEMENT_LOCK
 from ..settings_schema import is_qbit_configured
 from ..sites import MTEAM_SITE
 from ..sites.base import SitePolicy
@@ -30,12 +31,13 @@ class BrushRuntime:
         self.site_factory = site_factory
         self.site_policy = site_policy
         self.global_hash_provider = None
+        self.brush_state_provider = None
         self.download_admission = None
         self.cookie_expired_notifier = None
         # reconcile 会对比「当前 qBittorrent 任务列表」和数据库记录，删掉对不上的那
         # 些。两个线程各拿一份快照去调它，就会用旧快照删掉对方刚写入的记录，所以统一
         # 串行化。
-        self._reconcile_lock = threading.Lock()
+        self._reconcile_lock = BRUSH_MANAGEMENT_LOCK
         self._stop = threading.Event()
         self._cycle_stop = threading.Event()
         self._http_cancellation_lock = threading.Lock()

@@ -286,16 +286,18 @@ class BrushService:
         try:
             qbit = QBitClient(values)
             qbit.login()
-            tasks = qbit.tasks()
-            self.state.reconcile(tasks)
-            tracked = {
-                str(row["qbit_hash"]): row for row in self.state.rows() if row.get("qbit_hash")
-            }
-            migrated = 0
-            for torrent_hash in tracked:
-                qbit.set_category(torrent_hash, category)
-                self.state.update_category(torrent_hash, category)
-                migrated += 1
+            with self.runtime._reconcile_lock:
+                tasks = qbit.tasks()
+                self.state.reconcile(tasks)
+                tracked = {
+                    str(row["qbit_hash"]): row for row in self.state.rows()
+                    if row.get("qbit_hash") and not row.get("protected")
+                }
+                migrated = 0
+                for torrent_hash in tracked:
+                    qbit.set_category(torrent_hash, category)
+                    self.state.update_category(torrent_hash, category)
+                    migrated += 1
             return {
                 "message": f"已迁移 {migrated} 个刷流任务",
                 "category": category,
@@ -376,8 +378,7 @@ class BrushService:
         while not self._stop.is_set():
             values = self.settings.load()
             qbit_ok = is_qbit_configured(values)
-            mt_ok = self.site_policy.account_configured(values)
-            config_complete = qbit_ok and mt_ok
+            config_complete = qbit_ok and not self.site_policy.missing_brush_configuration(values)
 
             if not config_complete:
                 last_check_at = 0.0
@@ -587,9 +588,7 @@ class BrushService:
         available: int,
         values: dict[str, Any],
     ) -> tuple[int, int]:
-        return self.retention._evict_for_space(
-            qbit, tasks, brush_hashes, tracked_rows, brush_size, available, values
-        )
+        return self.retention.reclaim_space(qbit, values)
 
     def _sync_only(self) -> None:
         return self.retention._sync_only()

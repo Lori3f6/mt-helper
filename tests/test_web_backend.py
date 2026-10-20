@@ -240,7 +240,8 @@ class WebBackendTests(unittest.TestCase):
                 "state": "uploading",
                 "progress": 1,
             }])
-            self.assertEqual(hashes, {"abc123"})
+            self.assertEqual(hashes, set())
+            self.assertEqual(store.rows()[0]["protected"], 1)
             self.assertEqual(store.rows()[0]["category"], "archive")
 
             store.reconcile([])
@@ -281,7 +282,7 @@ class WebBackendTests(unittest.TestCase):
             self.assertFalse(store.is_in_cooldown("123", now_unix=1000 + 6 * 3600))
             self.assertEqual(store.purge_expired_cooldowns(now_unix=1000 + 6 * 3600), 1)
 
-    def test_stall_dl_deletion_records_cooldown_before_removing_active_task(self) -> None:
+    def test_legacy_stall_settings_retain_tasks_without_cooldown(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
             os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
@@ -320,6 +321,7 @@ class WebBackendTests(unittest.TestCase):
                     {"observed_unix": now - 240, "progress": 0.5, "download_speed": 0, "downloaded_bytes": 100, "state": "stalledDL"},
                 ]
                 qbit = Mock()
+                qbit.free_space.return_value = 1000 * 1024**3
                 qbit.tasks.return_value = [brush_task]
 
                 with patch("webapp.brush.QBitClient", return_value=qbit), \
@@ -327,10 +329,10 @@ class WebBackendTests(unittest.TestCase):
                     patch.object(service.state, "metrics", return_value=history):
                     result = service._check_retention(settings.load())
 
-                self.assertEqual(result["deleted"], 1)
-                self.assertEqual(service.state.count(), 0)
-                self.assertTrue(service.state.is_in_cooldown("123"))
-                qbit.delete.assert_called_once_with("BRUSH123", delete_files=True)
+                self.assertEqual(result["deleted"], 0)
+                self.assertEqual(service.state.count(), 1)
+                self.assertFalse(service.state.is_in_cooldown("123"))
+                qbit.delete.assert_not_called()
             finally:
                 if old_database_path is None:
                     os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
@@ -552,7 +554,7 @@ class WebBackendTests(unittest.TestCase):
                 else:
                     os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
 
-    def test_retention_only_deletes_tasks_registered_as_brush_tasks(self) -> None:
+    def test_space_sufficient_retains_managed_and_other_tasks(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
             os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
@@ -590,20 +592,21 @@ class WebBackendTests(unittest.TestCase):
                     "uploaded": 200,
                 }
                 qbit = Mock()
+                qbit.free_space.return_value = 1000 * 1024**3
                 qbit.tasks.return_value = [brush_task, other_task]
 
                 with patch("webapp.brush.QBitClient", return_value=qbit):
                     result = service._check_retention(settings.load())
 
-                self.assertEqual(result["deleted"], 1)
-                qbit.delete.assert_called_once_with("BRUSH123", delete_files=True)
+                self.assertEqual(result["deleted"], 0)
+                qbit.delete.assert_not_called()
             finally:
                 if old_database_path is None:
                     os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
                 else:
                     os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
 
-    def test_incomplete_timeout_deletes_even_with_download_speed(self) -> None:
+    def test_incomplete_timeout_no_longer_deletes(self) -> None:
         now = time.time()
         reason = BrushService._retention_reason(
             {
@@ -631,9 +634,9 @@ class WebBackendTests(unittest.TestCase):
             now,
         )
 
-        self.assertIn("未完成时间", reason)
+        self.assertEqual(reason, "")
 
-    def test_retention_ratio_uses_swarm_totals_not_connected_peers(self) -> None:
+    def test_swarm_ratio_no_longer_causes_deletion(self) -> None:
         now = 10000.0
         values = {
             "brush_seed_free_time_hours": 0,
@@ -661,7 +664,7 @@ class WebBackendTests(unittest.TestCase):
             "num_complete": 100, "num_incomplete": 1,
         }
         reason = BrushService._retention_reason(crowded, {"added_at": ""}, [], values, now)
-        self.assertIn("Tracker 下载 1 人 / 做种 100 人", reason)
+        self.assertEqual(reason, "")
 
         # swarm 数据还没回报：不删。
         unknown = {"progress": 1.0, "state": "uploading", "num_seeds": 1, "num_leechs": 5}
@@ -726,7 +729,7 @@ class WebBackendTests(unittest.TestCase):
     def test_low_score_seconds_is_zero_without_history(self) -> None:
         self.assertEqual(BrushService._low_score_seconds([], 10.0), 0.0)
 
-    def test_low_score_becomes_a_retention_reason_after_the_window(self) -> None:
+    def test_low_score_no_longer_causes_deletion(self) -> None:
         now = 10000.0
         history = [
             {"observed_unix": now - offset, "score": 1.0, "progress": 1.0, "state": "uploading"}
@@ -749,7 +752,7 @@ class WebBackendTests(unittest.TestCase):
             },
             now,
         )
-        self.assertTrue(reason.startswith("预计收益分 "))
+        self.assertEqual(reason, "")
 
     def test_low_score_is_ignored_before_the_window_elapses(self) -> None:
         now = 10000.0
@@ -776,7 +779,7 @@ class WebBackendTests(unittest.TestCase):
         )
         self.assertEqual(reason, "")
 
-    def test_score_deletions_are_capped_per_retention_cycle(self) -> None:
+    def test_legacy_low_score_rules_do_not_delete(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
             os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
@@ -831,6 +834,7 @@ class WebBackendTests(unittest.TestCase):
                             )
 
                 qbit = Mock()
+                qbit.free_space.return_value = 1000 * 1024**3
                 qbit.tasks.return_value = tasks
                 # 这个用例只验证每轮删除上限，分数固定成低分，不牵扯效率分的算法
                 with patch("webapp.brush.QBitClient", return_value=qbit), \
@@ -838,8 +842,8 @@ class WebBackendTests(unittest.TestCase):
                     patch.object(BrushService, "_task_score", staticmethod(lambda *a, **k: 1.0)):
                     result = service._check_retention(settings.load())
 
-                self.assertEqual(result["deleted"], 2)
-                self.assertEqual(qbit.delete.call_count, 2)
+                self.assertEqual(result["deleted"], 0)
+                qbit.delete.assert_not_called()
             finally:
                 if old_database_path is None:
                     os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
@@ -868,7 +872,7 @@ class WebBackendTests(unittest.TestCase):
             BrushService._not_free_reason({"discount": "PERCENT_50", "discount_end_unix": 0}, now),
         )
 
-    def test_incomplete_torrent_losing_free_discount_is_deleted(self) -> None:
+    def test_losing_free_discount_no_longer_deletes(self) -> None:
         now = 10000.0
         values = {
             "brush_seed_free_time_hours": 0,
@@ -886,7 +890,7 @@ class WebBackendTests(unittest.TestCase):
         reason = BrushService._retention_reason(
             {"progress": 0.4, "state": "downloading"}, record, [], values, now
         )
-        self.assertTrue(reason.startswith("未完成且非免费"))
+        self.assertEqual(reason, "")
 
         # 关掉开关后这条规则不生效
         off = dict(values, brush_delete_unfinished_not_free=False)
@@ -907,7 +911,7 @@ class WebBackendTests(unittest.TestCase):
             "",
         )
 
-    def test_upload_increment_is_configured_in_mb_and_compared_in_bytes(self) -> None:
+    def test_low_upload_no_longer_causes_deletion(self) -> None:
         now = 10000.0
         # 最近一小时上传了 512 MiB
         history = [
@@ -930,10 +934,7 @@ class WebBackendTests(unittest.TestCase):
             task, {"added_at": ""}, history,
             dict(base, brush_retention_upload_mb_per_hour=600), now,
         )
-        self.assertIn("最近一小时上传增量", reason)
-        # 原因里用与页面一致的单位展示，而不是 GB
-        self.assertIn("512.00 MB", reason)
-        self.assertIn("600.00 MB", reason)
+        self.assertEqual(reason, "")
 
         # 阈值 400 MB 低于实际增量 -> 保留
         self.assertEqual(
@@ -1087,145 +1088,8 @@ class WebBackendTests(unittest.TestCase):
                 else:
                     os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
 
-    def test_space_eviction_deletes_lowest_scoring_completed_tasks_first(self) -> None:
-        gib = 1024 ** 3
-        with tempfile.TemporaryDirectory() as directory:
-            old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
-            os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
-            try:
-                service = BrushService(SettingsStore(Path(directory) / "settings.json"))
-                tasks = []
-                for index, score in enumerate((500.0, 5.0, 50.0)):
-                    mteam_id = str(index)
-                    service.state.record_added(
-                        mteam_id=mteam_id,
-                        qbit_hash=f"H{index}",
-                        name=f"[{mteam_id}][刷流][Example]",
-                        category="刷流",
-                        size_bytes=10 * gib,
-                        discount="FREE",
-                    )
-                    record = next(r for r in service.state.rows() if r["mteam_id"] == mteam_id)
-                    task = {
-                        "hash": f"H{index}", "name": f"[{mteam_id}][刷流][Example]",
-                        "category": "刷流", "progress": 1.0, "size": 10 * gib,
-                        "seeding_time": 10 * 3600, "num_complete": 5, "num_incomplete": 10,
-                    }
-                    # record_metric 会把分数写回 brush_torrents，淘汰排序读的就是它
-                    service.state.record_metric(task, record, score)
-                    tasks.append(task)
 
-                brush_hashes = {task["hash"].lower() for task in tasks}
-                tracked_rows = {
-                    row["qbit_hash"].lower(): row
-                    for row in service.state.rows() if row["qbit_hash"]
-                }
-                qbit = Mock()
-                deleted, freed = service._evict_for_space(
-                    qbit, tasks, brush_hashes, tracked_rows,
-                    available=0, brush_size=0,
-                    values={"brush_disk_space_limit_gb": 25, "brush_max_score_deletes_per_cycle": 5},
-                )
 
-                # 每个 10 GB，要腾出 25 GB，所以三个都得删
-                self.assertEqual(deleted, 3)
-                self.assertEqual(freed, 30 * gib)
-                # 从分数最低的开始删
-                self.assertEqual([call.args[0] for call in qbit.delete.call_args_list], ["H1", "H2", "H0"])
-
-                # 每轮上限同样生效
-                for index in range(3):
-                    service.state.record_added(
-                        mteam_id=str(index), qbit_hash=f"H{index}",
-                        name=f"[{index}][刷流][Example]", category="刷流",
-                        size_bytes=10 * gib, discount="FREE",
-                    )
-                qbit.reset_mock()
-                tracked_rows = {
-                    row["qbit_hash"].lower(): row
-                    for row in service.state.rows() if row["qbit_hash"]
-                }
-                for index in range(3):
-                    tracked_rows[f"h{index}"]["score"] = float(index)
-                capped, _ = service._evict_for_space(
-                    qbit, tasks, brush_hashes, tracked_rows,
-                    available=0, brush_size=0,
-                    values={"brush_disk_space_limit_gb": 100, "brush_max_score_deletes_per_cycle": 2},
-                )
-                self.assertEqual(capped, 2)
-            finally:
-                if old_database_path is None:
-                    os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
-                else:
-                    os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
-
-    def test_space_eviction_skips_unfinished_and_too_young_tasks(self) -> None:
-        gib = 1024 ** 3
-        with tempfile.TemporaryDirectory() as directory:
-            old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
-            os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
-            try:
-                service = BrushService(SettingsStore(Path(directory) / "settings.json"))
-                base = {"category": "刷流", "size": 10 * gib, "num_complete": 5, "num_incomplete": 10}
-                tasks = [
-                    # 未完成，正在下载：不该被淘汰
-                    dict(base, hash="DOWN", name="[1][刷流][Downloading]", progress=0.4, seeding_time=0),
-                    # 已完成但还没到最小保种时间
-                    dict(base, hash="YOUNG", name="[2][刷流][Young]", progress=1.0, seeding_time=600),
-                    # 合格候选
-                    dict(base, hash="OK", name="[3][刷流][Ok]", progress=1.0, seeding_time=10 * 3600),
-                ]
-                tracked_rows = {task["hash"].lower(): {"score": 1.0} for task in tasks}
-                qbit = Mock()
-                deleted, _ = service._evict_for_space(
-                    qbit, tasks, {"down", "young", "ok"}, tracked_rows,
-                    available=0, brush_size=0,
-                    values={
-                        "brush_disk_space_limit_gb": 5,
-                        "brush_retention_min_seeding_hours": 2,
-                        "brush_max_score_deletes_per_cycle": 5,
-                    },
-                )
-
-                self.assertEqual(deleted, 1)
-                qbit.delete.assert_called_once_with("OK", delete_files=True)
-            finally:
-                if old_database_path is None:
-                    os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
-                else:
-                    os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
-
-    def test_space_eviction_skips_tasks_without_a_score(self) -> None:
-        # 还判断不了的任务（实测历史不足、或有产出的样本太少）不能按分数淘汰
-        gib = 1024 ** 3
-        with tempfile.TemporaryDirectory() as directory:
-            old_database_path = os.environ.get("WEB_BRUSH_DATABASE_PATH")
-            os.environ["WEB_BRUSH_DATABASE_PATH"] = str(Path(directory) / "brush.sqlite3")
-            try:
-                service = BrushService(SettingsStore(Path(directory) / "settings.json"))
-                base = {
-                    "category": "刷流", "size": 10 * gib, "progress": 1.0,
-                    "seeding_time": 10 * 3600, "num_complete": 5, "num_incomplete": 10,
-                }
-                tasks = [
-                    dict(base, hash="NORANK", name="[1][刷流][NoRank]"),
-                    dict(base, hash="RANKED", name="[2][刷流][Ranked]"),
-                ]
-                tracked_rows = {"norank": {}, "ranked": {"score": 5.0}}
-                qbit = Mock()
-                deleted, _ = service._evict_for_space(
-                    qbit, tasks, {"norank", "ranked"}, tracked_rows,
-                    available=0, brush_size=0,
-                    values={"brush_disk_space_limit_gb": 5, "brush_max_score_deletes_per_cycle": 5},
-                )
-
-                self.assertEqual(deleted, 1)
-                qbit.delete.assert_called_once_with("RANKED", delete_files=True)
-            finally:
-                if old_database_path is None:
-                    os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
-                else:
-                    os.environ["WEB_BRUSH_DATABASE_PATH"] = old_database_path
 
     def test_discount_refresh_batch_orders_by_incomplete_then_staleness(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1344,7 +1208,7 @@ class WebBackendTests(unittest.TestCase):
             self.assertTrue(store.is_in_cooldown("456", now_unix=1000 + 7 * 3600))
             self.assertFalse(store.is_in_cooldown("456", now_unix=1000 + 9 * 3600))
 
-    def test_stalled_download_uses_continuous_metric_history(self) -> None:
+    def test_continuous_stall_no_longer_causes_deletion(self) -> None:
         now = 1000.0
         history = [
             {"observed_unix": 1000, "progress": 0.5, "download_speed": 0, "downloaded_bytes": 100, "state": "stalledDL"},
@@ -1367,7 +1231,7 @@ class WebBackendTests(unittest.TestCase):
             now,
         )
 
-        self.assertIn("stallDL", reason)
+        self.assertEqual(reason, "")
 
     def test_brush_rss_parser_extracts_id_date_and_size(self) -> None:
         items = parse_rss_items("""
