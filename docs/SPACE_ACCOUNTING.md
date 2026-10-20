@@ -2,38 +2,40 @@
 
 ## 数据来源
 
-网页设置中的剩余空间、刷流空间判断和刷魔空间判断，都通过 `QBitClient.free_space()` 读取：
+网页剩余空间与空间准入检查通过 `QBitClient.free_space()` 读取 qBittorrent：
 
 ```text
 GET {qbit_url}/api/v2/sync/maindata
 server_state.free_space_on_disk
 ```
 
-单位为字节。接口没有有效数值时驱动报错，网页会显示不可用；网页后端没有用自身主机的 `disk_usage`、`statvfs` 或 `df` 替代这个值。显示的是 qBittorrent 报告的空间，不是针对每个自定义保存路径分别查询。
+单位为字节。无有效数值时驱动报错，不使用网页服务所在主机的磁盘空间代替。接口报告的空间不按每个任务保存目录单独查询。
 
-通用设置 `common_min_free_space_gb` 是用户配置的下限，按 `1024³` 转成字节；实际剩余空间才来自 qBittorrent。
+通用设置 `common_min_free_space_gb` 按 `1024³` 转为字节。
 
-## 当前判断方式
+## 刷流：物理预算与容量额度分开
 
-| 使用位置 | 当前口径 |
+| 项目 | 口径 |
 | --- | --- |
-| 通用设置的剩余空间显示 | 直接显示 qBittorrent 返回值。 |
-| 刷魔候选添加、替换和手动添加 | 按 qBittorrent 剩余空间扣除新任务大小，与通用下限比较；相关流程也检查刷魔任务配额。 |
-| 刷魔保种清理 | qBittorrent 剩余空间低于通用下限时，触发受管任务的空间清理规则。 |
-| 刷流筛选和添加 | 使用调整后的预算：`qBittorrent 剩余空间 + 非刷流任务已占用的逻辑字节 - 未完成刷流任务待下载字节`；加入候选前再扣除候选大小，与通用下限比较。 |
-| 刷流任务空间配额 | 同时检查总刷流上限 `common_brush_max_space_gb` 和当前站点独立上限（默认 M-Team 使用 `brush_max_space_gb`），按任务总大小核算；两个上限都大于 0 时，按各自已占用额度判断。 |
-| 刷流按收益分清理之后 | 刷流配额减去删除任务的大小，可用预算加上该预计释放量，然后继续判断。 |
+| 网页实际剩余空间 | qBittorrent 报告的真实剩余字节。 |
+| 现有任务的物理可用预算 | 实际剩余空间减去所有任务待下载的字节；包括刷魔、手动任务和保留任务，不加回其他任务的已占用空间。 |
+| 新增任务准入 | 在物理可用预算中继续扣除待确认添加的空间预留和新种大小，并检查总任务数、未完成任务数及本站/总刷流容量额度。 |
+| 自动回收触发 | 现有任务的物理可用预算小于或等于通用下限；新种放不下本身不会触发回收。 |
+| 回收顺序 | 跨站点按 qBittorrent 的 `added_on` 从早到晚选择已完成任务；缺失时使用数据库添加时间，再以 hash 稳定排序。 |
+| 每次删除后 | 重新读取任务和真实空间，确认任务移除且可用预算增加后才考虑下一次；预算超过下限即停止。未确认释放时持久化等待状态，重启后先确认上一次删除。 |
+| 本站/总刷流容量额度 | 按未保留的受管刷流任务完整大小核算，仅限制新增，不触发自动删除；额度为 0 表示不限。 |
+| 手动保留 | 网页单个/批量保留或检测到分类变化后，不参与自动删除、刷流容量额度和首页刷流空间统计；实际磁盘占用和待下载字节仍受物理预算约束。 |
 
-因此，**刷流目前的下限是调整后的预算下限，不能保证 qBittorrent 实际剩余空间始终高于设置值**。非刷流任务占用被加回，以及文件删除尚未真正释放空间时，预算都可能高于实际剩余空间。
+全站空间回收与网页保留操作共用锁；每次删除前重新检查分类与保护状态。没有可清理的已完成任务时停止回收，不删除受保护任务。
 
-总刷流空间和各站点空间是任务配额，不是 qBittorrent 报告的实际磁盘剩余空间。各站分别统计已追踪任务，全站任务合计受总上限限制；任一上限设为 0 时，该项不限制。刷流周期串行执行，避免不同站点同时占用同一份总额度。设置页会比较总上限与各站上限之和。
+## 刷魔
 
-若统一为严格物理下限，应将它与刷流任务配额分开：物理预算从 qBittorrent 实际剩余空间扣除待下载量和新增任务大小，清理后重新读取实际空间。这个调整会改变空间不足时的添加、清理行为。
+刷魔保种与替换策略不随本次刷流重构改变。刷魔新增和替换等请求继续使用共享下载准入检查；其空间清理仍使用刷魔自身策略。
 
 ## 代码位置
 
-- 来源：[drivers/qbittorrent.py](../webapp/drivers/qbittorrent.py) 的 `free_space()`。
-- 网页显示：[tasks.py](../webapp/tasks.py) 的 `qbit_free_space()`。
-- 刷流：[brushing/cycle.py](../webapp/brushing/cycle.py)、[brushing/policy.py](../webapp/brushing/policy.py) 的空间核算及 `_over_space_budget()`。
-- 刷流清理：[brushing/retention.py](../webapp/brushing/retention.py) 的 `_evict_for_space()`。
-- 刷魔：[magic_farming/candidates.py](../webapp/magic_farming/candidates.py)、`replacements.py`、`manual.py` 和 `retention.py`。
+- 空间来源：[drivers/qbittorrent.py](../webapp/drivers/qbittorrent.py) 的 `free_space()`。
+- 新增准入：[download_admission.py](../webapp/download_admission.py)。
+- 刷流预算：[brushing/cycle.py](../webapp/brushing/cycle.py)、[brushing/policy.py](../webapp/brushing/policy.py)。
+- 跨站回收：[brushing/retention.py](../webapp/brushing/retention.py) 的 `reclaim_space()`。
+- 保留状态：[storage/brush.py](../webapp/storage/brush.py)、[tasks.py](../webapp/tasks.py)。

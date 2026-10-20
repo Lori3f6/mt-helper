@@ -16,12 +16,12 @@ Bark 的 Seedbox 通知已实现；刷流失败和下载完成两类 Bark 开关
 
 ## 启动网页服务
 
-多站点开发版本位于 `anchey-dev-v1.0.0`；完整安装、旧版升级、Docker 与 systemd 步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
+1.1.0 发布准备位于 `dev`，合并后通过 `main` 安装；完整安装、旧版升级、Docker 与 systemd 步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
 
 需要标准 Python 3.11+（包含 SSL、SQLite）和首次安装时的网络连接。Linux/macOS 在项目目录运行启动脚本即可；它会自动创建或修复 `.venv`、安装依赖，并复用已就绪的环境：
 
 ~~~sh
-git clone --branch anchey-dev-v1.0.0 --single-branch https://github.com/Lori3f6/mt-helper.git
+git clone --branch main --single-branch https://github.com/Lori3f6/mt-helper.git
 cd mt-helper
 ./start_web.sh
 ~~~
