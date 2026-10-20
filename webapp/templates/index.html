@@ -374,8 +374,12 @@
           <legend>qBittorrent 资源 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">任务上限统计全部任务；剩余空间下限保护 qBittorrent 所在磁盘。</span></span></legend>
           <div class="grid two">
             <label>全部任务数上限<input name="common_max_total_tasks" type="number" min="1" step="1" value="500"></label>
-            <label>剩余空间下限（GB）<input name="common_min_free_space_gb" type="number" min="0" step="any" value="80"></label>
-            <label>总刷流空间上限（GB，0 不限制）<input name="common_brush_max_space_gb" type="number" min="0" step="any" value="0"></label>
+            <label><span class="label-with-help">剩余空间下限（GB） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看剩余空间下限说明" aria-describedby="common-min-free-space-help" aria-expanded="false">?</button><span id="common-min-free-space-help" class="help-popover" role="tooltip">用于保护 qBittorrent 所在磁盘。可用预算＝qBittorrent 报告的实际剩余空间－所有任务尚未下载的部分，包含刷魔、手动添加及保留任务。新增任务还会扣除新种大小和待确认添加的空间预留。<br><br>刷流仅在现有任务的可用预算小于或等于此下限时回收：跨站点按添加时间从早到晚删除已完成任务及文件，每删一个重新读取任务和实际空间，预算超过下限即停止。未确认空间释放时等待，没有可删任务时停止；新种放不下只跳过新增，不为它主动删种。<br><br>例如实际剩余 100 GB、现有任务还需下载 30 GB，可用预算为 70 GB；下限设为 80 GB 就会触发回收。保留任务不会被删，但仍占用真实磁盘。设为 0 不关闭物理空间检查。此下限也用于刷魔和手动添加的空间准入，刷魔清理按自身策略执行。</span></span></span>
+              <input name="common_min_free_space_gb" type="number" min="0" step="any" value="80">
+            </label>
+            <label><span class="label-with-help">总刷流空间上限（GB，0 不限制） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看总刷流空间上限说明" aria-describedby="common-brush-max-space-help" aria-expanded="false">?</button><span id="common-brush-max-space-help" class="help-popover" role="tooltip">限制所有站点受管刷流任务的完整大小总和，包含已完成任务和未完成任务的完整大小，不按已下载进度折算，也不是磁盘真实占用。待确认的刷流添加请求也会预留额度。刷魔任务和手动保留的任务不计入此额度；在 qBittorrent 中改分类而自动保留的任务同样不计入。<br><br>此上限只限制新增，不触发删除。已有任务超限时继续保留，暂停新增；例如上限 500 GB、已用 490 GB，20 GB 的新种会被跳过。每站自己的刷流空间上限也同时生效，新增必须同时满足总额度、本站额度和物理剩余空间要求。<br><br>设为 0 只取消总刷流额度限制，本站上限和剩余空间下限仍生效。若希望空间够就持续保种，可取消总额度并按实际需要设置剩余空间下限。</span></span></span>
+              <input name="common_brush_max_space_gb" type="number" min="0" step="any" value="0">
+            </label>
             <label><span class="label-with-help">自动任务保存路径 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填写 qBittorrent 可访问的路径；Docker 部署时用 qBittorrent 容器内路径。</span></span></span>
               <input name="common_save_path" type="text" value="/downloads">
             </label>
