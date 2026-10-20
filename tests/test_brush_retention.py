@@ -93,7 +93,7 @@ class BrushRetentionTests(unittest.TestCase):
         self.assertEqual(self.qbit.deleted, ['old', 'middle'])
         self.assertEqual(self.qbit.free, 30 * GIB)
 
-    def test_selects_global_oldest_across_sites_and_skips_incomplete_and_protected(self):
+    def test_reclaims_only_own_site_even_when_another_site_has_older_seeds(self):
         other = BrushStateStore(self.root / 'other.sqlite3', site_id='other')
         self.service.runtime.brush_state_provider = lambda: {'first': self.state, 'other': other}
         self.add('local', 400)
@@ -103,9 +103,9 @@ class BrushRetentionTests(unittest.TestCase):
         self.add('global-oldest', 100, store=other)
         self.qbit.free = 15 * GIB
         self.assertEqual(self.reclaim(), (1, 10 * GIB))
-        self.assertEqual(self.qbit.deleted, ['global-oldest'])
-        self.assertEqual(other.count(), 2)
-        self.assertEqual(len(other.logs(0)['items']), 1)
+        self.assertEqual(self.qbit.deleted, ['local'])
+        self.assertEqual(other.count(), 3)
+        self.assertEqual(len(other.logs(0)['items']), 0)
 
     def test_external_category_change_is_sticky_and_excluded_from_global_quota(self):
         task = self.add('old', 100)
@@ -232,11 +232,18 @@ class BrushRetentionTests(unittest.TestCase):
         self.add('local', 200)
         self.add('global-oldest', 100, store=other)
         self.qbit.free = 15 * GIB
+        def reclaim(service, allowed_hash):
+            client = Mock(wraps=self.qbit)
+            def delete(torrent_hash, delete_files):
+                self.assertEqual(torrent_hash, allowed_hash)
+                self.qbit.delete(torrent_hash, delete_files)
+            client.delete.side_effect = delete
+            return service.retention.reclaim_space(client, self.values)
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(lambda service: service.retention.reclaim_space(self.qbit, self.values),
-                                    [self.service, second]))
+            results = list(pool.map(lambda args: reclaim(*args),
+                                    [(self.service, 'local'), (second, 'global-oldest')]))
         self.assertEqual(sum(result[0] for result in results), 1)
-        self.assertEqual(self.qbit.deleted, ['global-oldest'])
+        self.assertEqual(len(self.qbit.deleted), 1)
 
     def test_inflight_downloads_reserve_space_even_when_user_keeps_them(self):
         pending = self.add('protected-download', 50, progress=0.5)
@@ -256,7 +263,7 @@ class BrushRetentionTests(unittest.TestCase):
                 tasks.protect_brush_tasks(hashes, protected)
         self.assertFalse(self.state.rows()[0]['protected'])
 
-    def run_candidate(self, *, size=20, discount='FREE', payload_size=None, on_fetch=None, shared_admission=False, quota=0):
+    def run_candidate(self, *, size=20, discount='FREE', payload_size=None, on_fetch=None, shared_admission=False, quota=0, site_states=None):
         from datetime import datetime, timezone
         from webapp.drivers.base import SiteDriver, TorrentCandidate
         from webapp.drivers.torrent_metadata import torrent_info_hashes
@@ -285,6 +292,8 @@ class BrushRetentionTests(unittest.TestCase):
             return 'Ok.'
         self.qbit.add_torrent_file = Mock(side_effect=add_file)
         service = BrushService(self.settings, state=self.state, site_client_factory=lambda *_: driver)
+        if site_states is not None:
+            service.runtime.brush_state_provider = lambda: site_states
         if shared_admission:
             service.runtime.download_admission = DownloadAdmission(lambda: [
                 {**row, 'site_id': service.runtime.site_policy.site_id, 'purpose': 'brush'}
@@ -387,3 +396,116 @@ class BrushRetentionTests(unittest.TestCase):
         self.assertEqual(result['added'], 0)
         self.assertEqual(self.qbit.deleted, [])
         self.assertIn('本站刷流空间超出上限', item['reason'])
+
+    def test_candidate_fitting_exactly_at_reserve_does_not_delete_any_seed(self):
+        self.add('oldest', 100)
+        self.add('newer', 200)
+        self.qbit.free = 40*GIB
+        result, item, _ = self.run_candidate(size=20)
+        self.assertEqual(result['added'], 1)
+        self.assertEqual(self.qbit.deleted, [])
+        self.assertEqual(item['space_budget']['after_add_bytes'], 20*GIB)
+
+    def test_stops_after_first_delete_when_candidate_exactly_fits_reserve(self):
+        self.add('oldest', 100)
+        self.add('newer', 200)
+        self.qbit.free = 35*GIB
+        result, item, _ = self.run_candidate(size=25, shared_admission=True)
+        self.assertEqual(result['added'], 1)
+        self.assertEqual(result['deleted'], 1)
+        self.assertEqual(self.qbit.deleted, ['oldest'])
+        self.assertEqual(item['space_budget']['after_add_bytes'], 20*GIB)
+
+    def test_free_space_is_read_between_every_individual_delete(self):
+        self.add('oldest', 100)
+        self.add('middle', 200)
+        self.add('newest', 300)
+        self.qbit.free = 35*GIB
+        events = []
+        delete, free_space = self.qbit.delete, self.qbit.free_space
+        def checked_delete(torrent_hash, delete_files):
+            self.assertNotIn('|', torrent_hash)
+            events.append(('delete', torrent_hash))
+            delete(torrent_hash, delete_files)
+        def measured_free():
+            current = free_space()
+            events.append(('free', current))
+            return current
+        self.qbit.delete = checked_delete
+        self.qbit.free_space = measured_free
+        result, _, _ = self.run_candidate(size=30)
+        self.assertEqual(result['added'], 1)
+        self.assertEqual(self.qbit.deleted, ['oldest', 'middle'])
+        first, second = [i for i, event in enumerate(events) if event[0] == 'delete']
+        self.assertIn(('free', 45*GIB), events[first+1:second])
+        self.assertIn(('free', 55*GIB), events[second+1:])
+
+    def test_space_increase_without_task_removal_cannot_trigger_next_delete(self):
+        self.add('oldest', 100)
+        self.add('newer', 200)
+        self.qbit.free = 35*GIB
+        self.qbit.remove_task = False
+        with patch('webapp.brushing.retention.time.sleep'):
+            result, _, _ = self.run_candidate(size=30)
+        self.assertEqual(result['added'], 0)
+        self.assertEqual(self.qbit.deleted, ['oldest'])
+
+    def test_stopping_uses_actual_free_space_instead_of_deleted_logical_size(self):
+        self.add('oldest', 100, size=1)
+        self.add('newer', 200)
+        self.qbit.free = 35*GIB
+        delete = self.qbit.delete
+        def actual_release(torrent_hash, delete_files):
+            delete(torrent_hash, delete_files)
+            self.qbit.free += 19*GIB
+        self.qbit.delete = actual_release
+        result, _, _ = self.run_candidate(size=30)
+        self.assertEqual(result['added'], 1)
+        self.assertEqual(self.qbit.deleted, ['oldest'])
+
+    def test_new_candidate_cannot_delete_another_sites_seed(self):
+        other = BrushStateStore(self.root / 'kamept.sqlite3', site_id='kamept')
+        self.add('kamept-oldest', 50, store=other)
+        self.add('mteam-old', 100)
+        # run_candidate creates the worker; the provider is irrelevant to ownership.
+        self.qbit.free = 35*GIB
+        result, _, _ = self.run_candidate(size=25, site_states={'mteam': self.state, 'kamept': other})
+        self.assertEqual(result['added'], 1)
+        self.assertEqual(self.qbit.deleted, ['mteam-old'])
+        self.assertEqual(other.count(), 1)
+
+    def test_no_deletable_local_seed_does_not_fall_back_to_other_site(self):
+        other = BrushStateStore(self.root / 'kamept.sqlite3', site_id='kamept')
+        self.service.runtime.brush_state_provider = lambda: {'mteam': self.state, 'kamept': other}
+        self.add('kamept-oldest', 50, store=other)
+        self.add('protected-local', 100)
+        self.state.set_protected('protected-local', True)
+        self.qbit.free = 15*GIB
+        self.assertEqual(self.reclaim(), (0, 0))
+        self.assertEqual(self.qbit.deleted, [])
+        self.assertIn('本站没有可清理', self.service.retention.last_recovery_message)
+        self.assertEqual(other.count(), 1)
+
+    def test_foreign_pending_delete_is_never_finalized_by_local_reclaimer(self):
+        other = BrushStateStore(self.root / 'kamept.sqlite3', site_id='kamept')
+        self.service.runtime.brush_state_provider = lambda: {'mteam': self.state, 'kamept': other}
+        task = self.add('kamept-oldest', 50, store=other)
+        self.add('mteam-old', 100)
+        other.set_pending_space_deletion({'task': task, 'available': 15*GIB})
+        self.qbit.free = 15*GIB
+        self.assertEqual(self.reclaim(), (0, 0))
+        self.assertEqual(self.qbit.deleted, [])
+        self.assertIsNotNone(other.pending_space_deletion())
+        self.assertEqual(other.count(), 1)
+
+    def test_candidate_waits_when_only_another_sites_seed_could_free_space(self):
+        other = BrushStateStore(self.root / 'kamept.sqlite3', site_id='kamept')
+        self.add('kamept-oldest', 50, store=other)
+        self.add('protected-mteam', 100)
+        self.state.set_protected('protected-mteam', True)
+        self.qbit.free = 35*GIB
+        result, item, _ = self.run_candidate(size=25, site_states={'mteam': self.state, 'kamept': other})
+        self.assertEqual(result['added'], 0)
+        self.assertEqual(self.qbit.deleted, [])
+        self.assertEqual(other.count(), 1)
+        self.assertIn('本站没有可清理', item['reason'])

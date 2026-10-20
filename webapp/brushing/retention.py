@@ -114,7 +114,7 @@ class BrushRetention:
         self, qbit, values: dict[str, Any], *, required_bytes=0, reserved_bytes=0,
         candidate_hashes=None,
     ) -> tuple[int, int]:
-        """Reclaim globally until the reserve also covers a verified new candidate."""
+        """Reclaim this site only until the reserve covers a verified new candidate."""
         with self.runtime._reconcile_lock:
             self.last_recovery_message = ""
             return self._reclaim_space_inner(
@@ -126,7 +126,8 @@ class BrushRetention:
         candidate_hashes: set[str],
     ) -> tuple[int, int]:
         provider = self.runtime.brush_state_provider
-        stores = list(provider().values()) if provider else [self.state]
+        all_stores = list(provider().values()) if provider else [self.state]
+        stores = [self.state]  # Ownership, rather than the shared physical disk, limits deletion.
         deleted = freed = 0
         while True:
             self.runtime._check_stopped()
@@ -137,6 +138,17 @@ class BrushRetention:
                 if candidate_hashes.intersection(str(task.get(key) or "").lower()
                                                 for key in ("hash", "infohash_v1", "infohash_v2")):
                     raise TorrentAlreadyExists(task)
+            # Another site's asynchronous deletion may still release enough disk.
+            # Wait for it without deleting or rewriting that site's task records.
+            foreign_waiting = any(
+                (any(str(task.get("hash", "")).lower() == str(operation["task"]["hash"]).lower()
+                     for task in tasks) or available <= operation["available"])
+                for store in all_stores if store is not self.state
+                if (operation := store.pending_space_deletion())
+            )
+            if foreign_waiting:
+                self.last_recovery_message = "等待其他站点已发出的删除释放空间；本站不会删除其他站点任务"
+                break
             pending = next(((store, operation) for store in stores
                             if (operation := store.pending_space_deletion())), None)
             if pending:
@@ -152,9 +164,11 @@ class BrushRetention:
                 deleted += 1
                 freed += BrushPolicy._task_size_bytes(task)
                 continue
-            if not BrushPolicy._needs_space_recovery(available - required_bytes, values):
+            if not BrushPolicy._needs_space_recovery(
+                available - required_bytes, values, for_download=required_bytes > 0,
+            ):
                 break
-            # Refresh category protection before every deletion, including other sites.
+            # Refresh this site's category protection before every individual deletion.
             records = {}
             for store in stores:
                 store.refresh_protection(tasks)
@@ -165,7 +179,7 @@ class BrushRetention:
                           if str(task.get("hash", "")).lower() in records
                           and float(task.get("progress", 0) or 0) >= 1]
             if not candidates:
-                self.last_recovery_message = "剩余空间仍达到下限，没有可清理的已完成任务（保留任务不参与清理）"
+                self.last_recovery_message = "剩余空间仍达到下限，本站没有可清理的已完成任务（保留任务不参与清理，不删除其他站点任务）"
                 break
 
             def added_at(task):

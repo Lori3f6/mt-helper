@@ -436,7 +436,9 @@ class BrushCycle:
                 if hashes.intersection(str(task.get(key) or "").lower()
                                        for key in ("hash", "infohash_v1", "infohash_v2")):
                     raise TorrentAlreadyExists(task)
-            if BrushPolicy._needs_space_recovery(budget["available_bytes"] - size, values):
+            if BrushPolicy._needs_space_recovery(
+                budget["available_bytes"] - size, values, for_download=True,
+            ):
                 set_candidate_progress(item_index, name, "符合：正在回收最早添加的已完成任务", result="adding")
                 removed, _ = self.retention.reclaim_space(
                     qbit, values, required_bytes=size, reserved_bytes=unseen_cycle_reservations,

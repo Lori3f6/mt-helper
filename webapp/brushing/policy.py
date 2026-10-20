@@ -250,9 +250,13 @@ class BrushPolicy:
         return delta / (elapsed / 3600)
 
     @staticmethod
-    def _needs_space_recovery(available: int, values: dict[str, Any]) -> bool:
+    def _needs_space_recovery(
+        available: int, values: dict[str, Any], *, for_download: bool = False,
+    ) -> bool:
         minimum = max(0, int(float(values.get("common_min_free_space_gb", 0) or 0) * 1024**3))
-        return available <= minimum
+        # Final admission accepts equality; do not delete another seed once a
+        # verified candidate already fits while keeping the configured reserve.
+        return available < minimum if for_download else available <= minimum
 
     @staticmethod
     def _over_space_budget(
