@@ -216,12 +216,16 @@ class DownloadAdmission:
                 self._persist()
             return snapshot
 
-    def _check_limits(self, entry: _Reservation, snapshot: _Snapshot, values: Mapping[str, Any]) -> None:
-        entries = [item for item in self._reservations.values() if item.client_id == entry.client_id]
+    def space_snapshot(self, values: Mapping[str, Any], qbit: Any) -> dict[str, Any]:
+        """Read the same physical budget used by final download admission."""
+        self._refresh(values, qbit)
+        client_id = self.client_id(values)
+        with self._lock:
+            return self._physical_budget(client_id, self._snapshots[client_id])
+
+    def _physical_budget(self, client_id: str, snapshot: _Snapshot) -> dict[str, Any]:
+        entries = [item for item in self._reservations.values() if item.client_id == client_id]
         unseen = [item for item in entries if self._match(item, snapshot.tasks) is None]
-        total_limit = max(1, _integer(values.get("common_max_total_tasks"), 500) or 500)
-        if len(snapshot.tasks) + len(unseen) + 1 > total_limit:
-            raise WebAppError(f"qBittorrent 总任务名额已达到 {total_limit}，包括正在添加和待确认的任务")
         pending_bytes = 0
         for task in snapshot.tasks:
             pending = _pending_bytes(task)
@@ -234,13 +238,27 @@ class DownloadAdmission:
                                    if str(row.get("qbit_hash") or "").lower() in hashes)
                 pending = max([pending, *known_sizes])
             pending_bytes += pending
-        remaining = snapshot.free_bytes - pending_bytes
-        remaining -= sum(item.size_bytes for item in unseen) + entry.size_bytes
+        reserved = sum(item.size_bytes for item in unseen)
+        return {"tasks": snapshot.tasks, "free_bytes": snapshot.free_bytes,
+                "pending_bytes": pending_bytes, "reserved_bytes": reserved,
+                "available_bytes": snapshot.free_bytes - pending_bytes - reserved}
+
+    def _check_limits(self, entry: _Reservation, snapshot: _Snapshot, values: Mapping[str, Any]) -> None:
+        entries = [item for item in self._reservations.values() if item.client_id == entry.client_id]
+        unseen = [item for item in entries if self._match(item, snapshot.tasks) is None]
+        total_limit = max(1, _integer(values.get("common_max_total_tasks"), 500) or 500)
+        if len(snapshot.tasks) + len(unseen) + 1 > total_limit:
+            raise WebAppError(f"qBittorrent 总任务名额已达到 {total_limit}，包括正在添加和待确认的任务")
+        budget = self._physical_budget(entry.client_id, snapshot)
+        remaining = budget["available_bytes"] - entry.size_bytes
         minimum = _limit_bytes(values, "common_min_free_space_gb")
         if remaining < minimum:
             raise WebAppError(
-                f"真实磁盘空间不足：计入全部任务待下载部分及预留后剩余 {format_bytes(max(0, remaining))}，"
-                f"需保留 {format_bytes(minimum)}"
+                f"真实磁盘空间不足：qBittorrent 实际剩余 {format_bytes(budget['free_bytes'])}"
+                f" - 现有任务待下载 {format_bytes(budget['pending_bytes'])}"
+                f" - 待确认预留 {format_bytes(budget['reserved_bytes'])}"
+                f" - 本种大小 {format_bytes(entry.size_bytes)} = 添加后 {format_bytes(remaining)}"
+                f" < 剩余空间下限 {format_bytes(minimum)}"
             )
 
         brush_size = 0

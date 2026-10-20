@@ -6,7 +6,8 @@ import time
 from typing import Any
 
 from ..brush_score import efficiency_reference, torrent_efficiency
-from ..errors import WebAppError
+from ..errors import TorrentAlreadyExists, WebAppError
+from ..formatting import format_bytes
 from ..settings_schema import is_qbit_configured
 from .constants import EFFICIENCY_MIN_SAMPLE_TASKS, EVICT_REASON_PREFIX
 from .deletion_report import deletion_snapshot
@@ -98,20 +99,44 @@ class BrushRetention:
             message += f"；{self.last_recovery_message}"
         return {"deleted": deleted, "message": message}
 
-    def reclaim_space(self, qbit, values: dict[str, Any]) -> tuple[int, int]:
-        """Reclaim globally in FIFO order, only at the physical reserve threshold."""
+    def space_snapshot(self, qbit, values, *, reserved_bytes=0):
+        admission = self.runtime.download_admission
+        if admission is not None:
+            return admission.space_snapshot(values, qbit)
+        tasks = qbit.tasks()
+        free = qbit.free_space()
+        pending = sum(BrushPolicy._task_pending_bytes(task) for task in tasks)
+        reserved_bytes = max(0, reserved_bytes(tasks) if callable(reserved_bytes) else reserved_bytes)
+        return {"tasks": tasks, "free_bytes": free, "pending_bytes": pending,
+                "reserved_bytes": reserved_bytes, "available_bytes": free - pending - reserved_bytes}
+
+    def reclaim_space(
+        self, qbit, values: dict[str, Any], *, required_bytes=0, reserved_bytes=0,
+        candidate_hashes=None,
+    ) -> tuple[int, int]:
+        """Reclaim globally until the reserve also covers a verified new candidate."""
         with self.runtime._reconcile_lock:
             self.last_recovery_message = ""
-            return self._reclaim_space_inner(qbit, values)
+            return self._reclaim_space_inner(
+                qbit, values, max(0, required_bytes), reserved_bytes, candidate_hashes or set(),
+            )
 
-    def _reclaim_space_inner(self, qbit, values: dict[str, Any]) -> tuple[int, int]:
+    def _reclaim_space_inner(
+        self, qbit, values: dict[str, Any], required_bytes: int, reserved_bytes,
+        candidate_hashes: set[str],
+    ) -> tuple[int, int]:
         provider = self.runtime.brush_state_provider
         stores = list(provider().values()) if provider else [self.state]
         deleted = freed = 0
         while True:
             self.runtime._check_stopped()
-            tasks = qbit.tasks()
-            available = qbit.free_space() - sum(BrushPolicy._task_pending_bytes(task) for task in tasks)
+            budget = self.space_snapshot(qbit, values, reserved_bytes=reserved_bytes)
+            tasks = budget["tasks"]
+            available = budget["available_bytes"]
+            for task in tasks:
+                if candidate_hashes.intersection(str(task.get(key) or "").lower()
+                                                for key in ("hash", "infohash_v1", "infohash_v2")):
+                    raise TorrentAlreadyExists(task)
             pending = next(((store, operation) for store in stores
                             if (operation := store.pending_space_deletion())), None)
             if pending:
@@ -122,12 +147,12 @@ class BrushRetention:
                         or available <= operation["available"]):
                     self.last_recovery_message = "等待上次删除任务及磁盘空间释放，暂缓继续清理"
                     break
-                self._record_space_deletion(store, task, record, operation["snapshot"])
+                self._record_space_deletion(store, task, record, operation["snapshot"], operation.get("required_bytes", 0))
                 store.set_pending_space_deletion(None)
                 deleted += 1
                 freed += BrushPolicy._task_size_bytes(task)
                 continue
-            if not BrushPolicy._needs_space_recovery(available, values):
+            if not BrushPolicy._needs_space_recovery(available - required_bytes, values):
                 break
             # Refresh category protection before every deletion, including other sites.
             records = {}
@@ -160,16 +185,17 @@ class BrushRetention:
             self.runtime._check_stopped()
             snapshot = deletion_snapshot(task, record, observed_unix=time.time(), delete_files=True)
             store.set_pending_space_deletion({"task": task, "record": record,
-                                              "available": available, "snapshot": snapshot})
+                                              "available": available, "snapshot": snapshot, "required_bytes": required_bytes})
             qbit.delete(torrent_hash, delete_files=True)
             removed = False
             recovered = False
             for _ in range(20):
                 self.runtime._check_stopped()
-                remaining = qbit.tasks()
+                budget = self.space_snapshot(qbit, values, reserved_bytes=reserved_bytes)
+                remaining = budget["tasks"]
                 removed = not any(str(item.get("hash", "")).lower() == torrent_hash.lower()
                                   for item in remaining)
-                current = qbit.free_space() - sum(BrushPolicy._task_pending_bytes(item) for item in remaining)
+                current = budget["available_bytes"]
                 recovered = current > available
                 if removed and recovered:
                     break
@@ -177,21 +203,23 @@ class BrushRetention:
             if not removed or not recovered:
                 self.last_recovery_message = "等待删除任务及磁盘空间释放，暂缓继续清理"
                 break
-            self._record_space_deletion(store, task, record, snapshot)
+            self._record_space_deletion(store, task, record, snapshot, required_bytes)
             store.set_pending_space_deletion(None)
             deleted += 1
             freed += BrushPolicy._task_size_bytes(task)
         return deleted, freed
 
     @staticmethod
-    def _record_space_deletion(store, task, record, snapshot):
+    def _record_space_deletion(store, task, record, snapshot, required_bytes=0):
         torrent_hash = str(task["hash"])
+        trigger = (f"为新种预留 {format_bytes(required_bytes)} 后剩余空间达到下限"
+                   if required_bytes else "剩余空间达到下限")
         store.record_log_event(
             "deleted", source="磁盘超限", mteam_id=str(record.get("mteam_id", "")),
             qbit_hash=torrent_hash, name=str(task.get("name", "")),
             category=str(task.get("category", "")), size_bytes=BrushPolicy._task_size_bytes(task),
             discount=str(record.get("discount", "")),
-            reason=f"{EVICT_REASON_PREFIX}(剩余空间达到下限，优先清理最早加入的任务)",
+            reason=f"{EVICT_REASON_PREFIX}({trigger}，优先清理最早加入的任务)",
             message="空间不足，已删除最早加入的已完成刷流任务", task_snapshot=snapshot,
         )
         store.record_deletion_cooldown(str(record.get("mteam_id", "")), 24, "evict", time.time())

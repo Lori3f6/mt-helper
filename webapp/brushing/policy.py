@@ -274,7 +274,8 @@ class BrushPolicy:
     @staticmethod
     def _space_rejection_reason(
         brush_size: int, available: int, values: dict[str, Any], extra: int = 0,
-        *, global_size: int | None = None,
+        *, global_size: int | None = None, check_physical: bool = True,
+        space_snapshot: dict[str, Any] | None = None,
     ) -> str:
         site_max_space = int(float(values.get("brush_max_space_gb", 0) or 0) * 1024**3)
         global_max_space = int(float(values.get("common_brush_max_space_gb", 0) or 0) * 1024**3)
@@ -297,10 +298,18 @@ class BrushPolicy:
                 f"本站刷流空间超出上限（添加后 {format_bytes(brush_size + extra)}"
                 f" > {format_bytes(site_max_space)}）"
             )
-        if available - extra < max(0, min_free):
+        if check_physical and available - extra < max(0, min_free):
+            if space_snapshot is not None:
+                arithmetic = (
+                    f"qBittorrent 实际剩余 {format_bytes(space_snapshot['free_bytes'])}"
+                    f" - 现有任务待下载 {format_bytes(space_snapshot['pending_bytes'])}"
+                    f" - 待确认预留 {format_bytes(space_snapshot['reserved_bytes'])}"
+                )
+            else:
+                arithmetic = f"新增前可用预算 {format_bytes(available)}"
             reasons.append(
-                f"磁盘可用空间不足（扣除所有未完成任务后 {format_bytes(available - extra)}"
-                f" < {format_bytes(min_free)}）"
+                f"磁盘可用空间不足（{arithmetic} - 本种大小 {format_bytes(extra)}"
+                f" = 添加后 {format_bytes(available - extra)} < 剩余空间下限 {format_bytes(min_free)}）"
             )
         return "；".join(reasons)
 

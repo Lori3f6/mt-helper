@@ -255,3 +255,135 @@ class BrushRetentionTests(unittest.TestCase):
             with self.subTest(hashes=hashes, protected=protected), self.assertRaises(WebAppError):
                 tasks.protect_brush_tasks(hashes, protected)
         self.assertFalse(self.state.rows()[0]['protected'])
+
+    def run_candidate(self, *, size=20, discount='FREE', payload_size=None, on_fetch=None, shared_admission=False, quota=0):
+        from datetime import datetime, timezone
+        from webapp.drivers.base import SiteDriver, TorrentCandidate
+        from webapp.drivers.torrent_metadata import torrent_info_hashes
+        self.settings.update({'mt_api_key': 'fixture', 'mt_rss_url_brush': 'https://site.test/rss',
+                              'common_min_free_space_gb': 20, 'brush_max_space_gb': quota,
+                              'common_brush_max_space_gb': 0, 'common_free_remaining_hours': 0,
+                              'common_api_delay_min_seconds': 0, 'common_api_delay_max_seconds': 0,
+                              'common_torrent_dir': str(self.root)})
+        payload = f'd4:infod6:lengthi{(payload_size or size)*GIB}eee'.encode()
+        hashes = torrent_info_hashes(payload)
+        driver = Mock(spec=SiteDriver)
+        driver.list_candidates.return_value = [{'id': '123', 'title': 'new candidate', 'size': size*GIB}]
+        driver.get_torrent.return_value = TorrentCandidate(
+            '123', 'new candidate', size*GIB, discount=discount,
+            download_multiplier=0 if discount == 'FREE' else 1, seeders=1, leechers=2,
+            published_at=datetime.now(timezone.utc).isoformat(),
+        )
+        def fetch(_candidate):
+            if on_fetch:
+                on_fetch()
+            return payload
+        driver.fetch_torrent.side_effect = fetch
+        def add_file(_path, category, _tags, name, _save_path):
+            self.qbit.items.append({'hash': next(iter(hashes)), 'name': name, 'category': category,
+                                    'size': size*GIB, 'amount_left': size*GIB, 'progress': 0})
+            return 'Ok.'
+        self.qbit.add_torrent_file = Mock(side_effect=add_file)
+        service = BrushService(self.settings, state=self.state, site_client_factory=lambda *_: driver)
+        if shared_admission:
+            service.runtime.download_admission = DownloadAdmission(lambda: [
+                {**row, 'site_id': service.runtime.site_policy.site_id, 'purpose': 'brush'}
+                for row in self.state.rows()])
+        with patch('webapp.brush.QBitClient', return_value=self.qbit):
+            result = service._execute_cycle()
+        return result, service.status()['cycle_report']['items'][0], driver
+
+    def test_qualifying_new_candidate_reclaims_oldest_then_downloads(self):
+        self.add('newer', 200)
+        self.add('oldest', 100)
+        self.qbit.free = 35*GIB
+        result, item, _ = self.run_candidate(shared_admission=True)
+        self.assertEqual(self.qbit.deleted, ['oldest'])
+        self.assertEqual(result['added'], 1)
+        self.assertEqual(result['deleted'], 1)
+        self.assertEqual(item['space_budget']['after_add_bytes'], 25*GIB)
+        self.qbit.add_torrent_file.assert_called_once()
+
+    def test_candidate_size_is_included_until_enough_old_tasks_are_reclaimed(self):
+        self.add('third', 300)
+        self.add('second', 200)
+        self.add('first', 100)
+        self.qbit.free = 35*GIB
+        result, _, _ = self.run_candidate(size=30)
+        self.assertEqual(self.qbit.deleted, ['first', 'second'])
+        self.assertEqual(result['added'], 1)
+
+    def test_nonqualifying_candidate_never_reclaims_old_tasks(self):
+        self.add('old', 100)
+        self.qbit.free = 35*GIB
+        result, _, driver = self.run_candidate(discount='NORMAL')
+        self.assertEqual(result['added'], 0)
+        self.assertEqual(self.qbit.deleted, [])
+        driver.fetch_torrent.assert_not_called()
+
+    def test_real_torrent_size_limit_is_checked_before_reclamation(self):
+        self.add('old', 100)
+        self.qbit.free = 35*GIB
+        result, item, _ = self.run_candidate(payload_size=200)
+        self.assertEqual(result['added'], 0)
+        self.assertEqual(self.qbit.deleted, [])
+        self.assertIn('种子大小超过最大限制', item['reason'])
+
+    def test_duplicate_hash_does_not_reclaim_old_tasks(self):
+        from webapp.drivers.torrent_metadata import torrent_info_hashes
+        duplicate_hash = next(iter(torrent_info_hashes(f'd4:infod6:lengthi{20*GIB}eee'.encode())))
+        self.add(duplicate_hash, 100)
+        self.qbit.free = 35*GIB
+        result, item, _ = self.run_candidate()
+        self.assertEqual(self.qbit.deleted, [])
+        self.assertEqual(result['added'], 0)
+        self.assertEqual(item['result'], 'existing')
+
+    def test_latest_space_is_used_if_space_recovers_during_fetch(self):
+        self.add('old', 100)
+        self.qbit.free = 35*GIB
+        result, item, _ = self.run_candidate(on_fetch=lambda: setattr(self.qbit, 'free', 100*GIB))
+        self.assertEqual(result['added'], 1)
+        self.assertEqual(self.qbit.deleted, [])
+        self.assertEqual(item['space_budget']['free_bytes'], 100*GIB)
+
+    def test_no_eligible_old_task_reports_complete_budget_and_does_not_add(self):
+        self.add('protected', 100)
+        self.state.set_protected('protected', True)
+        self.qbit.free = 35*GIB
+        result, item, _ = self.run_candidate()
+        self.assertEqual(result['added'], 0)
+        self.assertEqual(self.qbit.deleted, [])
+        for text in ['qBittorrent 实际剩余 35.00 GB', '现有任务待下载 0 B',
+                     '待确认预留 0 B', '本种大小 20.00 GB', '添加后 15.00 GB',
+                     '剩余空间下限 20.00 GB', '没有可清理的已完成任务']:
+            self.assertIn(text, item['reason'])
+
+    def test_candidate_waits_for_confirmed_space_release_before_adding(self):
+        self.add('oldest', 100)
+        self.add('newer', 200)
+        self.qbit.free = 35*GIB
+        self.qbit.release_files = False
+        with patch('webapp.brushing.retention.time.sleep'):
+            result, item, _ = self.run_candidate()
+        self.assertEqual(result['added'], 0)
+        self.assertEqual(self.qbit.deleted, ['oldest'])
+        self.assertIn('等待删除任务及磁盘空间释放', item['reason'])
+        self.qbit.add_torrent_file.assert_not_called()
+
+    def test_quota_rejection_does_not_delete_old_tasks(self):
+        self.add('old', 100)
+        self.qbit.free = 35*GIB
+        result, item, driver = self.run_candidate(quota=25)
+        self.assertEqual(result['added'], 0)
+        self.assertEqual(self.qbit.deleted, [])
+        self.assertIn('本站刷流空间超出上限', item['reason'])
+        driver.fetch_torrent.assert_not_called()
+
+    def test_real_torrent_exceeding_quota_does_not_trigger_reclamation(self):
+        self.add('old', 100)
+        self.qbit.free = 35*GIB
+        result, item, _ = self.run_candidate(size=20, payload_size=40, quota=35)
+        self.assertEqual(result['added'], 0)
+        self.assertEqual(self.qbit.deleted, [])
+        self.assertIn('本站刷流空间超出上限', item['reason'])

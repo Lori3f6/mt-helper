@@ -505,15 +505,14 @@ class WebBackendTests(unittest.TestCase):
                 service = BrushService(settings)
                 qbit = Mock()
                 qbit.free_space.return_value = 10**12
-                qbit.tasks.side_effect = [
-                    [],
-                    [{"hash": "HASH2", "name": "[2][刷流][Two-X]"}],
-                    [
-                        {"hash": "HASH2", "name": "[2][刷流][Two-X]"},
-                        {"hash": "HASH1", "name": "[1][刷流][Free]"},
-                    ],
-                ]
-                qbit.add_torrent_file.return_value = "OK."
+                task_items = []
+                qbit.tasks.side_effect = lambda: list(task_items)
+                def add_file(_path, category, _tags, name, _save_path):
+                    task_items.append({"hash": f"HASH{len(task_items)}", "name": name,
+                                       "category": category, "size": 1024**3,
+                                       "progress": 0, "amount_left": 1024**3})
+                    return "OK."
+                qbit.add_torrent_file.side_effect = add_file
                 mt = Mock()
                 mt.list_candidates.return_value = []
                 mt.get_torrent.side_effect = [
