@@ -47,7 +47,7 @@ export const GENERIC_SETTING_FIELDS = [
   "max_space_gb", "min_torrent_size_gb", "max_torrent_size_gb",
   "publish_before_hours", "max_unfinished_downloads", "free_only", "free_remaining_hours",
   "downloaders_to_seeders_ratio", "nexusphp_url", "nexusphp_cookie", "nexusphp_torrents_path",
-  "nexusphp_timezone", "nexusphp_timeout_seconds", "nexusphp_request_delay_seconds",
+  "nexusphp_timezone", "nexusphp_proxy_url", "nexusphp_timeout_seconds", "nexusphp_request_delay_seconds",
   "nexusphp_auto_refresh_cookie", "kamept_user_id",
   "bark_cookie_expired_enabled", "bark_cookie_expired_level",
   "bark_examination_passed_enabled", "bark_examination_passed_level",

@@ -34,7 +34,8 @@ class HeadlessBrowser:
 
     def __init__(
         self, origin: str, cookie: str, *, timeout: float = 30,
-        user_agent: str = "", cancellation: CancellationToken | None = None,
+        user_agent: str = "", proxy_url: str = "",
+        cancellation: CancellationToken | None = None,
     ) -> None:
         parsed = urlsplit(origin)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
@@ -43,6 +44,7 @@ class HeadlessBrowser:
         self.timeout = max(1.0, min(float(timeout), 120.0))
         self.cancellation = cancellation
         self.user_agent = user_agent
+        self.proxy_url = proxy_url.strip()
         jar = SimpleCookie()
         try:
             jar.load(cookie)
@@ -97,7 +99,10 @@ class HeadlessBrowser:
             await self._release()
             raise OperationCancelled()
         try:
-            self._browser = await self._playwright.chromium.launch(headless=True, proxy={"server": "http://192.168.31.203:7890"})
+            launch_options: dict[str, Any] = {"headless": True}
+            if self.proxy_url:
+                launch_options["proxy"] = {"server": self.proxy_url}
+            self._browser = await self._playwright.chromium.launch(**launch_options)
             if self._closing.is_set():
                 await self._release()
                 raise OperationCancelled()

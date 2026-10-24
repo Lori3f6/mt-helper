@@ -681,6 +681,7 @@
             <label data-kamept-setting hidden>用户 ID（可选，留空自动识别）<input name="kamept_user_id" type="text" inputmode="numeric" pattern="[0-9]+" disabled></label>
             <label data-nexusphp-setting hidden>种子列表路径<input name="nexusphp_torrents_path" type="text" value="/torrents.php" required disabled></label>
             <label data-nexusphp-setting hidden>页面时区<input name="nexusphp_timezone" type="text" value="Asia/Shanghai" required disabled></label>
+            <label data-nexusphp-setting hidden><span class="label-with-help">无头浏览器代理 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">留空直连；需要代理时填写 HTTP 或 SOCKS5 地址及端口。仅用于本站的无头浏览器请求。</span></span></span><input name="nexusphp_proxy_url" type="url" placeholder="例如 http://192.168.1.2:7890；留空直连" disabled></label>
             <label data-nexusphp-setting hidden>页面超时（秒）<input name="nexusphp_timeout_seconds" type="number" min="5" max="120" value="30" disabled></label>
             <label data-nexusphp-setting hidden>请求间隔（秒）<input name="nexusphp_request_delay_seconds" type="number" min="0.1" max="3600" step="0.1" value="3" disabled></label>
             <label class="check"><input name="free_only" type="checkbox" checked> 只刷明确免费的种子</label>

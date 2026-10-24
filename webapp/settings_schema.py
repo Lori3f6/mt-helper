@@ -450,6 +450,7 @@ NEXUSPHP_DEFAULTS: dict[str, Any] = {
     "nexusphp_cookie_refresh_minutes": 15,
     "nexusphp_torrents_path": "/torrents.php",
     "nexusphp_timezone": "Asia/Shanghai",
+    "nexusphp_proxy_url": "",
     "nexusphp_timeout_seconds": 30,
     "nexusphp_request_delay_seconds": 3.0,
     "bark_cookie_expired_enabled": False,
