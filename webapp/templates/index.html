@@ -374,10 +374,10 @@
           <legend>qBittorrent 资源 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">任务上限统计全部任务；剩余空间下限保护 qBittorrent 所在磁盘。</span></span></legend>
           <div class="grid two">
             <label>全部任务数上限<input name="common_max_total_tasks" type="number" min="1" step="1" value="500"></label>
-            <label><span class="label-with-help">剩余空间下限（GB） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看剩余空间下限说明" aria-describedby="common-min-free-space-help" aria-expanded="false">?</button><span id="common-min-free-space-help" class="help-popover" role="tooltip">用于保护 qBittorrent 所在磁盘。可用预算＝qBittorrent 报告的实际剩余空间－所有任务尚未下载的部分，包含刷魔、手动添加及保留任务。新增任务还会扣除新种大小和待确认添加的空间预留。<br><br>刷流在现有任务的可用预算达到下限，或已验证的新种加入后预算将低于下限时回收：仅在当前站点内按添加时间从早到晚删除已完成任务及文件，每删一个重新读取任务和实际空间，扣除新种大小后预算大于或等于下限即停止，再添加下载。回收前先确认优惠、大小和实际种子文件合格且哈希不重复。未确认空间释放或没有可删任务时暂停添加，保留任务始终不参与清理。<br><br>例如实际剩余 100 GB、现有任务还需下载 30 GB，可用预算为 70 GB；下限设为 80 GB 就会触发回收。保留任务不会被删，但仍占用真实磁盘。设为 0 不关闭物理空间检查。此下限也用于刷魔和手动添加的空间准入，刷魔清理按自身策略执行。</span></span></span>
+            <label><span class="label-with-help">剩余空间下限（GB） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看剩余空间下限说明" aria-describedby="common-min-free-space-help" aria-expanded="false">?</button><span id="common-min-free-space-help" class="help-popover" role="tooltip">用于保护 qBittorrent 所在磁盘。可用预算＝qBittorrent 报告的实际剩余空间－所有任务尚未下载的部分，包含刷魔、手动添加及保留任务。新增任务还会扣除新种大小和待确认添加的空间预留。<br><br>刷流在现有任务的可用预算达到下限，或已验证的新种加入后预算将低于下限时回收：仅在当前站点内按添加时间从早到晚删除已完成任务及文件，每删一个重新读取任务和实际空间，等待任务移除及完整空间释放确认；读数未更新或仅部分释放时不继续删除。扣除新种大小后预算大于或等于下限即停止，再添加下载。回收前先确认优惠、大小和实际种子文件合格且哈希不重复。未确认空间释放或没有可删任务时暂停添加，保留任务始终不参与清理。<br><br>例如实际剩余 100 GB、现有任务还需下载 30 GB，可用预算为 70 GB；下限设为 80 GB 就会触发回收。保留任务不会被删，但仍占用真实磁盘。设为 0 不关闭物理空间检查。此下限也用于刷魔和手动添加的空间准入，刷魔清理按自身策略执行。</span></span></span>
               <input name="common_min_free_space_gb" type="number" min="0" step="any" value="80">
             </label>
-            <label><span class="label-with-help">总刷流空间上限（GB，0 不限制） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看总刷流空间上限说明" aria-describedby="common-brush-max-space-help" aria-expanded="false">?</button><span id="common-brush-max-space-help" class="help-popover" role="tooltip">限制所有站点受管刷流任务的完整大小总和，包含已完成任务和未完成任务的完整大小，不按已下载进度折算，也不是磁盘真实占用。待确认的刷流添加请求也会预留额度。刷魔任务和手动保留的任务不计入此额度；在 qBittorrent 中改分类而自动保留的任务同样不计入。<br><br>此上限只限制新增，不触发删除。已有任务超限时继续保留，暂停新增；例如上限 500 GB、已用 490 GB，20 GB 的新种会被跳过。每站自己的刷流空间上限也同时生效，新增必须同时满足总额度、本站额度和物理剩余空间要求。<br><br>设为 0 只取消总刷流额度限制，本站上限和剩余空间下限仍生效。若希望空间够就持续保种，可取消总额度并按实际需要设置剩余空间下限。</span></span></span>
+            <label><span class="label-with-help">总刷流空间上限（GB，0 不限制） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看总刷流空间上限说明" aria-describedby="common-brush-max-space-help" aria-expanded="false">?</button><span id="common-brush-max-space-help" class="help-popover" role="tooltip">限制所有站点受管刷流任务的完整大小总和，包含已完成任务和未完成任务的完整大小，不按已下载进度折算，也不是磁盘真实占用。待确认的刷流添加请求也会预留额度。刷魔任务和手动保留的任务不计入此额度；在 qBittorrent 中改分类而自动保留的任务同样不计入。<br><br>没有合格新种时，不会仅因达到容量上限而删种。新种经优惠、大小、种子文件及哈希校验后，若放不下，才在发起下载的站点内按添加时间逐个删除最早的已完成任务；每删一个确认空间释放并重新核算，能容纳新种即停止。例如上限 800 GB、已用 790 GB、新种 20 GB，删除一个 10 GB 的最老任务后达到 800 GB，就不再删除。任务按整种删除，不能保证恰好填满上限。每站自己的刷流空间上限也同时生效，新增必须同时满足总额度、本站额度和物理剩余空间要求。<br><br>设为 0 只取消总刷流额度限制，本站上限和剩余空间下限仍生效。若希望空间够就持续保种，可取消总额度并按实际需要设置剩余空间下限。</span></span></span>
               <input name="common_brush_max_space_gb" type="number" min="0" step="any" value="0">
             </label>
             <label><span class="label-with-help">自动任务保存路径 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填写 qBittorrent 可访问的路径；Docker 部署时用 qBittorrent 容器内路径。</span></span></span>
@@ -609,7 +609,7 @@
         </fieldset>
 
         <fieldset>
-          <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">容量上限仅限制新增；保留任务不计入。达到容量上限不会删除已有任务。0 表示不限。</span></span></legend>
+          <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">空间够就保留；只有合格新种放不下时，才逐个置换本站最早的已完成任务，够用即停。保留任务不参与。0 表示不限。</span></span></legend>
           <div class="grid two">
             <label class="check"><input name="brush_enabled" type="checkbox"> 启用后台刷流</label>
             <label>运行间隔（秒）<input name="brush_interval_seconds" type="number" min="30" step="1" value="120"></label>
@@ -653,7 +653,7 @@
 
         <fieldset>
           <legend>长期保种</legend>
-          <p class="field-help">空间充足时一直保留。扣除所有任务待下载部分后，剩余空间达到通用设置的下限时，仅在当前站点内按添加时间从早到晚清理已完成任务；每删除一个检查一次，超过下限即停止。合格的新种放不下时，先为新种回收足够空间再下载。容量额度只限制新增，不触发删除。</p>
+          <p class="field-help">空间充足时一直保留。扣除所有任务待下载部分后，剩余空间达到通用设置的下限时，仅在当前站点内按添加时间从早到晚清理已完成任务；每删除一个检查一次，超过下限即停止。合格的新种放不下时，先为新种回收足够空间再下载。容量额度不足时也仅为已验证的新种逐个置换本站最早任务，够用即停。</p>
           <p class="field-help">在任务列表点击“保留”，或在 qBittorrent 中改变任务分类，即可退出自动清理和刷流空间统计。保留状态持续生效；点击“恢复刷流管理”可重新纳入。保留文件的实际磁盘占用仍会影响物理剩余空间。</p>
 
           <div class="test-line"><span id="brush-settings-status" class="test-result"></span></div>

@@ -263,13 +263,13 @@ class BrushRetentionTests(unittest.TestCase):
                 tasks.protect_brush_tasks(hashes, protected)
         self.assertFalse(self.state.rows()[0]['protected'])
 
-    def run_candidate(self, *, size=20, discount='FREE', payload_size=None, on_fetch=None, shared_admission=False, quota=0, site_states=None):
+    def run_candidate(self, *, size=20, discount='FREE', payload_size=None, on_fetch=None, shared_admission=False, quota=0, site_states=None, global_quota=0):
         from datetime import datetime, timezone
         from webapp.drivers.base import SiteDriver, TorrentCandidate
         from webapp.drivers.torrent_metadata import torrent_info_hashes
         self.settings.update({'mt_api_key': 'fixture', 'mt_rss_url_brush': 'https://site.test/rss',
                               'common_min_free_space_gb': 20, 'brush_max_space_gb': quota,
-                              'common_brush_max_space_gb': 0, 'common_free_remaining_hours': 0,
+                              'common_brush_max_space_gb': global_quota, 'common_free_remaining_hours': 0,
                               'common_api_delay_min_seconds': 0, 'common_api_delay_max_seconds': 0,
                               'common_torrent_dir': str(self.root)})
         payload = f'd4:infod6:lengthi{(payload_size or size)*GIB}eee'.encode()
@@ -380,14 +380,13 @@ class BrushRetentionTests(unittest.TestCase):
         self.assertIn('等待删除任务及磁盘空间释放', item['reason'])
         self.qbit.add_torrent_file.assert_not_called()
 
-    def test_quota_rejection_does_not_delete_old_tasks(self):
+    def test_quota_replaces_oldest_only_for_verified_new_candidate(self):
         self.add('old', 100)
         self.qbit.free = 35*GIB
         result, item, driver = self.run_candidate(quota=25)
-        self.assertEqual(result['added'], 0)
-        self.assertEqual(self.qbit.deleted, [])
-        self.assertIn('本站刷流空间超出上限', item['reason'])
-        driver.fetch_torrent.assert_not_called()
+        self.assertEqual(result['added'], 1)
+        self.assertEqual(self.qbit.deleted, ['old'])
+        driver.fetch_torrent.assert_called_once()
 
     def test_real_torrent_exceeding_quota_does_not_trigger_reclamation(self):
         self.add('old', 100)
@@ -509,3 +508,106 @@ class BrushRetentionTests(unittest.TestCase):
         self.assertEqual(self.qbit.deleted, [])
         self.assertEqual(other.count(), 1)
         self.assertIn('本站没有可清理', item['reason'])
+
+    def test_800gb_quota_keeps_exactly_800_after_one_replacement(self):
+        self.add('oldest', 100, size=10)
+        self.add('newer', 200, size=780)
+        result, _, _ = self.run_candidate(size=20, quota=800, shared_admission=True)
+        self.assertEqual(result['added'], 1)
+        self.assertEqual(self.qbit.deleted, ['oldest'])
+        self.assertEqual(sum(t['size'] for t in self.qbit.items), 800*GIB)
+
+    def test_800gb_quota_does_not_delete_when_candidate_already_fits(self):
+        self.add('oldest', 100, size=10)
+        self.add('newer', 200, size=770)
+        result, _, _ = self.run_candidate(size=20, quota=800)
+        self.assertEqual(result['added'], 1)
+        self.assertEqual(self.qbit.deleted, [])
+
+    def test_download_progress_with_stale_free_space_cannot_unlock_next_delete(self):
+        self.add('oldest', 100, size=10)
+        self.add('newer', 200, size=10)
+        downloading = self.add('downloading', 300, progress=0.5, size=100)
+        downloading['amount_left'] = 50*GIB
+        self.qbit.free = 65*GIB
+        self.qbit.release_files = False
+        delete = self.qbit.delete
+        def progress_during_delete(*args, **kwargs):
+            delete(*args, **kwargs)
+            downloading['amount_left'] -= 12*GIB
+        self.qbit.delete = progress_during_delete
+        with patch('webapp.brushing.retention.time.sleep'):
+            self.reclaim()
+            self.reclaim()
+        self.assertEqual(self.qbit.deleted, ['oldest'])
+        self.assertIsNotNone(self.state.pending_space_deletion())
+        # The later disk sample includes both 10 GB freed and 12 GB downloaded.
+        self.qbit.free = 63*GIB
+        self.reclaim()
+        self.assertEqual(self.qbit.deleted, ['oldest'])
+        self.assertIsNone(self.state.pending_space_deletion())
+
+    def test_partial_release_waits_across_restart_instead_of_deleting_more(self):
+        self.add('oldest', 100, size=50)
+        self.add('newer', 200, size=10)
+        self.qbit.free = 5*GIB
+        self.qbit.release_files = False
+        delete = self.qbit.delete
+        def partial(*args, **kwargs):
+            delete(*args, **kwargs)
+            self.qbit.free += GIB
+        self.qbit.delete = partial
+        with patch('webapp.brushing.retention.time.sleep'):
+            self.reclaim()
+        self.service = BrushService(self.settings, state=BrushStateStore(self.root / 'brush.sqlite3'))
+        self.reclaim()
+        self.assertEqual(self.qbit.deleted, ['oldest'])
+        self.qbit.free = 55*GIB
+        self.reclaim()
+        self.assertEqual(self.qbit.deleted, ['oldest'])
+        self.assertIsNone(self.state.pending_space_deletion())
+
+    def test_new_download_while_waiting_does_not_hide_confirmed_release(self):
+        self.add('oldest', 100, size=10)
+        self.add('newer', 200, size=10)
+        self.qbit.free = 15*GIB
+        self.qbit.release_files = False
+        with patch('webapp.brushing.retention.time.sleep'):
+            self.reclaim()
+        self.qbit.free = 25*GIB
+        task = self.add('new-download', 300, progress=0, size=4)
+        task['amount_left'] = 4*GIB
+        self.reclaim()
+        self.assertEqual(self.qbit.deleted, ['oldest'])
+        self.assertIsNone(self.state.pending_space_deletion())
+
+    def test_global_800gb_quota_replaces_only_local_oldest(self):
+        other = BrushStateStore(self.root / 'kamept.sqlite3', site_id='kamept')
+        self.add('foreign-oldest', 50, store=other, size=780)
+        self.add('local-oldest', 100, size=10)
+        result, _, _ = self.run_candidate(size=20, global_quota=800,
+                                          site_states={'local': self.state, 'foreign': other})
+        self.assertEqual(result['added'], 1)
+        self.assertEqual(self.qbit.deleted, ['local-oldest'])
+        self.assertEqual(sum(t['size'] for t in self.qbit.items), 800*GIB)
+
+    def test_impossible_global_quota_does_not_empty_local_site(self):
+        other = BrushStateStore(self.root / 'kamept.sqlite3', site_id='kamept')
+        self.add('foreign-oldest', 50, store=other, size=790)
+        self.add('local-oldest', 100, size=10)
+        result, item, _ = self.run_candidate(size=20, global_quota=800,
+                                             site_states={'local': self.state, 'foreign': other})
+        self.assertEqual(result['added'], 0)
+        self.assertEqual(self.qbit.deleted, [])
+        self.assertIn('本站可清理任务不足', item['reason'])
+
+    def test_generic_site_uses_same_quota_and_release_policy(self):
+        from webapp.sites.generic import GenericSite
+        self.add('oldest', 100, size=10)
+        self.add('newer', 200, size=780)
+        service = BrushService(self.settings, state=self.state,
+                               site_policy=GenericSite('generic-test', 'RSS'))
+        deleted, _ = service.retention.reclaim_space(
+            self.qbit, {**self.values, 'brush_max_space_gb': 800}, required_bytes=20*GIB)
+        self.assertEqual(deleted, 1)
+        self.assertEqual(self.qbit.deleted, ['oldest'])

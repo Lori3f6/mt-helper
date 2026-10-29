@@ -1070,17 +1070,24 @@ class WebBackendTests(unittest.TestCase):
                 qbit.free_space.return_value = 900 * gib
                 qbit.tasks.return_value = [{
                     "hash": "H1",
+                    "category": "刷流",
                     "name": "[1][刷流][Example]",
                     "progress": 0.1,
                     "size": 60 * gib,
                     "amount_left": 54 * gib,
                 }]
 
-                with patch("webapp.brush.QBitClient", return_value=qbit):
+                budget = service.retention.space_snapshot(qbit, settings.load())
+                reason = service.retention.quota_reason(budget, settings.load(), gib)
+                self.assertIn("本站刷流空间超出上限", reason)
+                self.assertIn("61.00 GB", reason)
+                mt = Mock()
+                mt.list_candidates.return_value = []
+                with patch("webapp.brush.QBitClient", return_value=qbit), \
+                     patch("webapp.brush.MTeamClient", return_value=mt):
                     result = service._execute_cycle()
-
                 self.assertEqual(result["added"], 0)
-                self.assertIn("已达到设定的空间上限", result["message"])
+                qbit.delete.assert_not_called()
             finally:
                 if old_database_path is None:
                     os.environ.pop("WEB_BRUSH_DATABASE_PATH", None)
