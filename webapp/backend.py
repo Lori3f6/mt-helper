@@ -836,6 +836,13 @@ class WebBackend:
     def protect_brush_tasks(self, hashes, protected):
         return self.tasks.protect_brush_tasks(hashes, protected)
 
+    def preview_delete_brush_tasks(self, site_id, keep_protected=True, delete_files=True):
+        return self.tasks.preview_delete_brush_tasks(site_id, keep_protected, delete_files)
+
+    def delete_all_brush_tasks(self, token, confirmation):
+        with self._settings_update_lock:
+            return self.tasks.delete_all_brush_tasks(token, confirmation, stop_site=self.stop_brush)
+
     def set_category(self, torrent_hash: str, category: str) -> dict[str, Any]:
         return self.tasks.set_category(torrent_hash, category)
 

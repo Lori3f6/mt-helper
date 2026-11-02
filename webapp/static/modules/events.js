@@ -2,6 +2,7 @@ import { loadAccountInfo } from "./account.js";
 import { bindAuthAutoSave, copyServiceApiKey, loadAuthSettings, logout, registerPasskey, removePasskey, rotateServiceApiKey, submitPasskeyLogin, submitPasswordLogin } from "./auth.js";
 import { bindBrushDashboard, closeBrushCandidateDialog, loadBrushStatus, migrateBrushCategory, openBrushCandidateDialog, renderBrushToggles, toggleAllBrush, toggleBrush } from "./brush.js";
 import { brushTasksForSite } from "./brush-sites.js";
+import { deleteAllBrushTasks } from "./bulk-delete.js";
 import { addSearchResult, loadCategories, loadSearch } from "./catalog.js";
 import { bindTaskTabs } from "./dashboard.js";
 import { $, alignHelpTip, showToast } from "./dom.js";
@@ -178,7 +179,10 @@ export function bindEvents() {
     if (candidate) openBrushCandidateDialog(candidate.dataset.brushCandidateSite);
     const toggle = event.target.closest("[data-brush-site-toggle]");
     if (toggle) toggleBrush(toggle.dataset.brushSiteToggle);
+    const remove = event.target.closest("[data-brush-site-delete]");
+    if (remove) deleteAllBrushTasks(remove.dataset.brushSiteDelete, remove);
   });
+  $("#brush-delete-all").addEventListener("click", event => deleteAllBrushTasks(state.brushTaskSiteId, event.currentTarget));
   $("#brush-candidate-close").addEventListener("click", closeBrushCandidateDialog);
   $("#brush-candidate-done").addEventListener("click", closeBrushCandidateDialog);
   document.querySelectorAll(".nav-button").forEach((button) => {

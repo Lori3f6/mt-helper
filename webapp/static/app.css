@@ -551,6 +551,8 @@ dialog[data-dialog-fallback] { position: fixed; inset: 0; z-index: 1001; margin:
 @keyframes backdrop-enter { from { opacity: 0; backdrop-filter: blur(0); -webkit-backdrop-filter: blur(0); } to { opacity: 1; backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px); } }
 dialog.magic-manual-dialog { width: min(680px, calc(100vw - 32px)); }
 dialog.delete-task-dialog { width: min(520px, calc(100vw - 32px)); }
+#bulk-delete-brush-dialog .check { align-items: flex-start; margin: 14px 0; }
+#bulk-delete-brush-confirmation { display: block; width: 100%; margin-top: 8px; padding: 8px; font: inherit; }
 .magic-manual-dialog h3 { margin: 0 0 12px; font-size: 16px; }
 .magic-manual-preview { max-height: 55vh; overflow: auto; padding: 12px; color: var(--text); background: var(--surface-soft); border: 1px solid var(--border); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }

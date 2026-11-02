@@ -128,6 +128,7 @@
                   <span id="brush-task-site-name" class="brush-task-site-name">M-Team</span><span class="task-path-separator" aria-hidden="true">/</span><h2>刷流任务</h2>
                   <span id="brush-task-count" class="task-meta"></span>
                 </div>
+                <button class="button danger small" type="button" id="brush-delete-all" aria-haspopup="dialog">删除全部</button>
               </header>
               <div class="brush-task-selection">
                 <span id="brush-task-selection-count" class="task-meta">已选 0 项</span>
@@ -889,6 +890,23 @@
     <div class="dialog-actions">
       <button class="button secondary" id="message-copy-stack" type="button" disabled>复制错误堆栈</button>
       <button class="button primary" id="message-detail-done" type="button">完成</button>
+    </div>
+  </dialog>
+
+  <dialog id="bulk-delete-brush-dialog" class="delete-task-dialog" aria-labelledby="bulk-delete-brush-title">
+    <h2 id="bulk-delete-brush-title">删除本站全部刷流任务</h2>
+    <div id="bulk-delete-brush-options">
+      <p>范围为本站全部已追踪刷流任务，包含其他分页。执行前将停用本站刷流，避免重新添加。</p>
+      <label class="check"><input id="bulk-delete-brush-keep" type="checkbox" checked> 不删除已保留任务（包含在 qBittorrent 中修改分类后保留的任务）</label>
+      <label class="check"><input id="bulk-delete-brush-files" type="checkbox" checked> 同时删除下载文件（无法恢复）</label>
+    </div>
+    <div id="bulk-delete-brush-final" hidden>
+      <p id="bulk-delete-brush-summary"></p>
+      <label>二次确认：请输入“删除”<input id="bulk-delete-brush-confirmation" type="text" autocomplete="off"></label>
+    </div>
+    <div class="dialog-actions">
+      <button class="button secondary" type="button" data-dialog-close="" autofocus>取消</button>
+      <button class="button danger" type="button" id="bulk-delete-brush-submit" data-dialog-close="next">下一步</button>
     </div>
   </dialog>
 

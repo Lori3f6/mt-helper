@@ -54,7 +54,10 @@ function siteCard(site) {
     <div class="brush-site-details">
     <div class="brush-site-heading">
       <p class="task-meta" data-site-detail-status></p>
-      <button class="button small service-toggle" type="button" data-brush-site-toggle="${id}">开始刷流</button>
+      <div class="actions">
+        <button class="button small service-toggle" type="button" data-brush-site-toggle="${id}">开始刷流</button>
+        <button class="button danger small" type="button" data-brush-site-delete="${id}" aria-haspopup="dialog">删除全部</button>
+      </div>
     </div>
     <button class="brush-cycle-progress brush-candidate-trigger" type="button" data-brush-candidate-site="${id}" aria-label="查看 ${name} 本轮 RSS 候选" aria-haspopup="dialog" aria-controls="brush-candidate-dialog">
       <span class="brush-cycle-progress-header"><span data-site-progress-label>等待读取进度…</span><span data-site-progress-percent>0%</span></span>

@@ -237,6 +237,14 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/tasks/protection":
                 self._send_json(self.backend.protect_brush_tasks(payload.get("hashes"), payload.get("protected")))
                 return
+            if parsed.path == "/api/tasks/brush/delete/preview":
+                self._send_json(self.backend.preview_delete_brush_tasks(
+                    payload.get("site_id"), payload.get("keep_protected", True), payload.get("delete_files", True)))
+                return
+            if parsed.path == "/api/tasks/brush/delete":
+                self._send_json(self.backend.delete_all_brush_tasks(
+                    payload.get("confirmation_token"), payload.get("confirmation")))
+                return
             if parsed.path == "/api/tasks/reannounce":
                 hashes = payload.get("hashes")
                 self._send_json(self.backend.reannounce_tasks(hashes))
