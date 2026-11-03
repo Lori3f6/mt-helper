@@ -642,8 +642,9 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         return self.normalize_torrent(torrent_id, details)
 
     @staticmethod
-    def normalize_torrent(torrent_id: str, details: dict[str, Any]) -> TorrentCandidate:
+    def normalize_torrent(torrent_id: str, details: dict[str, Any], *, now=None) -> TorrentCandidate:
         from ..brushing.rss import parse_datetime
+        from datetime import datetime, timezone
 
         status = details.get("status") if isinstance(details.get("status"), dict) else {}
         reported_discount = str(status.get("discount") or details.get("discount") or "").upper()
@@ -663,25 +664,46 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         # discountEndTime may be null even for a time-limited free torrent.
         topping_free = str(status.get("toppingLevel") or "") == "1"
         topping_end = parse_datetime(status.get("toppingEndTime")) if topping_free else None
+        # Site-wide/category events are independent of the torrent's own
+        # discount. The API attaches the applicable promotionRule to status.
+        rule = status.get("promotionRule")
+        rule = rule if isinstance(rule, dict) else {}
+        rule_discount = str(rule.get("discount") or "").upper()
+        rule_multipliers = DISCOUNT_MULTIPLIERS.get(rule_discount, (None, None))
+        rule_start, rule_end = parse_datetime(rule.get("startTime")), parse_datetime(rule.get("endTime"))
+        observed = parse_datetime(now) if now is not None else datetime.now(timezone.utc)
+        def scope_ids(value):
+            if isinstance(value, dict):
+                value = value.get("id")
+            if isinstance(value, (list, tuple)):
+                return set().union(*(scope_ids(item) for item in value))
+            return {str(value)} if value is not None else set()
+        scope_matches = all(
+            not rule.get(key) or bool(scope_ids(rule[key]) & scope_ids(details.get(field)))
+            for key, field in (("categories", "category"), ("teams", "team"))
+        )
+        rule_free = (rule_multipliers[0] == 0 and rule.get("enabled") is not False and scope_matches
+                     and (not rule.get("startTime") or rule_start is not None)
+                     and (not rule.get("endTime") or rule_end is not None)
+                     and (rule_start is None or rule_start <= observed)
+                     and (rule_end is None or observed < rule_end))
         reported_free = reported_multipliers[0] == 0
         discount = (
-            "_2X_FREE" if reported_multipliers[1] == 2 else "FREE"
-        ) if topping_free else reported_discount
+            "_2X_FREE" if max(reported_multipliers[1] or 1, rule_multipliers[1] if rule_free else 1) == 2 else "FREE"
+        ) if topping_free or rule_free else reported_discount
         multipliers = DISCOUNT_MULTIPLIERS.get(discount, reported_multipliers)
         free_deadlines = [
-            end for end in (discount_end if reported_free else None, topping_end) if end
+            end for end in (discount_end if reported_free else None, topping_end, rule_end if rule_free else None) if end
         ]
-        if free_deadlines:
+        if reported_free and (status.get("discountUnlimited") is True or status.get("discountPermanent") is True):
+            end, expiry = "", "unlimited"
+        elif free_deadlines:
             end = max(free_deadlines).isoformat()
             expiry = "expires_at"
         elif reported_free and reported_end is None and not topping_free and (
             "discountEndTime" in status or "discountEndTime" in details
         ) and status.get("promotionRule") is None and status.get("mallSingleFree") is None:
             # An explicit null for an ordinary free discount has no deadline.
-            end, expiry = "", "unlimited"
-        elif reported_free and (
-            status.get("discountUnlimited") is True or status.get("discountPermanent") is True
-        ):
             end, expiry = "", "unlimited"
         elif discount_end and not topping_free:
             end, expiry = discount_end.isoformat(), "expires_at"
@@ -694,6 +716,9 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             seeders=number("seeders"), leechers=number("leechers"),
             published_at=str(details.get("createdDate") or details.get("publishDate") or ""),
             discount_end_at=end, discount_end_status=expiry,
+            raw={"reported_discount": reported_discount,
+                 "promotion_source": "promotionRule" if rule_free else "topping" if topping_free else "discount",
+                 "promotion_rule_end": rule_end.isoformat() if rule_free and rule_end else ""},
         )
 
     @staticmethod

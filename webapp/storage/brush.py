@@ -21,7 +21,7 @@ BRUSH_MANAGEMENT_LOCK = threading.RLock()
 
 ID_IN_NAME = re.compile(r"\[(\d+)\]")
 RSS_CACHE_TIMEZONE = timezone(timedelta(hours=8))
-RSS_REJECTION_RULES_VERSION = "4"
+RSS_REJECTION_RULES_VERSION = "5"
 TRACKER_UNREGISTERED_REASON = "Tracker 报告 Not registered"
 
 
