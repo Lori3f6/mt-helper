@@ -161,6 +161,8 @@ h2 { font-size: 18px; }
 
 .notice { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .notice.warning { background: var(--warning-bg); border-color: var(--warning-border); color: var(--warning-text); }
+.brush-cooldown-banner { padding: 16px 20px; border-width: 2px; font-size: 18px; font-weight: 700; line-height: 1.5; }
+.brush-site-card[data-activity="cooldown"] .brush-site-status { color: var(--warning-text); font-weight: 700; }
 .notice.error { color: var(--danger); border-color: var(--danger-border); background: var(--danger-bg); }
 .notice.settings-autosave-banner { color: var(--muted); background: var(--bg); font-size: 13px; }
 .notice.torrent-directory-warning { border-width: 2px; font-weight: 600; }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import threading
@@ -16,7 +17,10 @@ from ..errors import ApiError, WebAppError
 from .base import MagicDriver, SiteDriver, TorrentCandidate
 from .http import UrlSession
 from .mteam_quota import MTeamQuota
+from .retry_after import retry_after_seconds
 from ..settings_schema import resolve_database_path
+
+LOGGER = logging.getLogger(__name__)
 
 DEFAULT_MTEAM_WEB_ORIGIN = os.environ.get("MT_WEB_ORIGIN", "https://kp.m-team.cc").rstrip("/")
 
@@ -98,18 +102,18 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         cls._cooldown_until = max(cls._cooldown_until, time.monotonic() + seconds)
 
     @classmethod
-    def check_cooldown(cls) -> None:
-        remaining = cls._cooldown_until - time.monotonic()
-        if remaining > 0:
-            raise ApiError(
-                f"M-Team 接口处于防护冷却中（剩余 {int(remaining)} 秒），请稍后重试", 429
-            )
+    def check_cooldown(cls, cancellation=None) -> None:
+        while (remaining := cls._cooldown_until - time.monotonic()) > 0:
+            if cancellation:
+                cancellation.wait(min(remaining, 60))
+            else:
+                time.sleep(min(remaining, 60))
 
     @classmethod
     def throttle(cls, cancellation: CancellationToken | None = None) -> None:
         if cancellation:
             cancellation.raise_if_cancelled()
-        cls.check_cooldown()
+        cls.check_cooldown(cancellation)
         while not cls._lock.acquire(timeout=0.1):
             if cancellation:
                 cancellation.raise_if_cancelled()
@@ -124,7 +128,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
                     time.sleep(delay)
             if cancellation:
                 cancellation.raise_if_cancelled()
-            cls.check_cooldown()
+            cls.check_cooldown(cancellation)
             cls._last_request_at = time.monotonic()
         finally:
             cls._lock.release()
@@ -151,10 +155,13 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         self.session = UrlSession(user_agent=user_agent, cancellation=cancellation)
         self._quota = MTeamQuota(resolve_database_path().with_name("mteam_request_quota.sqlite3"), self.api_key)
         self._download_credits: set[str] = set()
+        self._download_ids: dict[str, str] = {}
         self._download_credit_lock = threading.Lock()
         self.session.before_request = self._reserve_request_quota
 
     def _reserve_request_quota(self, method: str, url: str, operation: str) -> None:
+        self.check_cooldown(self.session.cancellation)
+        self._quota.wait_for_cooldown(self.session.cancellation)
         path = urllib.parse.urlsplit(url).path.rstrip("/")
         if operation == "mteam:download":
             with self._download_credit_lock:
@@ -167,8 +174,41 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         }.get(path)
         if kind:
             self._quota.acquire(kind, self.session.cancellation)
+        self._quota.wait_for_cooldown(self.session.cancellation)
 
-    def _request(
+    @classmethod
+    def cooldown_status(cls, values):
+        quota = MTeamQuota(resolve_database_path().with_name("mteam_request_quota.sqlite3"), str(values.get("mt_api_key") or ""))
+        status = quota.cooldown_status()
+        legacy = max(0, math.ceil(cls._cooldown_until - time.monotonic()))
+        if legacy > status["remaining_seconds"]:
+            return {"remaining_seconds": legacy, "until_unix": time.time() + legacy, "source": "fallback"}
+        return status
+
+    def _with_cooldown_retry(self, call):
+        for attempt in range(3):
+            self._quota.wait_for_cooldown(self.session.cancellation)
+            try:
+                return call()
+            except ApiError as exc:
+                status = exc.upstream_status
+                if status not in {403, 429, 503} and exc.retry_after is None:
+                    raise
+                delay = exc.retry_after if exc.retry_after is not None else 900.0
+                source = "upstream" if exc.retry_after is not None else "fallback"
+                self._quota.set_cooldown(delay, source)
+                exc.diagnostic_evidence = {"upstream_status": status, "retry_after_seconds": delay,
+                                           "cooldown_source": source, "attempt": attempt + 1,
+                                           "retry_headers": dict(self.session.last_retry_headers)}
+                LOGGER.warning("mteam_cooldown account=%s evidence=%s",
+                               self._quota.account[:12], exc.diagnostic_evidence)
+                if attempt == 2 or (status != 429 and exc.retry_after is None):
+                    raise
+
+    def _request(self, endpoint, payload, *, form=False):
+        return self._with_cooldown_retry(lambda: self._request_once(endpoint, payload, form=form))
+
+    def _request_once(
         self,
         endpoint: str,
         payload: dict[str, Any],
@@ -176,22 +216,18 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         form: bool = False,
     ) -> dict[str, Any]:
         self.throttle(self.session.cancellation)
-        try:
-            _status, body = self.session.request(
-                "POST",
-                f"{self.host}/{endpoint.lstrip('/')}",
-                form=payload if form else None,
-                json_body=None if form else payload,
-                operation=f"mteam:{endpoint}",
-                headers={
-                    "x-api-key": self.api_key,
-                    "Origin": self.web_origin,
-                    "Referer": f"{self.web_origin}/",
-                },
-            )
-        except ApiError as exc:
-            self._mark_transport_cooldown(exc)
-            raise
+        _status, body = self.session.request(
+            "POST",
+            f"{self.host}/{endpoint.lstrip('/')}",
+            form=payload if form else None,
+            json_body=None if form else payload,
+            operation=f"mteam:{endpoint}",
+            headers={
+                "x-api-key": self.api_key,
+                "Origin": self.web_origin,
+                "Referer": f"{self.web_origin}/",
+            },
+        )
         try:
             data = json.loads(body)
         except json.JSONDecodeError as exc:
@@ -199,16 +235,14 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         if not isinstance(data, dict):
             raise ApiError("M-Team 返回格式无效")
         msg = str(data.get("message", ""))
-        if msg.upper() != "SUCCESS":
-            if (
-                "TOO MANY" in msg.upper()
-                or "BAN" in msg.upper()
-                or "LIMIT" in msg.upper()
-                or any(text in msg for text in ("請求過於頻繁", "请求过于频繁"))
-            ):
-                self.set_cooldown(900.0)
+        limited = (str(data.get("code", "")) in {"429", "TOO_MANY_REQUESTS"}
+                   or any(word in msg.upper() for word in ("TOO MANY", "BAN", "LIMIT"))
+                   or any(word in msg for word in ("請求過於頻繁", "请求过于频繁", "配額", "配额")))
+        if msg.upper() != "SUCCESS" or limited:
             raise ApiError(
-                f"M-Team API {endpoint} 返回错误：{data.get('message', '未知错误')}", 502
+                f"M-Team API {endpoint} 返回错误：{data.get('message', '未知错误')}", 502,
+                upstream_status=429 if limited else None,
+                retry_after=retry_after_seconds(self.session.last_retry_headers, data) if limited else None,
             )
         return data
 
@@ -216,7 +250,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
     def _mark_transport_cooldown(cls, exc: ApiError) -> None:
         message = str(getattr(exc, "message", exc))
         if any(f"HTTP {status}" in message for status in (403, 429, 503)):
-            cls.set_cooldown(900.0)
+            cls.set_cooldown(exc.retry_after if exc.retry_after is not None else 900.0)
 
     def test_api(self) -> dict[str, Any]:
         data = self._request(
@@ -270,48 +304,55 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         # The first GET uses that credit; retries reserve another attempt.
         with self._download_credit_lock:
             self._download_credits.add(url)
+            self._download_ids[url] = torrent_id
         return url
 
     def get_download_url(self, torrent_id: str) -> str:
         return self.download_url(torrent_id)
 
     def get_rss(self, url: str) -> tuple[int, str]:
+        return self._with_cooldown_retry(lambda: self._get_rss_once(url))
+
+    def _get_rss_once(self, url: str) -> tuple[int, str]:
         self.throttle(self.session.cancellation)
-        try:
-            return self.session.request(
-                "GET",
-                url.strip(),
-                operation="mteam:rss",
-                headers={
-                    "x-api-key": self.api_key,
-                    "Origin": self.web_origin,
-                    "Referer": f"{self.web_origin}/",
-                },
-                timeout=45,
-            )
-        except ApiError as exc:
-            self._mark_transport_cooldown(exc)
-            raise
+        return self.session.request(
+            "GET",
+            url.strip(),
+            operation="mteam:rss",
+            headers={
+                "x-api-key": self.api_key,
+                "Origin": self.web_origin,
+                "Referer": f"{self.web_origin}/",
+            },
+            timeout=45,
+        )
 
     def download_torrent(self, url: str, timeout: int = 60) -> bytes:
+        torrent_id = self._download_ids.get(url)
+        attempts = 0
+        def download():
+            nonlocal url, attempts
+            if attempts and torrent_id:
+                url = self.download_url(torrent_id)
+            attempts += 1
+            return self._download_torrent_once(url, timeout)
+        return self._with_cooldown_retry(download)
+
+    def _download_torrent_once(self, url: str, timeout: int = 60) -> bytes:
         self.throttle(self.session.cancellation)
-        try:
-            _status, content = self.session.request_bytes(
-                "GET",
-                url,
-                headers={
-                    "Accept": "application/x-bittorrent,application/octet-stream;q=0.9,*/*;q=0.8",
-                    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-                    "Origin": self.web_origin,
-                    "Referer": f"{self.web_origin}/",
-                    "x-api-key": self.api_key,
-                },
-                timeout=timeout,
-                operation="mteam:download",
-            )
-        except ApiError as exc:
-            self._mark_transport_cooldown(exc)
-            raise
+        _status, content = self.session.request_bytes(
+            "GET",
+            url,
+            headers={
+                "Accept": "application/x-bittorrent,application/octet-stream;q=0.9,*/*;q=0.8",
+                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                "Origin": self.web_origin,
+                "Referer": f"{self.web_origin}/",
+                "x-api-key": self.api_key,
+            },
+            timeout=timeout,
+            operation="mteam:download",
+        )
         return content
 
     def search(
@@ -449,7 +490,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         )
 
         self.throttle(self.session.cancellation)
-        _status, response_body = self.session.request_bytes(
+        _status, response_body = self._with_cooldown_retry(lambda: self.session.request_bytes(
             "POST",
             f"https://api.m-team.io/api/{endpoint.lstrip('/')}",
             body=body.encode("utf-8"),
@@ -460,7 +501,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
                 "Referer": f"{self.web_origin}/",
             },
             timeout=15,
-        )
+        ))
         try:
             response = json.loads(response_body.decode("utf-8", errors="replace"))
         except json.JSONDecodeError as exc:

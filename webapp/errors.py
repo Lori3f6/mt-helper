@@ -15,9 +15,11 @@ class WebAppError(Exception):
 class ApiError(WebAppError):
     """An upstream HTTP/API failure."""
 
-    def __init__(self, message: str, status: int = 502, *, upstream_status: int | None = None) -> None:
+    def __init__(self, message: str, status: int = 502, *, upstream_status: int | None = None,
+                 retry_after: float | None = None) -> None:
         super().__init__(message, status)
         self.upstream_status = upstream_status
+        self.retry_after = retry_after
 
 
 class TorrentAlreadyExists(WebAppError):

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import sqlite3
 import time
 from pathlib import Path
@@ -22,6 +23,54 @@ class MTeamQuota:
         self.path = Path(path)
         # API host aliases must share a budget. Never persist the actual key.
         self.account = hashlib.sha256(api_key.encode()).hexdigest()
+
+    def set_cooldown(self, seconds: float, source: str) -> None:
+        until = time.time() + max(1, seconds)
+        connection = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            connection = sqlite3.connect(self.path, timeout=30)
+            self.path.chmod(0o600)
+            connection.execute('CREATE TABLE IF NOT EXISTS upstream_cooldowns (account TEXT PRIMARY KEY, until REAL NOT NULL, source TEXT NOT NULL)')
+            connection.execute('INSERT INTO upstream_cooldowns VALUES (?, ?, ?) ON CONFLICT(account) DO UPDATE SET until=MAX(until, excluded.until), source=CASE WHEN excluded.until >= until THEN excluded.source ELSE source END',
+                               (self.account, until, source))
+            connection.commit()
+        except (OSError, sqlite3.Error) as exc:
+            raise WebAppError('M-Team 冷却状态无法保存，已暂停请求', 503) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def cooldown_status(self) -> dict:
+        empty = {'remaining_seconds': 0, 'until_unix': None, 'source': ''}
+        if not self.path.exists():
+            return empty
+        connection = None
+        try:
+            connection = sqlite3.connect(f'{self.path.resolve().as_uri()}?mode=ro', uri=True, timeout=30)
+            if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='upstream_cooldowns'").fetchone():
+                return empty
+            row = connection.execute('SELECT until, source FROM upstream_cooldowns WHERE account=?', (self.account,)).fetchone()
+            remaining = max(0, math.ceil(row[0] - time.time())) if row else 0
+            return {'remaining_seconds': remaining, 'until_unix': row[0] if remaining else None,
+                    'source': row[1] if row and remaining else ''}
+        except (OSError, sqlite3.Error) as exc:
+            raise WebAppError('M-Team 冷却状态无法读取，已暂停请求', 503) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def wait_for_cooldown(self, cancellation=None) -> None:
+        while True:
+            if cancellation:
+                cancellation.raise_if_cancelled()
+            remaining = self.cooldown_status()['remaining_seconds']
+            if remaining <= 0:
+                return
+            if cancellation:
+                cancellation.wait(min(remaining, 60))
+            else:
+                time.sleep(min(remaining, 60))
 
     def reserve(self, kind: str, *, now: float | None = None) -> float:
         """Reserve one attempt atomically, or return seconds until a slot opens."""

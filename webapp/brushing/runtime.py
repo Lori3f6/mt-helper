@@ -11,6 +11,7 @@ from typing import Any
 from ..cancellation import BrushStopped, CancellationToken
 from ..diagnostics import exception_diagnostics
 from ..drivers import QBitClient, SiteDriver
+from ..drivers.mteams import MTeamsDriver
 from ..errors import WebAppError
 from ..storage.brush import BRUSH_MANAGEMENT_LOCK
 from ..settings_schema import is_qbit_configured
@@ -203,6 +204,11 @@ class BrushRuntime:
                 ),
             }
         )
+        if self.site_policy.adapter_type == "mteams":
+            cooldown = MTeamsDriver.cooldown_status(values)
+            result.update({"cooldown_remaining_seconds": cooldown["remaining_seconds"],
+                           "cooldown_until_unix": cooldown["until_unix"],
+                           "cooldown_source": cooldown["source"]})
         return result
 
     def _set_progress(self, percent: float, label: str, activity: str = "cycle") -> None:

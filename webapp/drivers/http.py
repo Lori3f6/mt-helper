@@ -17,6 +17,7 @@ from typing import Any
 
 from ..cancellation import BrushStopped, CancellationToken
 from ..errors import ApiError
+from .retry_after import RETRY_HEADERS, retry_after_seconds
 from ..settings_schema import DEFAULT_SETTINGS_PATH
 from .http_audit import HttpDomainRegistry, record_request
 from .http_audit import request_scope as request_scope
@@ -71,6 +72,15 @@ class UrlSession:
         )
         self.cancellation = cancellation
         self.before_request = None
+        self.last_retry_headers = {}
+
+    def _capture_retry_headers(self, headers) -> None:
+        self.last_retry_headers = {}
+        if headers is not None:
+            for name, value in headers.items():
+                name = str(name).lower()
+                if name in RETRY_HEADERS and isinstance(value, (str, int, float)):
+                    self.last_retry_headers[name] = str(value)
 
     def _read_response(
         self, request: urllib.request.Request, timeout: int, *, decode: bool
@@ -79,6 +89,7 @@ class UrlSession:
         if cancellation:
             cancellation.raise_if_cancelled()
         with self.opener.open(request, timeout=timeout) as response:
+            self._capture_retry_headers(getattr(response, "headers", None))
             if cancellation:
                 cancellation.register(response, lambda: _interrupt_response(response))
             try:
@@ -198,6 +209,7 @@ class UrlSession:
                 self.cancellation.raise_if_cancelled()
             if self.before_request is not None:
                 self.before_request(method, url, operation)
+            self.last_retry_headers = {}
             started = time.monotonic()
             status = None
             retry = False
@@ -209,14 +221,20 @@ class UrlSession:
                 return status, content
             except urllib.error.HTTPError as exc:
                 status = exc.code
+                self._capture_retry_headers(exc.headers)
                 try:
                     detail = self._read_http_error(exc)
                 finally:
                     exc.close()
                 suffix = f": {detail[:300]}" if detail else ""
+                try:
+                    payload = json.loads(detail)
+                except (ValueError, TypeError):
+                    payload = {"message": detail}
                 raise ApiError(
                     f"上游请求失败{label}：HTTP {exc.code} {exc.reason}{suffix}", 502,
                     upstream_status=exc.code,
+                    retry_after=retry_after_seconds(self.last_retry_headers, payload),
                 ) from exc
             except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
                 if self.cancellation and self.cancellation.cancelled:
