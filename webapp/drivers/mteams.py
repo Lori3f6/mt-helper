@@ -15,6 +15,8 @@ from ..cancellation import CancellationToken
 from ..errors import ApiError, WebAppError
 from .base import MagicDriver, SiteDriver, TorrentCandidate
 from .http import UrlSession
+from .mteam_quota import MTeamQuota
+from ..settings_schema import resolve_database_path
 
 DEFAULT_MTEAM_WEB_ORIGIN = os.environ.get("MT_WEB_ORIGIN", "https://kp.m-team.cc").rstrip("/")
 
@@ -147,6 +149,24 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             settings.get("common_user_agent") or settings.get("user_agent") or ""
         ).strip()
         self.session = UrlSession(user_agent=user_agent, cancellation=cancellation)
+        self._quota = MTeamQuota(resolve_database_path().with_name("mteam_request_quota.sqlite3"), self.api_key)
+        self._download_credits: set[str] = set()
+        self._download_credit_lock = threading.Lock()
+        self.session.before_request = self._reserve_request_quota
+
+    def _reserve_request_quota(self, method: str, url: str, operation: str) -> None:
+        path = urllib.parse.urlsplit(url).path.rstrip("/")
+        if operation == "mteam:download":
+            with self._download_credit_lock:
+                if url in self._download_credits:
+                    self._download_credits.remove(url)
+                    return
+        kind = "download" if operation == "mteam:download" else {
+            "/api/torrent/detail": "detail", "/api/torrent/search": "search",
+            "/api/torrent/genDlToken": "download",
+        }.get(path)
+        if kind:
+            self._quota.acquire(kind, self.session.cancellation)
 
     def _request(
         self,
@@ -237,7 +257,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         query["useHttps"] = ["true"]
         query["type"] = ["ipv6" if self.use_ipv6 else "ipv4"]
         host_parts = urllib.parse.urlsplit(self.host)
-        return urllib.parse.urlunsplit(
+        url = urllib.parse.urlunsplit(
             (
                 parsed.scheme or host_parts.scheme,
                 parsed.netloc or host_parts.netloc,
@@ -246,6 +266,11 @@ class MTeamsDriver(SiteDriver, MagicDriver):
                 parsed.fragment,
             )
         )
+        # Budget is reserved before generating a short-lived download token.
+        # The first GET uses that credit; retries reserve another attempt.
+        with self._download_credit_lock:
+            self._download_credits.add(url)
+        return url
 
     def get_download_url(self, torrent_id: str) -> str:
         return self.download_url(torrent_id)
@@ -282,6 +307,7 @@ class MTeamsDriver(SiteDriver, MagicDriver):
                     "x-api-key": self.api_key,
                 },
                 timeout=timeout,
+                operation="mteam:download",
             )
         except ApiError as exc:
             self._mark_transport_cooldown(exc)

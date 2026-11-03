@@ -70,6 +70,7 @@ class UrlSession:
             else DEFAULT_USER_AGENT
         )
         self.cancellation = cancellation
+        self.before_request = None
 
     def _read_response(
         self, request: urllib.request.Request, timeout: int, *, decode: bool
@@ -195,6 +196,8 @@ class UrlSession:
         for attempt in range(attempts):
             if self.cancellation:
                 self.cancellation.raise_if_cancelled()
+            if self.before_request is not None:
+                self.before_request(method, url, operation)
             started = time.monotonic()
             status = None
             retry = False
