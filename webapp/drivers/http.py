@@ -71,6 +71,7 @@ class UrlSession:
             else DEFAULT_USER_AGENT
         )
         self.cancellation = cancellation
+        self.download_tls_pins = {}
         self.before_request = None
         self.last_retry_headers = {}
 
@@ -88,7 +89,14 @@ class UrlSession:
         cancellation = self.cancellation
         if cancellation:
             cancellation.raise_if_cancelled()
-        with self.opener.open(request, timeout=timeout) as response:
+        opener = self.opener
+        if getattr(request, "_download_tls_compat", False) and self.download_tls_pins:
+            from .tls_compat import PinnedExpiryHTTPSHandler
+            handlers = [PinnedExpiryHTTPSHandler(self.download_tls_pins, cancellation)]
+            if cancellation:
+                handlers.append(_CancellableHTTPHandler(cancellation))
+            opener = urllib.request.build_opener(*handlers)
+        with opener.open(request, timeout=timeout) as response:
             self._capture_retry_headers(getattr(response, "headers", None))
             if cancellation:
                 cancellation.register(response, lambda: _interrupt_response(response))
@@ -217,6 +225,7 @@ class UrlSession:
                 request = urllib.request.Request(
                     url, data=body, headers=request_headers, method=method
                 )
+                request._download_tls_compat = operation == "mteam:download"
                 status, content = self._read_response(request, timeout, decode=decode)
                 return status, content
             except urllib.error.HTTPError as exc:

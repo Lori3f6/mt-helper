@@ -157,6 +157,8 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         self._download_credits: set[str] = set()
         self._download_ids: dict[str, str] = {}
         self._download_credit_lock = threading.Lock()
+        from .tls_compat import MTEAM_DOWNLOAD_PINS
+        self.session.download_tls_pins = MTEAM_DOWNLOAD_PINS
         self.session.before_request = self._reserve_request_quota
 
     def _reserve_request_quota(self, method: str, url: str, operation: str) -> None:
