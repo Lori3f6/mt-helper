@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+import logging
+import math
 from typing import Any
 
 from ..brush_score import efficiency_reference, torrent_efficiency
@@ -16,12 +18,16 @@ from .runtime import BrushRuntime
 from .rss import parse_datetime
 
 
+LOGGER = logging.getLogger(__name__)
+
+
 class BrushRetention:
     def __init__(self, runtime: BrushRuntime):
         self.runtime = runtime
         self.state = runtime.state
         self.settings = runtime.settings
         self.last_recovery_message = ""
+        self._content_removal_proofs = {}
 
     def _check_retention(self, values: dict[str, Any]) -> dict[str, Any]:
         with self.runtime._http_cancellation_scope():
@@ -154,8 +160,7 @@ class BrushRetention:
             global_size=total_size, check_physical=False,
         )
 
-    @staticmethod
-    def _release_confirmed(operation, budget):
+    def _release_confirmed(self, operation, budget, qbit=None):
         """Progress or a partial/cached free-space update must not unlock deletion."""
         task = operation["task"]
         if any(str(t.get("hash", "")).lower() == str(task["hash"]).lower()
@@ -173,8 +178,56 @@ class BrushRetention:
             available += sum(BrushPolicy._task_size_bytes(t) for t in budget["tasks"]
                              if str(t.get("hash", "")).lower() not in original)
             available += budget["reserved_bytes"] - operation.get("reserved_bytes", 0)
-        return (available >= operation["available"] + expected
-                and (free_before is None or budget["free_bytes"] != free_before))
+        if (available >= operation["available"] + expected
+                and (free_before is None or budget["free_bytes"] != free_before)):
+            return True
+        # Logical size is not guaranteed reclaimed allocation: hard links, sparse
+        # files and unrelated disk writers invalidate a net-growth comparison.
+        # An explicit content-deleted alert supplies independent completion proof.
+        check = getattr(qbit, "content_removed_at", None)
+        stamp = operation.get("requested_at")
+        if stamp is None:
+            observed = parse_datetime(operation.get("snapshot", {}).get("observed_at"))
+            stamp = observed.timestamp() if observed else None
+        name = str(task.get("name") or "")
+        if not callable(check) or not name or not isinstance(stamp, (int, float)):
+            return False
+        key = (str(task["hash"]).lower(), stamp)
+        if key not in self._content_removal_proofs:
+            try:
+                completed = check(name, stamp)
+            except WebAppError:
+                return False  # Missing/disabled logs never authorize another deletion.
+            if (not isinstance(completed, (int, float)) or isinstance(completed, bool)
+                    or not math.isfinite(completed) or completed < int(stamp)):
+                return False
+            self._content_removal_proofs = {
+                k: v for k, v in self._content_removal_proofs.items()
+                if time.monotonic() - v[0] < 600
+            }
+            self._content_removal_proofs[key] = (time.monotonic(), completed)
+            LOGGER.info("space_deletion_content_confirmed hash=%s requested_at=%s "
+                        "content_removed_at=%s free_bytes=%s available_bytes=%s",
+                        key[0], stamp, completed, budget["free_bytes"], budget["available_bytes"])
+        # Start a local grace period after observing the alert. A new disk sample
+        # must follow it, so a cached qBit free-space value cannot cascade deletes.
+        seen_at, completed_at = self._content_removal_proofs[key]
+        if time.monotonic() - seen_at < 5:
+            return False
+        operation.setdefault("snapshot", {})["release_confirmation"] = {
+            "source": "qbit_content_removed_log", "completed_at": completed_at,
+            "free_bytes": budget["free_bytes"], "available_bytes": budget["available_bytes"],
+        }
+        return True
+
+    @staticmethod
+    def _waiting_message(operation, budget):
+        identifier = str(operation.get("record", {}).get("mteam_id") or operation["task"]["hash"])
+        return (f"等待删除任务及磁盘空间释放确认（任务 {identifier}）；"
+                f"当前可用预算 {format_bytes(budget['available_bytes'])}，"
+                f"删除前 {format_bytes(operation['available'])}，"
+                f"种子逻辑大小 {format_bytes(BrushPolicy._task_size_bytes(operation['task']))}；"
+                "未确认前不会继续删种")
 
     def reclaim_space(
         self, qbit, values: dict[str, Any], *, required_bytes=0, reserved_bytes=0,
@@ -207,7 +260,7 @@ class BrushRetention:
             # Another site's asynchronous deletion may still release enough disk.
             # Wait for it without deleting or rewriting that site's task records.
             foreign_waiting = any(
-                not self._release_confirmed(operation, budget)
+                not self._release_confirmed(operation, budget, qbit)
                 for store in all_stores if store is not self.state
                 if (operation := store.pending_space_deletion())
             )
@@ -220,11 +273,12 @@ class BrushRetention:
                 store, operation = pending
                 task, record = operation["task"], operation["record"]
                 torrent_hash = str(task["hash"])
-                if not self._release_confirmed(operation, budget):
-                    self.last_recovery_message = "等待上次删除任务及磁盘空间释放，暂缓继续清理"
+                if not self._release_confirmed(operation, budget, qbit):
+                    self.last_recovery_message = self._waiting_message(operation, budget)
                     break
                 self._record_space_deletion(store, task, record, operation["snapshot"], operation.get("required_bytes", 0))
                 store.set_pending_space_deletion(None)
+                self._content_removal_proofs.pop((str(task["hash"]).lower(), operation.get("requested_at")), None)
                 deleted += 1
                 freed += BrushPolicy._task_size_bytes(task)
                 continue
@@ -283,7 +337,7 @@ class BrushRetention:
                          "free_bytes": budget["free_bytes"], "snapshot": snapshot,
                          "task_hashes": [str(t.get("hash", "")).lower() for t in tasks],
                          "reserved_bytes": budget["reserved_bytes"],
-                         "required_bytes": required_bytes}
+                         "required_bytes": required_bytes, "requested_at": time.time()}
             store.set_pending_space_deletion(operation)
             qbit.delete(torrent_hash, delete_files=True)
             removed = False
@@ -294,15 +348,16 @@ class BrushRetention:
                 remaining = budget["tasks"]
                 removed = not any(str(item.get("hash", "")).lower() == torrent_hash.lower()
                                   for item in remaining)
-                recovered = self._release_confirmed(operation, budget)
+                recovered = self._release_confirmed(operation, budget, qbit)
                 if removed and recovered:
                     break
                 time.sleep(0.5)
             if not removed or not recovered:
-                self.last_recovery_message = "等待删除任务及磁盘空间释放，暂缓继续清理"
+                self.last_recovery_message = self._waiting_message(operation, budget)
                 break
             self._record_space_deletion(store, task, record, snapshot, required_bytes)
             store.set_pending_space_deletion(None)
+            self._content_removal_proofs.pop((str(task["hash"]).lower(), operation.get("requested_at")), None)
             deleted += 1
             freed += BrushPolicy._task_size_bytes(task)
         return deleted, freed

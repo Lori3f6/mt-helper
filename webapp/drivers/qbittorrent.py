@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 import urllib.parse
 from pathlib import Path
@@ -162,6 +163,26 @@ class QBittorrentDriver(BTClient):
         if not isinstance(data, dict):
             raise ApiError("qBittorrent 返回的种子属性格式无效")
         return data
+
+    def content_removed_at(self, torrent_name: str, requested_at: float) -> float | None:
+        """Libtorrent's content-removed event is distinct from removing its task."""
+        data = self._json(self._request(
+            "GET", "log/main", query={"normal": "true", "info": "false",
+                                       "warning": "false", "critical": "false",
+                                       "last_known_id": -1},
+        ))
+        if not isinstance(data, list):
+            raise ApiError("qBittorrent 返回的日志格式无效")
+        expected = f'Torrent content removed. Torrent: "{torrent_name}"'
+        matches = []
+        for entry in data:
+            if not isinstance(entry, dict) or entry.get("message") != expected:
+                continue
+            stamp = entry.get("timestamp")
+            if (isinstance(stamp, (int, float)) and not isinstance(stamp, bool)
+                    and math.isfinite(stamp) and int(requested_at) <= stamp <= time.time()):
+                matches.append(float(stamp))
+        return max(matches) if matches else None
 
     def find_task(
         self,
