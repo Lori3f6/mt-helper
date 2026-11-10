@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import os
 import ssl
 import threading
@@ -22,6 +23,8 @@ from ..settings_schema import DEFAULT_SETTINGS_PATH
 from .http_audit import HttpDomainRegistry, record_request
 from .http_audit import request_scope as request_scope
 from .http_cancel import _CancellableHTTPHandler, _CancellableHTTPSHandler, _interrupt_response
+
+LOGGER = logging.getLogger(__name__)
 
 _HTTP_DOMAIN_REGISTRY = None
 _REGISTRY_LOCK = threading.Lock()
@@ -253,11 +256,31 @@ class UrlSession:
                 retry = attempt + 1 < attempts and not isinstance(
                     reason, ssl.SSLCertVerificationError
                 )
+                phase = "TLS 握手" if "handshake" in str(reason).lower() else "网络连接或读取"
+                evidence = {
+                    "host": urllib.parse.urlsplit(url).hostname,
+                    "operation": operation,
+                    "phase": phase,
+                    "timeout_seconds": timeout,
+                    "attempt": attempt + 1,
+                    "max_attempts": attempts,
+                    "elapsed_seconds": round(time.monotonic() - started, 3),
+                    "cause_type": type(reason).__name__,
+                    "will_retry": retry,
+                }
+                LOGGER.warning("upstream_transport_failure evidence=%s retry_delay_seconds=%s",
+                               evidence, max(0, retry_delay) if retry else None)
                 if not retry:
                     if isinstance(reason, ssl.SSLError):
                         raise ApiError(f"上游 TLS 连接失败{label}：{reason}", 502) from exc
                     if isinstance(reason, TimeoutError):
-                        raise ApiError(f"上游服务请求超时{label}", 504) from exc
+                        error = ApiError(
+                            f"上游服务请求超时{label}：{phase}超时"
+                            f"（单次上限 {timeout} 秒，第 {attempt + 1}/{attempts} 次尝试，"
+                            f"主机 {evidence['host']}）", 504,
+                        )
+                        error.diagnostic_evidence = evidence
+                        raise error from exc
                     raise ApiError(f"无法连接上游服务{label}：{reason}", 502) from exc
             finally:
                 record_request(

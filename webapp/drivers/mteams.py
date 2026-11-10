@@ -145,6 +145,9 @@ class MTeamsDriver(SiteDriver, MagicDriver):
         self._brush_rss_url = str(settings.get("mt_rss_url_brush") or "").strip()
         self.api_key = str(settings.get("mt_api_key", ""))
         self.use_ipv6 = bool(settings.get("use_ipv6_download", False))
+        self._transport_retry_delay = max(
+            2.0, float(settings.get("common_api_delay_min_seconds", 90) or 0)
+        )
         self.web_origin = DEFAULT_MTEAM_WEB_ORIGIN
         self._user_id: int | None = None
         if not self.api_key:
@@ -224,6 +227,10 @@ class MTeamsDriver(SiteDriver, MagicDriver):
             form=payload if form else None,
             json_body=None if form else payload,
             operation=f"mteam:{endpoint}",
+            # These POST endpoints only read data. Mutations/token generation
+            # must never be replayed automatically after a transport failure.
+            retry_transient=endpoint.strip("/") in {"api/torrent/detail", "api/torrent/search"},
+            retry_delay=self._transport_retry_delay,
             headers={
                 "x-api-key": self.api_key,
                 "Origin": self.web_origin,
