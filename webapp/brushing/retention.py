@@ -47,7 +47,7 @@ class BrushRetention:
             if row.get("qbit_hash")
         }
         tracked_hashes = set(tracked_rows)
-        history_window = max(3780, int(values.get("brush_score_min_minutes", 30) or 0) * 60 + 180)
+        history_window = 65 * 60
         now = time.time()
         self.state.purge_logs(BrushPolicy._log_retention_days(values), now)
         self.state.purge_expired_cooldowns(
@@ -59,6 +59,7 @@ class BrushRetention:
         upload_rates: dict[str, float | None] = {}
         efficiencies: list[float | None] = []
         tracked_total = len(tracked_hashes)
+        histories = self.state.metrics_batch(tracked_hashes, now - history_window)
         for index, torrent_hash in enumerate(tracked_hashes):
             self.runtime._check_stopped()
             self.runtime._set_progress(
@@ -69,7 +70,7 @@ class BrushRetention:
             task = by_hash.get(torrent_hash)
             if not task:
                 continue
-            history = self.state.metrics(torrent_hash, now - history_window)
+            history = histories.get(torrent_hash, [])
             upload_rate = BrushPolicy._upload_rate_bytes_per_hour(history, now)
             upload_rates[torrent_hash] = upload_rate
             record = tracked_rows.get(torrent_hash) or {}
@@ -79,6 +80,7 @@ class BrushRetention:
 
         reference = efficiency_reference(efficiencies, EFFICIENCY_MIN_SAMPLE_TASKS)
 
+        metric_entries = []
         for index, torrent_hash in enumerate(tracked_hashes):
             self.runtime._check_stopped()
             self.runtime._set_progress(
@@ -91,7 +93,9 @@ class BrushRetention:
                 continue
             record = tracked_rows.get(torrent_hash)
             score = BrushPolicy._task_score(task, record, upload_rates.get(torrent_hash), reference)
-            self.state.record_metric(task, record, score)
+            metric_entries.append((task, record, score))
+        self.runtime._check_stopped()
+        self.state.record_metrics(metric_entries, now=now)
 
         deleted, _ = self.reclaim_space(qbit, values)
         message = f"保种检查完成，删除 {deleted} 个刷流任务"

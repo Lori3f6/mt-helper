@@ -220,7 +220,7 @@ class BrushRetentionTests(unittest.TestCase):
         self.assertEqual(upgraded.rows()[0]['protected'], 0)
         upgraded.set_protected('legacy', True)
         self.assertEqual(BrushStateStore(path).rows()[0]['protected'], 1)
-        self.assertTrue(list(self.root.glob('legacy.sqlite3.pre-v4-*.bak')))
+        self.assertTrue(list(self.root.glob('legacy.sqlite3.pre-v5-*.bak')))
 
     def test_two_sites_recheck_space_under_shared_lock(self):
         import concurrent.futures

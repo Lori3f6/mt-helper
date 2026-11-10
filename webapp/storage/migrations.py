@@ -87,11 +87,38 @@ def _add_brush_protection(connection):
     ensure_columns(connection, "brush_torrents", (("protected", "INTEGER NOT NULL DEFAULT 0"),))
 
 
+def _compact_brush_metrics(connection):
+    """Only the rolling upload counter is consumed by brush efficiency display."""
+    cutoff = time.time() - 65 * 60
+    connection.execute("""
+        CREATE TABLE brush_upload_samples (
+            qbit_hash TEXT NOT NULL,
+            observed_unix REAL NOT NULL,
+            uploaded_bytes INTEGER NOT NULL,
+            site_id TEXT NOT NULL DEFAULT 'mteam-default',
+            PRIMARY KEY (qbit_hash, observed_unix)
+        ) WITHOUT ROWID
+    """)
+    # Keep the latest usable sample per minute, only for currently tracked tasks.
+    connection.execute("""
+        INSERT INTO brush_upload_samples
+        SELECT lower(qbit_hash), max(observed_unix), uploaded_bytes, site_id
+        FROM brush_torrent_metrics
+        WHERE observed_unix >= ? AND uploaded_bytes IS NOT NULL
+          AND lower(qbit_hash) IN (SELECT lower(qbit_hash) FROM brush_torrents)
+        GROUP BY lower(qbit_hash), CAST(observed_unix / 60 AS INTEGER)
+    """, (cutoff,))
+    connection.execute("DROP TABLE brush_torrent_metrics")
+    connection.execute("ALTER TABLE brush_upload_samples RENAME TO brush_torrent_metrics")
+    connection.execute("CREATE INDEX idx_brush_metrics_time ON brush_torrent_metrics(observed_unix)")
+
+
 MIGRATIONS = (
     (_initial_schema, "adopt brush, magic and notification schemas"),
     (_add_site_identity, "identify the original M-Team site instance"),
     (_add_site_message_imports, "merge site brush notifications centrally"),
     (_add_brush_protection, "persist manual brush retention protection"),
+    (_compact_brush_metrics, "retain only bounded rolling brush upload samples"),
 )
 
 

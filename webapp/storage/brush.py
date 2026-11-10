@@ -11,7 +11,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from ..brush_score import swarm_counts
 from .brush_history import BrushHistory
 from .database import Database, Repository, utc_now
 from .messages import MessageStore
@@ -449,7 +448,7 @@ class BrushStateStore(Repository):
                     )
                     if record["qbit_hash"]:
                         connection.execute(
-                            "DELETE FROM brush_torrent_metrics WHERE lower(qbit_hash) = lower(?)",
+                            "DELETE FROM brush_torrent_metrics WHERE qbit_hash = lower(?)",
                             (record["qbit_hash"],),
                         )
                     continue
@@ -458,7 +457,7 @@ class BrushStateStore(Repository):
                     active_hashes.add(task_hash.lower())
                 if record["qbit_hash"] and record["qbit_hash"].lower() != task_hash.lower():
                     connection.execute(
-                        "UPDATE brush_torrent_metrics SET qbit_hash = ? WHERE lower(qbit_hash) = lower(?)",
+                        "UPDATE brush_torrent_metrics SET qbit_hash = lower(?) WHERE qbit_hash = lower(?)",
                         (task_hash, record["qbit_hash"]),
                     )
                 connection.execute(
@@ -495,74 +494,74 @@ class BrushStateStore(Repository):
                 "DELETE FROM brush_torrents WHERE lower(qbit_hash) = lower(?)", (torrent_hash,)
             )
             connection.execute(
-                "DELETE FROM brush_torrent_metrics WHERE lower(qbit_hash) = lower(?)",
+                "DELETE FROM brush_torrent_metrics WHERE qbit_hash = lower(?)",
                 (torrent_hash,),
             )
 
     def record_metric(
-        self,
-        task: dict[str, Any],
-        record: dict[str, Any] | None = None,
+        self, task: dict[str, Any], record: dict[str, Any] | None = None,
         score: float | None = None,
     ) -> None:
-        torrent_hash = str(task.get("hash", "")).strip()
-        if not torrent_hash:
-            return
-        downloaded = task.get("completed")
-        if downloaded is None:
-            downloaded = task.get("downloaded")
-        counts = swarm_counts(task)
-        seeders, leechers = counts if counts is not None else (None, None)
-        # 分数由调用方算好传进来（见 `_task_score`）：它是实测效率分，和候选用的
-        # swarm 预测分不同刻度，不能在这里自己算，否则会混进两个量纲。
-        observed_unix = time.time()
+        self.record_metrics([(task, record, score)])
+
+    def record_metrics(self, entries, *, now: float | None = None) -> None:
+        """One transaction, one expiry cleanup, at most one upload sample/minute."""
+        observed = time.time() if now is None else now
+        minute = int(observed // 60) * 60
         with self._lock, self._connection() as connection:
             connection.execute(
-                """
-                INSERT INTO brush_torrent_metrics
-                (qbit_hash, observed_at, observed_unix, progress, downloaded_bytes,
-                 uploaded_bytes, download_speed, upload_speed, state, seeders, leechers, score, site_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    torrent_hash,
-                    utc_now(),
-                    observed_unix,
-                    float(task.get("progress", 0) or 0),
-                    self._optional_int(downloaded),
-                    self._optional_int(task.get("uploaded")),
-                    self._optional_int(task.get("dlspeed")),
-                    self._optional_int(task.get("upspeed")),
-                    str(task.get("state", "")),
-                    seeders,
-                    leechers,
-                    score,
-                    self.site_id,
-                ),
+                "DELETE FROM brush_torrent_metrics WHERE observed_unix < ?",
+                (observed - 65 * 60,),
             )
             connection.execute(
-                "DELETE FROM brush_torrent_metrics WHERE observed_unix < ?",
-                (observed_unix - 8 * 24 * 60 * 60,),
+                """DELETE FROM brush_torrent_metrics WHERE qbit_hash NOT IN
+                   (SELECT lower(qbit_hash) FROM brush_torrents WHERE qbit_hash != '')"""
             )
-            # 顺手把最新分数写到追踪表上：任务列表每 3 秒取一次，不能每次都去
-            # 扫指标历史，所以这里落一份快照供展示直接读。
-            mteam_id = str((record or {}).get("mteam_id", "")).strip()
-            if mteam_id:
-                connection.execute(
-                    "UPDATE brush_torrents SET score = ? WHERE mteam_id = ?", (score, mteam_id)
-                )
+            for task, record, score in entries:
+                torrent_hash = str(task.get("hash", "")).strip().lower()
+                if not torrent_hash:
+                    continue
+                uploaded = self._optional_int(task.get("uploaded"))
+                if uploaded is not None:
+                    connection.execute(
+                        """INSERT INTO brush_torrent_metrics
+                           (qbit_hash, observed_unix, uploaded_bytes, site_id)
+                           SELECT ?, ?, ?, ? WHERE NOT EXISTS (
+                               SELECT 1 FROM brush_torrent_metrics
+                               WHERE qbit_hash = ? AND observed_unix >= ? AND observed_unix < ?
+                           ) AND EXISTS (
+                               SELECT 1 FROM brush_torrents WHERE lower(qbit_hash) = ?
+                           )""",
+                        (torrent_hash, observed, uploaded, self.site_id,
+                         torrent_hash, minute, minute + 60, torrent_hash),
+                    )
+                mteam_id = str((record or {}).get("mteam_id", "")).strip()
+                if mteam_id:
+                    connection.execute(
+                        "UPDATE brush_torrents SET score = ? WHERE mteam_id = ?", (score, mteam_id)
+                    )
 
     def metrics(self, torrent_hash: str, since_unix: float = 0) -> list[dict[str, Any]]:
         with self._lock, self._connection() as connection:
             rows = connection.execute(
-                """
-                SELECT * FROM brush_torrent_metrics
-                WHERE lower(qbit_hash) = lower(?) AND observed_unix >= ?
-                ORDER BY observed_unix DESC
-                """,
-                (torrent_hash, since_unix),
+                """SELECT * FROM brush_torrent_metrics
+                   WHERE qbit_hash = ? AND observed_unix >= ? ORDER BY observed_unix DESC""",
+                (str(torrent_hash).strip().lower(), since_unix),
             ).fetchall()
             return [dict(row) for row in rows]
+
+    def metrics_batch(self, torrent_hashes, since_unix: float) -> dict[str, list[dict[str, Any]]]:
+        hashes = {str(value).strip().lower() for value in torrent_hashes}
+        result = {value: [] for value in hashes}
+        with self._lock, self._connection() as connection:
+            rows = connection.execute(
+                """SELECT * FROM brush_torrent_metrics WHERE observed_unix >= ?
+                   ORDER BY observed_unix DESC""", (since_unix,),
+            )
+            for row in rows:
+                if row["qbit_hash"] in result:
+                    result[row["qbit_hash"]].append(dict(row))
+        return result
 
     @staticmethod
     def _optional_int(value: Any) -> int | None:
