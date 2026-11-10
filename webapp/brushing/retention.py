@@ -214,16 +214,23 @@ class BrushRetention:
         seen_at, completed_at = self._content_removal_proofs[key]
         if time.monotonic() - seen_at < 5:
             return False
+        # qBit may retain its disk statistic for much longer than five seconds.
+        # A content alert alone must not authorize a second deletion while the
+        # disk value still equals the pre-delete cached sample.
+        if free_before is not None and budget["free_bytes"] == free_before:
+            return False
         operation.setdefault("snapshot", {})["release_confirmation"] = {
             "source": "qbit_content_removed_log", "completed_at": completed_at,
             "free_bytes": budget["free_bytes"], "available_bytes": budget["available_bytes"],
         }
         return True
 
-    @staticmethod
-    def _waiting_message(operation, budget):
+    def _waiting_message(self, operation, budget):
         identifier = str(operation.get("record", {}).get("mteam_id") or operation["task"]["hash"])
-        return (f"等待删除任务及磁盘空间释放确认（任务 {identifier}）；"
+        content_confirmed = any(key[0] == str(operation["task"]["hash"]).lower()
+                                for key in self._content_removal_proofs)
+        detail = "文件删除已确认，等待 qBittorrent 更新磁盘读数；" if content_confirmed else "尚未取得文件删除完成证据；"
+        return (f"等待删除任务及磁盘空间释放确认（任务 {identifier}）；{detail}"
                 f"当前可用预算 {format_bytes(budget['available_bytes'])}，"
                 f"删除前 {format_bytes(operation['available'])}，"
                 f"种子逻辑大小 {format_bytes(BrushPolicy._task_size_bytes(operation['task']))}；"

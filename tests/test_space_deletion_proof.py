@@ -37,6 +37,15 @@ class SpaceDeletionProofTests(unittest.TestCase):
         self.assertEqual(self.operation['snapshot']['release_confirmation']['source'], 'qbit_content_removed_log')
         self.qbit.content_removed_at.assert_called_once_with('unique task', 1000)
 
+    def test_file_completion_does_not_unlock_unchanged_cached_disk_space(self):
+        budget = copy.deepcopy(self.budget)
+        budget['free_bytes'] = self.operation['free_bytes']
+        self.assertFalse(self.retention._release_confirmed(self.operation, budget, self.qbit))
+        self.clock[0] = 60
+        self.assertFalse(self.retention._release_confirmed(self.operation, budget, self.qbit))
+        budget['free_bytes'] += GIB
+        self.assertTrue(self.retention._release_confirmed(self.operation, budget, self.qbit))
+
     def test_elapsed_time_or_task_removal_alone_never_confirms(self):
         self.qbit.content_removed_at.return_value = None
         self.assertFalse(self.retention._release_confirmed(self.operation, self.budget, self.qbit))
