@@ -605,3 +605,17 @@ test("停用站点稳定排序到最后，状态变化后重新排序且不改�
   assert.deepEqual(Array.from(app.brushSites(), (site) => site.site_id), ["off-a", "on-a", "on-b", "off-b"]);
   assert.equal(app.state.brushTaskSiteId, "off-a");
 });
+
+
+test("保留任务显示状态及恢复操作，退出刷流空间统计", async () => {
+  const { app, brushBody } = await createApp();
+  const kept = task({ hash: "kept", name: "保留任务", size: 200, progress: 100, protected: true });
+  const managed = task({ hash: "managed", name: "普通任务", size: 100, progress: 50 });
+  app.renderTasks(payload([kept, managed], []));
+  assert.ok(brushBody.innerHTML.includes("已保留"));
+  assert.ok(brushBody.innerHTML.includes('data-protected="false">恢复刷流管理'));
+  assert.ok(brushBody.innerHTML.includes('data-protected="true">保留'));
+  const metrics = app.brushTaskMetrics([kept, managed]);
+  assert.equal(metrics.size, 100);
+  assert.equal(metrics.downloadedSize, 50);
+});

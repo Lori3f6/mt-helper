@@ -7,14 +7,38 @@ own loop instead of cancelling a Playwright coroutine (which is unsupported).
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 import threading
+import time
 from dataclasses import dataclass
 from http.cookies import SimpleCookie
 from typing import Any
 from urllib.parse import urlsplit
 
 from ..cancellation import CancellationToken, OperationCancelled
+from ..diagnostics import redact_diagnostics
 from ..errors import ApiError, WebAppError
+
+LOGGER = logging.getLogger(__name__)
+
+
+def _safe_url(value: str) -> str:
+    """Keep the endpoint useful without publishing signed query strings."""
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
+        port = f":{parts.port}" if parts.port else ""
+        return f"{parts.scheme}://{host}{port}{parts.path}" + ("?[REDACTED]" if parts.query else "")
+    except ValueError:
+        return "[INVALID URL]"
+
+
+def _safe_browser_details(value: str) -> str:
+    value = redact_diagnostics(value)
+    return re.sub(r"(?:https?|socks5)://[^\s<>\"']+", lambda match: _safe_url(match.group()), value)
 
 
 @dataclass(frozen=True)
@@ -34,7 +58,8 @@ class HeadlessBrowser:
 
     def __init__(
         self, origin: str, cookie: str, *, timeout: float = 30,
-        user_agent: str = "", cancellation: CancellationToken | None = None,
+        user_agent: str = "", proxy_url: str = "",
+        cancellation: CancellationToken | None = None,
     ) -> None:
         parsed = urlsplit(origin)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
@@ -43,6 +68,7 @@ class HeadlessBrowser:
         self.timeout = max(1.0, min(float(timeout), 120.0))
         self.cancellation = cancellation
         self.user_agent = user_agent
+        self.proxy_url = proxy_url.strip()
         jar = SimpleCookie()
         try:
             jar.load(cookie)
@@ -65,6 +91,7 @@ class HeadlessBrowser:
         self._page = None
         self._close_task = None
         self._release_lock = None
+        self._stage = "启动浏览器"
 
     def _start_thread(self) -> None:
         if self._thread is not None:
@@ -86,6 +113,7 @@ class HeadlessBrowser:
             raise OperationCancelled()
         if self._context is not None:
             return
+        self._stage = "启动浏览器"
         try:
             from playwright.async_api import async_playwright
         except ImportError as exc:
@@ -97,7 +125,10 @@ class HeadlessBrowser:
             await self._release()
             raise OperationCancelled()
         try:
-            self._browser = await self._playwright.chromium.launch(headless=True)
+            launch_options: dict[str, Any] = {"headless": True}
+            if self.proxy_url:
+                launch_options["proxy"] = {"server": self.proxy_url}
+            self._browser = await self._playwright.chromium.launch(**launch_options)
             if self._closing.is_set():
                 await self._release()
                 raise OperationCancelled()
@@ -136,6 +167,7 @@ class HeadlessBrowser:
 
     async def _request(self, url: str, rendered: bool) -> BrowserResponse:
         await self._open()
+        self._stage = "访问页面" if rendered else "下载种子文件"
         if rendered:
             response = await self._page.goto(url, wait_until="domcontentloaded")
             # Normal NexusPHP pages are server rendered; DOMContentLoaded also
@@ -166,11 +198,19 @@ class HeadlessBrowser:
             self._start_thread()
             if self.cancellation:
                 self.cancellation.register(self, self._interrupt)
+            started = time.monotonic()
+            endpoint = _safe_url(url)
+            proxy = _safe_url(self.proxy_url) if self.proxy_url else "direct"
             try:
                 future = asyncio.run_coroutine_threadsafe(self._request(url, rendered), self._loop)
                 response = future.result(timeout=self.timeout + 65)
                 if self.cancellation:
                     self.cancellation.raise_if_cancelled()
+                LOGGER.info(
+                    "browser_request stage=%s endpoint=%s proxy=%s status=%s bytes=%s elapsed=%.3f",
+                    self._stage, endpoint, proxy, response.status, len(response.content),
+                    time.monotonic() - started,
+                )
                 return response
             except OperationCancelled:
                 raise
@@ -179,10 +219,31 @@ class HeadlessBrowser:
                     self.cancellation.raise_if_cancelled()
                 if isinstance(exc, WebAppError):
                     raise
-                # Playwright exception messages can include URL query credentials.
-                raise ApiError(
-                    "NexusPHP 无头浏览器访问失败，请检查网络、Chromium 安装与站点连接"
-                ) from None
+                # Playwright call logs contain Cookie headers and signed URLs.
+                # Preserve the underlying failure, but sanitize before storing it
+                # on the exception or sending anything to logging handlers.
+                details = _safe_browser_details(str(exc))[-12000:]
+                code = re.search(r"\b(?:ERR_[A-Z_]+|E(?:CONNRESET|CONNREFUSED|TIMEDOUT|HOSTUNREACH|NETUNREACH|NOTFOUND))\b", details)
+                reason = code.group() if code else details.splitlines()[0] if details else type(exc).__name__
+                missing_library = re.search(r"error while loading shared libraries:\s*([\w.+-]+)", details)
+                if missing_library:
+                    reason = f"缺少系统库 {missing_library.group(1)}，请通过 start_web.sh 补齐浏览器依赖"
+                elif "Executable doesn't exist" in details:
+                    reason = "Chromium 可执行文件不存在，请通过 start_web.sh 安装浏览器"
+                if isinstance(exc, TimeoutError) or type(exc).__name__ == "TimeoutError":
+                    reason = f"请求超时（{self.timeout:g} 秒）"
+                message = f"NexusPHP 无头浏览器{self._stage}失败：{reason[:250]}"
+                error = ApiError(message)
+                error.diagnostic_evidence = {
+                    "browser_stage": self._stage, "method": "GET", "endpoint": endpoint, "proxy": proxy,
+                    "timeout_seconds": self.timeout,
+                    "elapsed_seconds": round(time.monotonic() - started, 3),
+                    "upstream_error_type": type(exc).__name__,
+                    "upstream_error_code": code.group() if code else "",
+                    "upstream_details": details,
+                }
+                LOGGER.error("browser_request failed evidence=%s", error.diagnostic_evidence)
+                raise error from None
             finally:
                 if self.cancellation:
                     self.cancellation.unregister(self)

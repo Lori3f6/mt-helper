@@ -304,5 +304,20 @@ class DownloadAdmissionTests(unittest.TestCase):
             qbit.add_torrent_url.assert_not_called()
 
 
+    def test_space_snapshot_shares_admission_budget_and_counts_visible_tasks_once(self):
+        admission, qbit = DownloadAdmission(), QBit(free_bytes=100*GIB)
+        self.submit(admission, qbit)
+        snapshot = admission.space_snapshot(self.values(), qbit)
+        self.assertEqual(snapshot['pending_bytes'], 0)
+        self.assertEqual(snapshot['reserved_bytes'], 6*GIB)
+        self.assertEqual(snapshot['available_bytes'], 94*GIB)
+        qbit.items.append({'hash': HASH_A, 'name': 'new torrent', 'size': 6*GIB,
+                           'progress': 0.5, 'amount_left': 3*GIB})
+        snapshot = admission.space_snapshot(self.values(), qbit)
+        self.assertEqual(snapshot['pending_bytes'], 3*GIB)
+        self.assertEqual(snapshot['reserved_bytes'], 0)
+        self.assertEqual(snapshot['available_bytes'], 97*GIB)
+
+
 if __name__ == "__main__":
     unittest.main()

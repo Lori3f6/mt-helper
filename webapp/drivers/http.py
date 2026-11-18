@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import os
 import ssl
 import threading
@@ -17,10 +18,13 @@ from typing import Any
 
 from ..cancellation import BrushStopped, CancellationToken
 from ..errors import ApiError
+from .retry_after import RETRY_HEADERS, retry_after_seconds
 from ..settings_schema import DEFAULT_SETTINGS_PATH
 from .http_audit import HttpDomainRegistry, record_request
 from .http_audit import request_scope as request_scope
 from .http_cancel import _CancellableHTTPHandler, _CancellableHTTPSHandler, _interrupt_response
+
+LOGGER = logging.getLogger(__name__)
 
 _HTTP_DOMAIN_REGISTRY = None
 _REGISTRY_LOCK = threading.Lock()
@@ -70,6 +74,17 @@ class UrlSession:
             else DEFAULT_USER_AGENT
         )
         self.cancellation = cancellation
+        self.download_tls_pins = {}
+        self.before_request = None
+        self.last_retry_headers = {}
+
+    def _capture_retry_headers(self, headers) -> None:
+        self.last_retry_headers = {}
+        if headers is not None:
+            for name, value in headers.items():
+                name = str(name).lower()
+                if name in RETRY_HEADERS and isinstance(value, (str, int, float)):
+                    self.last_retry_headers[name] = str(value)
 
     def _read_response(
         self, request: urllib.request.Request, timeout: int, *, decode: bool
@@ -77,7 +92,15 @@ class UrlSession:
         cancellation = self.cancellation
         if cancellation:
             cancellation.raise_if_cancelled()
-        with self.opener.open(request, timeout=timeout) as response:
+        opener = self.opener
+        if getattr(request, "_download_tls_compat", False) and self.download_tls_pins:
+            from .tls_compat import PinnedExpiryHTTPSHandler
+            handlers = [PinnedExpiryHTTPSHandler(self.download_tls_pins, cancellation)]
+            if cancellation:
+                handlers.append(_CancellableHTTPHandler(cancellation))
+            opener = urllib.request.build_opener(*handlers)
+        with opener.open(request, timeout=timeout) as response:
+            self._capture_retry_headers(getattr(response, "headers", None))
             if cancellation:
                 cancellation.register(response, lambda: _interrupt_response(response))
             try:
@@ -195,6 +218,9 @@ class UrlSession:
         for attempt in range(attempts):
             if self.cancellation:
                 self.cancellation.raise_if_cancelled()
+            if self.before_request is not None:
+                self.before_request(method, url, operation)
+            self.last_retry_headers = {}
             started = time.monotonic()
             status = None
             retry = False
@@ -202,18 +228,25 @@ class UrlSession:
                 request = urllib.request.Request(
                     url, data=body, headers=request_headers, method=method
                 )
+                request._download_tls_compat = operation == "mteam:download"
                 status, content = self._read_response(request, timeout, decode=decode)
                 return status, content
             except urllib.error.HTTPError as exc:
                 status = exc.code
+                self._capture_retry_headers(exc.headers)
                 try:
                     detail = self._read_http_error(exc)
                 finally:
                     exc.close()
                 suffix = f": {detail[:300]}" if detail else ""
+                try:
+                    payload = json.loads(detail)
+                except (ValueError, TypeError):
+                    payload = {"message": detail}
                 raise ApiError(
                     f"上游请求失败{label}：HTTP {exc.code} {exc.reason}{suffix}", 502,
                     upstream_status=exc.code,
+                    retry_after=retry_after_seconds(self.last_retry_headers, payload),
                 ) from exc
             except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
                 if self.cancellation and self.cancellation.cancelled:
@@ -223,11 +256,31 @@ class UrlSession:
                 retry = attempt + 1 < attempts and not isinstance(
                     reason, ssl.SSLCertVerificationError
                 )
+                phase = "TLS 握手" if "handshake" in str(reason).lower() else "网络连接或读取"
+                evidence = {
+                    "host": urllib.parse.urlsplit(url).hostname,
+                    "operation": operation,
+                    "phase": phase,
+                    "timeout_seconds": timeout,
+                    "attempt": attempt + 1,
+                    "max_attempts": attempts,
+                    "elapsed_seconds": round(time.monotonic() - started, 3),
+                    "cause_type": type(reason).__name__,
+                    "will_retry": retry,
+                }
+                LOGGER.warning("upstream_transport_failure evidence=%s retry_delay_seconds=%s",
+                               evidence, max(0, retry_delay) if retry else None)
                 if not retry:
                     if isinstance(reason, ssl.SSLError):
                         raise ApiError(f"上游 TLS 连接失败{label}：{reason}", 502) from exc
                     if isinstance(reason, TimeoutError):
-                        raise ApiError(f"上游服务请求超时{label}", 504) from exc
+                        error = ApiError(
+                            f"上游服务请求超时{label}：{phase}超时"
+                            f"（单次上限 {timeout} 秒，第 {attempt + 1}/{attempts} 次尝试，"
+                            f"主机 {evidence['host']}）", 504,
+                        )
+                        error.diagnostic_evidence = evidence
+                        raise error from exc
                     raise ApiError(f"无法连接上游服务{label}：{reason}", 502) from exc
             finally:
                 record_request(

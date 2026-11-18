@@ -24,7 +24,7 @@ class RuntimeDefaultsTests(unittest.TestCase):
 
     def test_brush_numeric_defaults_are_explicit(self) -> None:
         expected = {
-            "brush_interval_seconds": 240,
+            "brush_interval_seconds": 900,
             "brush_min_torrent_size_gb": 0.1,
             "brush_max_torrent_size_gb": 50.0,
             "brush_seed_free_time_hours": 8,
@@ -34,8 +34,11 @@ class RuntimeDefaultsTests(unittest.TestCase):
             "brush_disk_space_limit_gb": 60.0,
             "brush_max_space_gb": 100.0,
             "brush_max_unfinished_downloads": 50,
-            "brush_api_request_delay_min": 5.0,
-            "brush_api_request_delay_max": 10.0,
+            "brush_api_request_delay_min": 90.0,
+            "brush_api_request_delay_max": 120.0,
+            "common_api_delay_min_seconds": 90.0,
+            "common_api_delay_max_seconds": 120.0,
+            "brush_candidate_reject_cache_minutes": 480,
             "brush_retention_downloaders_to_seeders_ratio": 0.01,
             "brush_retention_upload_mb_per_hour": 1.0,
             "brush_retention_min_seeding_hours": 0,
@@ -48,6 +51,8 @@ class RuntimeDefaultsTests(unittest.TestCase):
         }
         for key, value in expected.items():
             self.assertEqual(DEFAULT_SETTINGS[key], value, key)
+        self.assertFalse(DEFAULT_SETTINGS["brush_rss_cache_reset_daily"])
+        self.assertTrue(DEFAULT_SETTINGS["brush_rss_cache_reset_on_start"])
 
 
 if __name__ == "__main__":

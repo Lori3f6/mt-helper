@@ -70,6 +70,7 @@
         </div>
         <div id="task-panel-brush" class="task-tab-panel" role="tabpanel" aria-labelledby="task-tab-brush" tabindex="0">
           <div class="notice warning brush-config-banner" id="brush-config-banner" role="status" aria-live="polite" hidden></div>
+          <div class="notice warning brush-cooldown-banner" id="brush-cooldown-banner" role="status" aria-live="off" hidden></div>
           <section class="status-card panel brush-dashboard" id="brush-status">
             <div class="service-dashboard-heading">
               <button type="button" class="status-card-header brush-dashboard-summary" id="brush-details-toggle" aria-expanded="false" aria-controls="brush-site-list brush-total-metrics" aria-label="刷流服务：展开所有站点详情">
@@ -128,9 +129,11 @@
                   <span id="brush-task-site-name" class="brush-task-site-name">M-Team</span><span class="task-path-separator" aria-hidden="true">/</span><h2>刷流任务</h2>
                   <span id="brush-task-count" class="task-meta"></span>
                 </div>
+                <button class="button danger small" type="button" id="brush-delete-all" aria-haspopup="dialog">删除全部</button>
               </header>
               <div class="brush-task-selection">
                 <span id="brush-task-selection-count" class="task-meta">已选 0 项</span>
+                <button type="button" class="button secondary small" id="brush-protect-selected" disabled>保留所选</button>
                 <button class="button secondary small" id="brush-reannounce-selected" type="button" disabled>重新汇报 tracker</button>
               </div>
               <div class="table-wrap">
@@ -373,8 +376,12 @@
           <legend>qBittorrent 资源 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">任务上限统计全部任务；剩余空间下限保护 qBittorrent 所在磁盘。</span></span></legend>
           <div class="grid two">
             <label>全部任务数上限<input name="common_max_total_tasks" type="number" min="1" step="1" value="500"></label>
-            <label>剩余空间下限（GB）<input name="common_min_free_space_gb" type="number" min="0" step="any" value="80"></label>
-            <label>总刷流空间上限（GB，0 不限制）<input name="common_brush_max_space_gb" type="number" min="0" step="any" value="0"></label>
+            <label><span class="label-with-help">剩余空间下限（GB） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看剩余空间下限说明" aria-describedby="common-min-free-space-help" aria-expanded="false">?</button><span id="common-min-free-space-help" class="help-popover" role="tooltip">用于保护 qBittorrent 所在磁盘。可用预算＝qBittorrent 报告的实际剩余空间－所有任务尚未下载的部分，包含刷魔、手动添加及保留任务。新增任务还会扣除新种大小和待确认添加的空间预留。<br><br>刷流在现有任务的可用预算达到下限，或已验证的新种加入后预算将低于下限时回收：仅在当前站点内按添加时间从早到晚删除已完成任务及文件，每删一个重新读取任务和实际空间，等待任务移除及完整空间释放确认；读数未更新或仅部分释放时不继续删除。扣除新种大小后预算大于或等于下限即停止，再添加下载。回收前先确认优惠、大小和实际种子文件合格且哈希不重复。未确认空间释放或没有可删任务时暂停添加，保留任务始终不参与清理。<br><br>例如实际剩余 100 GB、现有任务还需下载 30 GB，可用预算为 70 GB；下限设为 80 GB 就会触发回收。保留任务不会被删，但仍占用真实磁盘。设为 0 不关闭物理空间检查。此下限也用于刷魔和手动添加的空间准入，刷魔清理按自身策略执行。</span></span></span>
+              <input name="common_min_free_space_gb" type="number" min="0" step="any" value="80">
+            </label>
+            <label><span class="label-with-help">总刷流空间上限（GB，0 不限制） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看总刷流空间上限说明" aria-describedby="common-brush-max-space-help" aria-expanded="false">?</button><span id="common-brush-max-space-help" class="help-popover" role="tooltip">限制所有站点受管刷流任务的完整大小总和，包含已完成任务和未完成任务的完整大小，不按已下载进度折算，也不是磁盘真实占用。待确认的刷流添加请求也会预留额度。刷魔任务和手动保留的任务不计入此额度；在 qBittorrent 中改分类而自动保留的任务同样不计入。<br><br>没有合格新种时，不会仅因达到容量上限而删种。新种经优惠、大小、种子文件及哈希校验后，若放不下，才在发起下载的站点内按添加时间逐个删除最早的已完成任务；每删一个确认空间释放并重新核算，能容纳新种即停止。例如上限 800 GB、已用 790 GB、新种 20 GB，删除一个 10 GB 的最老任务后达到 800 GB，就不再删除。任务按整种删除，不能保证恰好填满上限。每站自己的刷流空间上限也同时生效，新增必须同时满足总额度、本站额度和物理剩余空间要求。<br><br>设为 0 只取消总刷流额度限制，本站上限和剩余空间下限仍生效。若希望空间够就持续保种，可取消总额度并按实际需要设置剩余空间下限。</span></span></span>
+              <input name="common_brush_max_space_gb" type="number" min="0" step="any" value="0">
+            </label>
             <label><span class="label-with-help">自动任务保存路径 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填写 qBittorrent 可访问的路径；Docker 部署时用 qBittorrent 容器内路径。</span></span></span>
               <input name="common_save_path" type="text" value="/downloads">
             </label>
@@ -439,9 +446,21 @@
         </div>
         <div class="notice settings-autosave-banner" role="note">修改后，请点击“确认保存”应用设置</div>
         <fieldset>
-          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址须为有效的 IPv4/IPv6 地址或主机名，例如 0.0.0.0 或 localhost；点击“确认保存”后应用，需重启生效。允许网段留空表示不限制来源，支持 IPv4/IPv6 CIDR 列表。</span></span></legend>
+          <legend>网页服务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">监听地址决定服务绑定在哪个网卡，修改后需重启；允许网段决定哪些来源可以连接，保存后立即生效。</span></span></legend>
           <label>监听地址<input name="web_host" type="text" form="connection-settings-form" placeholder="0.0.0.0"></label>
-          <label>允许访问网段（CIDR）<input name="web_allowed_subnets" type="text" form="connection-settings-form"></label>
+          <div class="allowed-subnets" id="allowed-subnets">
+            <label class="check"><input id="limit-web-subnets" type="checkbox"> 仅允许指定 IP 网段访问</label>
+            <p class="field-help">关闭时不限制访问来源；默认网页端口为 8765，直接打开 Tailscale IP 时需要加上端口。</p>
+            <input name="web_allowed_subnets" type="hidden" form="connection-settings-form">
+            <div id="allowed-subnet-editor" hidden>
+              <div id="allowed-subnet-list" class="allowed-subnet-list" aria-label="允许访问的 IP 网段"></div>
+              <div class="allowed-subnet-actions">
+                <button id="add-allowed-subnet" class="button secondary small" type="button">添加网段</button>
+                <button id="add-tailscale-subnets" class="button secondary small" type="button">添加 Tailscale 网段</button>
+              </div>
+              <p class="field-help">每行一个 IPv4 或 IPv6 CIDR；未列出的局域网也会被拒绝。Tailscale 预设包含整个地址段及本机回环地址，以便 Tailscale Serve 转发。</p>
+            </div>
+          </div>
           <div class="auth-security-block">
             <form id="auth-settings-form" class="settings-form auth-security-form">
               <fieldset>
@@ -586,28 +605,17 @@
         <fieldset>
           <legend>本站 API 请求间隔</legend>
           <div class="grid two">
-            <label>最小请求间隔（秒）<input name="common_api_delay_min_seconds" type="number" min="0" step="any" value="3"></label>
-            <label>最大请求间隔（秒）<input name="common_api_delay_max_seconds" type="number" min="0" step="any" value="5"></label>
+            <label>最小请求间隔（秒）<input name="common_api_delay_min_seconds" type="number" min="0" step="any" value="90"></label>
+            <label>最大请求间隔（秒）<input name="common_api_delay_max_seconds" type="number" min="0" step="any" value="120"></label>
           </div>
         </fieldset>
 
         <fieldset>
-          <legend>未完成任务 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">时间值为 0 时关闭检查；日志保留时间为 0 时不自动清除。启用“超时与免费时间相同”后使用免费剩余时间。</span></span></legend>
-          <div class="grid two">
-            <label>免费剩余时间（小时）<input name="common_free_remaining_hours" type="number" min="0" step="1" value="8"></label>
-            <label>未完成任务超时（小时）<input name="common_incomplete_timeout_hours" type="number" min="0" step="1" value="8"></label>
-            <label>stallDL 连续时间（分钟）<input name="common_stall_dl_timeout_minutes" type="number" min="0" step="1" value="0"></label>
-            <label>stallDL 删除后冷却（小时）<input name="common_stall_dl_cooldown_hours" type="number" min="0" step="1" value="8"></label>
-          </div>
-          <label class="check"><input name="common_incomplete_timeout_same_as_free_time" type="checkbox" checked> 未完成任务超时与免费剩余时间相同</label>
-          <label class="check"><input name="common_delete_unfinished_not_free" type="checkbox" checked> 未完成且失去免费优惠时删除</label>
-        </fieldset>
-
-        <fieldset>
-          <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">空间上限按刷流任务总大小计算；0 表示不限，通用设置的磁盘下限仍生效。</span></span></legend>
+          <legend>基本设置 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">空间够就保留；只有合格新种放不下时，才逐个置换本站最早的已完成任务，够用即停。保留任务不参与。0 表示不限。</span></span></legend>
           <div class="grid two">
             <label class="check"><input name="brush_enabled" type="checkbox"> 启用后台刷流</label>
-            <label>运行间隔（秒）<input name="brush_interval_seconds" type="number" min="30" step="1" value="120"></label>
+            <p class="field-help">M-Team 共享额度：详情 80 次/小时，搜索 800 次/滚动 24 小时，下载 60 次/小时且 800 次/滚动 24 小时。同一 API Key 的刷流、优惠复查及手动操作共同计数；达到额度后等待恢复。重试计数，重启及清空 RSS 缓存不重置额度。</p>
+            <label>运行间隔（秒）<input name="brush_interval_seconds" type="number" min="30" step="1" value="900"></label>
             <label><span class="label-with-help">刷流分类 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">用于区分 qBittorrent 中自动添加的刷流任务。</span></span></span><input name="brush_category" type="text"></label>
             <label><span class="label-with-help">刷流标签 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">多个标签用逗号分隔。</span></span></span><input name="brush_tags" type="text"></label>
             <label>M-Team 刷流空间上限（GB，0 不限制）<input name="brush_max_space_gb" type="number" min="0" step="any" value="100"></label>
@@ -624,6 +632,7 @@
           <div class="grid two">
             <label>最小种子大小（GB）<input name="brush_min_torrent_size_gb" type="number" min="0" step="any" value="0.1"></label>
             <label>最大种子大小（GB）<input name="brush_max_torrent_size_gb" type="number" min="0" step="any" value="150"></label>
+            <label>免费剩余时间（小时）<input name="common_free_remaining_hours" type="number" min="0" step="1" value="8"></label>
             <label>发布时间范围（小时）<input name="brush_seed_publish_before_hours" type="number" min="1" step="1" value="24"></label>
             <label><span class="label-with-help">下载者/做种者最低比例 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">下载人数 ÷ 做种人数不得低于此值；做种人数为 0 时跳过比例检查。</span></span></span><input name="brush_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="1"></label>
             <label>刷流未完成任务数上限<input name="brush_max_unfinished_downloads" type="number" min="0" step="1" value="500"></label>
@@ -641,21 +650,14 @@
             <label class="check"><input name="brush_rss_cache_size_enabled" type="checkbox" checked> 缓存种子大小超出限制 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">仅包括低于最小种子大小（种子大小 &lt; 最小值）或超过最大种子大小（种子大小 &gt; 最大值）；种子大小发布后通常不变。</span></span></label>
             <label class="check"><input name="brush_rss_cache_publish_time_enabled" type="checkbox"> 缓存发布时间超出限制</label>
           </div>
-          <label class="check"><input name="brush_rss_cache_reset_daily" type="checkbox" checked> 每日重置 RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">GMT+8 每天 0 点后首次请求时清空全部 RSS 判定缓存；关闭后不按日期重置。</span></span></label>
+          <label class="check"><input name="brush_rss_cache_reset_daily" type="checkbox"> 每日重置 RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">GMT+8 每天 0 点后首次请求时清空全部 RSS 判定缓存；关闭后不按日期重置。</span></span></label>
           <label class="check"><input name="brush_rss_cache_reset_on_start" type="checkbox" checked> 启动网页服务时清空 RSS 缓存 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">每次启动或重启网页服务时清空 RSS 判定缓存，下一轮重新筛选。修改后在下次启动时生效。</span></span></label>
         </fieldset>
 
         <fieldset>
-          <legend>保种条件 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">只检查已完成且达到最小保种时间的任务。收益分按最近一小时上传量与体积计算，再和有产出任务的中位效率比较；样本不足时不打分。</span></span></legend>
-          <div class="grid two">
-            <label><span class="label-with-help">下载人数/做种人数低于 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 可关闭此条件。</span></span></span><input name="brush_retention_downloaders_to_seeders_ratio" type="number" min="0" step="any" value="0"></label>
-            <label><span class="label-with-help">最近一小时上传增量低于（MB） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 可关闭此条件。</span></span></span><input name="brush_retention_upload_mb_per_hour" type="number" min="0" step="any" value="0"></label>
-            <label><span class="label-with-help">最小保种时间（小时） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 表示任务完成后立即检查。</span></span></span><input name="brush_retention_min_seeding_hours" type="number" min="0" step="1" value="0"></label>
-            <label><span class="label-with-help">最低收益分 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 可关闭低收益清理。</span></span></span><input name="brush_score_min" type="number" min="0" step="1" value="0"></label>
-            <label><span class="label-with-help">收益分低于阈值持续（分钟） <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">满足持续时间后才会删除；填 0 表示立即。</span></span></span><input name="brush_score_min_minutes" type="number" min="0" step="1" value="30"></label>
-            <label><span class="label-with-help">每轮最多按低分删除 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">填 0 表示不限；默认每轮最多删除 5 个。</span></span></span><input name="brush_max_score_deletes_per_cycle" type="number" min="0" step="1" value="5"></label>
-          </div>
-          <label class="check"><input name="brush_check_tracker_status" type="checkbox"> 检查 tracker 状态 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">Tracker 报告 Not registered 时自动删除对应任务。</span></span></label>
+          <legend>长期保种</legend>
+          <p class="field-help">空间充足时一直保留。扣除所有任务待下载部分后，剩余空间达到通用设置的下限时，仅在当前站点内按添加时间从早到晚清理已完成任务；每删除一个检查一次，超过下限即停止。合格的新种放不下时，先为新种回收足够空间再下载。容量额度不足时也仅为已验证的新种逐个置换本站最早任务，够用即停。</p>
+          <p class="field-help">在任务列表点击“保留”，或在 qBittorrent 中改变任务分类，即可退出自动清理和刷流空间统计。保留状态持续生效；点击“恢复刷流管理”可重新纳入。保留文件的实际磁盘占用仍会影响物理剩余空间。</p>
 
           <div class="test-line"><span id="brush-settings-status" class="test-result"></span></div>
         </fieldset>
@@ -682,10 +684,10 @@
             <label data-kamept-setting hidden>用户 ID（可选，留空自动识别）<input name="kamept_user_id" type="text" inputmode="numeric" pattern="[0-9]+" disabled></label>
             <label data-nexusphp-setting hidden>种子列表路径<input name="nexusphp_torrents_path" type="text" value="/torrents.php" required disabled></label>
             <label data-nexusphp-setting hidden>页面时区<input name="nexusphp_timezone" type="text" value="Asia/Shanghai" required disabled></label>
+            <label data-nexusphp-setting hidden><span class="label-with-help">无头浏览器代理 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">留空直连；需要代理时填写 HTTP 或 SOCKS5 地址及端口。仅用于本站的无头浏览器请求。</span></span></span><input name="nexusphp_proxy_url" type="url" placeholder="例如 http://192.168.1.2:7890；留空直连" disabled></label>
             <label data-nexusphp-setting hidden>页面超时（秒）<input name="nexusphp_timeout_seconds" type="number" min="5" max="120" value="30" disabled></label>
             <label data-nexusphp-setting hidden>请求间隔（秒）<input name="nexusphp_request_delay_seconds" type="number" min="0.1" max="3600" step="0.1" value="3" disabled></label>
             <label class="check"><input name="free_only" type="checkbox" checked> 只刷明确免费的种子</label>
-            <label class="check" data-nexusphp-setting hidden><input name="delete_unfinished_not_free" type="checkbox" checked disabled> 明确非免费或已知免费期结束时，删除未完成任务及文件</label>
             <label>最低剩余免费时间（小时，0 不限制期限）<input name="free_remaining_hours" type="number" min="0" max="720" value="0"></label>
             <label>最低下载 / 做种人数比例（0 不限制）<input name="downloaders_to_seeders_ratio" type="number" min="0" step="any" value="0"></label>
             <label>本站刷流空间上限（GB，0 不限制）<input name="max_space_gb" type="number" min="0" step="any" value="100"></label>
@@ -715,6 +717,7 @@
           </div>
           <p class="field-help">仅确认登录失效时发送 Cookie 通知；KamePT 全部考核指标明确通过时发送通过通知。同一 Cookie 或同一次考核只推送一次。</p>
         </fieldset>
+        <p class="field-help">空间充足时长期保种；剩余空间达到通用下限时，仅在当前站点内按添加时间清理已完成任务，每删除一个检查一次；合格新种放不下时先回收旧种再下载。在任务列表保留任务，或在 qBittorrent 中改变分类，可退出自动清理和刷流空间统计。</p>
         <div class="form-actions" data-autosave-feedback hidden>
           <span class="settings-status test-result" data-autosave-status role="status" aria-live="polite"></span>
           <button class="button primary" type="submit" data-settings-save>确认保存</button>
@@ -889,6 +892,23 @@
     <div class="dialog-actions">
       <button class="button secondary" id="message-copy-stack" type="button" disabled>复制错误堆栈</button>
       <button class="button primary" id="message-detail-done" type="button">完成</button>
+    </div>
+  </dialog>
+
+  <dialog id="bulk-delete-brush-dialog" class="delete-task-dialog" aria-labelledby="bulk-delete-brush-title">
+    <h2 id="bulk-delete-brush-title">删除本站全部刷流任务</h2>
+    <div id="bulk-delete-brush-options">
+      <p>范围为本站全部已追踪刷流任务，包含其他分页。执行前将停用本站刷流，避免重新添加。</p>
+      <label class="check"><input id="bulk-delete-brush-keep" type="checkbox" checked> 不删除已保留任务（包含在 qBittorrent 中修改分类后保留的任务）</label>
+      <label class="check"><input id="bulk-delete-brush-files" type="checkbox" checked> 同时删除下载文件（无法恢复）</label>
+    </div>
+    <div id="bulk-delete-brush-final" hidden>
+      <p id="bulk-delete-brush-summary"></p>
+      <label>二次确认：请输入“删除”<input id="bulk-delete-brush-confirmation" type="text" autocomplete="off"></label>
+    </div>
+    <div class="dialog-actions">
+      <button class="button secondary" type="button" data-dialog-close="" autofocus>取消</button>
+      <button class="button danger" type="button" id="bulk-delete-brush-submit" data-dialog-close="next">下一步</button>
     </div>
   </dialog>
 

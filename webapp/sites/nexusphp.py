@@ -204,7 +204,8 @@ class NexusPHPDriver(SiteDriver):
         self.list_url = self._url(list_path)
         self.browser = HeadlessBrowser(
             self.base_url, cookie, timeout=float(values.get("nexusphp_timeout_seconds", 30)),
-            user_agent=str(values.get("common_user_agent") or ""), cancellation=cancellation,
+            user_agent=str(values.get("common_user_agent") or ""),
+            proxy_url=str(values.get("nexusphp_proxy_url") or ""), cancellation=cancellation,
         )
         self._items: dict[str, dict[str, Any]] = {}
         self._details: dict[str, str] = {}

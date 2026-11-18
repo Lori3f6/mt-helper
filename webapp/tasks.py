@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import secrets
 import time
 from datetime import UTC, datetime
 from typing import Any
 
-from .download_admission import add_site_torrent
+from .download_admission import DownloadAdmission, add_site_torrent
+from .diagnostics import exception_diagnostics
 from .brushing.existing import sync_existing_task
 from .sites import MTEAM_SITE
 from .errors import ApiError, TorrentAlreadyExists, WebAppError
 from .formatting import format_bytes, format_discount, make_torrent_name, to_int
 from .settings_schema import is_qbit_configured
+from .storage.brush import BRUSH_MANAGEMENT_LOCK
 from .task_snapshot import TaskSnapshot
 
 
@@ -39,6 +42,88 @@ class TaskService:
         self._on_qbit_connected = on_qbit_connected or (lambda values: None)
         self.snapshot = TaskSnapshot(bt_client)
         self.download_admission = None
+        self._bulk_delete_previews = {}
+
+    def preview_delete_brush_tasks(self, site_id, keep_protected=True, delete_files=True):
+        if not isinstance(site_id, str) or not isinstance(keep_protected, bool) or not isinstance(delete_files, bool):
+            raise WebAppError("请指定站点及有效的删除选项")
+        with BRUSH_MANAGEMENT_LOCK:
+            site = self.settings.load().get("site_configs", {}).get(site_id)
+            store = self._brush_states().get(site_id)
+            if not site or site.get("deleted") or store is None:
+                raise WebAppError("站点不存在", 404)
+            client = self._bt_client()
+            client.test_connection()
+            tasks = {str(t.get("hash", "")).lower(): t for t in client.list_tasks()}
+            store.refresh_protection(list(tasks.values()))
+            rows = [r for r in store.rows() if str(r.get("qbit_hash", "")).lower() in tasks]
+            selected = [r for r in rows if not keep_protected or not r.get("protected")]
+            token = secrets.token_urlsafe(32)
+            now = time.monotonic()
+            self._bulk_delete_previews = {k: v for k, v in self._bulk_delete_previews.items() if v["expires"] > now}
+            if len(self._bulk_delete_previews) >= 50:
+                self._bulk_delete_previews.pop(next(iter(self._bulk_delete_previews)))
+            self._bulk_delete_previews[token] = {
+                "site_id": site_id, "hashes": [str(r["qbit_hash"]).lower() for r in selected],
+                "keep_protected": keep_protected, "delete_files": delete_files, "expires": now + 300,
+                "client_id": DownloadAdmission.client_id(self.settings.load()),
+            }
+            return {"confirmation_token": token, "site_id": site_id, "site_name": site.get("name", site_id),
+                    "count": len(selected), "protected_count": sum(bool(r.get("protected")) for r in rows),
+                    "skipped_count": len(rows) - len(selected), "delete_files": delete_files,
+                    "keep_protected": keep_protected}
+
+    def delete_all_brush_tasks(self, token, confirmation, *, stop_site):
+        if not isinstance(token, str) or confirmation != "删除":
+            raise WebAppError("请输入“删除”进行二次确认")
+        with BRUSH_MANAGEMENT_LOCK:
+            plan = self._bulk_delete_previews.pop(token, None)
+            if not plan or plan["expires"] <= time.monotonic():
+                raise WebAppError("删除确认已失效，请重新选择站点并确认", 409)
+            if plan["client_id"] != DownloadAdmission.client_id(self.settings.load()):
+                raise WebAppError("qBittorrent 连接配置已变化，请重新确认删除范围", 409)
+        # Stop outside the management lock: cancellation must be able to release
+        # a running brush operation before deletion acquires that lock.
+        stop_site(plan["site_id"])
+        deleted, skipped, failures = [], [], []
+        try:
+            with BRUSH_MANAGEMENT_LOCK:
+                store = self._brush_states().get(plan["site_id"])
+                if store is None:
+                    raise WebAppError("站点不存在", 404)
+                client = self._bt_client()
+                client.test_connection()
+                for torrent_hash in plan["hashes"]:
+                    # Never expand the confirmed snapshot to newly added tasks.
+                    # Recheck external category changes before each request.
+                    tasks = {str(t.get("hash", "")).lower(): t for t in client.list_tasks()}
+                    store.refresh_protection(list(tasks.values()))
+                    row = next((r for r in store.rows() if str(r.get("qbit_hash", "")).lower() == torrent_hash), None)
+                    if (torrent_hash not in tasks or row is None
+                            or plan["keep_protected"] and row.get("protected")):
+                        skipped.append(torrent_hash)
+                        continue
+                    try:
+                        client.delete_torrent(torrent_hash, plan["delete_files"])
+                    except Exception as exc:
+                        diagnostic = exception_diagnostics(exc)
+                        failures.append({"hash": torrent_hash, "error": diagnostic["message"],
+                                         "diagnostic": diagnostic})
+                        break
+                    deleted.append(torrent_hash)
+                    store.remove_hash(torrent_hash)
+        finally:
+            self.snapshot.invalidate()
+        message = f"已停用本站刷流，已发送 {len(deleted)} 个任务的删除请求"
+        if skipped:
+            message += f"，跳过 {len(skipped)} 个已保留、已移除或不再归属本站的任务"
+        if failures:
+            message += "；删除遇到错误已停止：" + failures[0]["error"]
+        self._record_info_message(source="任务管理", event_type="bulk_deleted", title="本站刷流任务批量删除",
+                                  message=message, payload={"site_id": plan["site_id"], "hashes": deleted,
+                                  "delete_files": plan["delete_files"], "keep_protected": plan["keep_protected"],
+                                  "skipped": skipped, "failures": failures})
+        return {"message": message, "deleted_count": len(deleted), "skipped_count": len(skipped), "failures": failures}
 
     def qbit_free_space(self) -> dict[str, Any]:
         values = self.settings.load()
@@ -179,14 +264,14 @@ class TaskService:
             }
         tasks, qbit_status = self.snapshot.get(values)
         self._on_qbit_connected(values)
-        # Read endpoints never reconcile or delete ownership records. Workers
-        # serialize those writes against additions and replacement operations.
+        # Detect external category changes without reconciling ownership records.
         brush_records = {}
         site_names = {
             site_id: site.get("name", site_id)
             for site_id, site in values.get("site_configs", {}).items()
         }
         for site_id, store in self._brush_states().items():
+            store.refresh_protection(tasks)
             for row in store.rows():
                 torrent_hash = str(row.get("qbit_hash", "")).lower()
                 if torrent_hash:
@@ -361,15 +446,33 @@ class TaskService:
             ),
         }
 
+    def protect_brush_tasks(self, hashes: list[Any], protected: bool) -> dict[str, Any]:
+        if not isinstance(hashes, list) or not hashes or len(hashes) > 1000 or not isinstance(protected, bool):
+            raise WebAppError("请选择 1 至 1000 个刷流任务，并指定保留状态")
+        selected = {str(value).strip().lower() for value in hashes}
+        with BRUSH_MANAGEMENT_LOCK:
+            client = self._bt_client()
+            client.test_connection()
+            tasks = {str(task.get("hash", "")).lower(): task for task in client.list_tasks()}
+            owners = {str(row.get("qbit_hash", "")).lower(): store
+                      for store in self._brush_states().values() for row in store.rows()}
+            if any(value not in tasks or value not in owners for value in selected):
+                raise WebAppError("部分刷流任务不存在，请刷新后重试", 404)
+            for value in selected:
+                owners[value].set_protected(value, protected, str(tasks[value].get("category", "")))
+        self.snapshot.invalidate()
+        return {"message": "已保留所选任务，退出自动清理和刷流空间统计" if protected else "已恢复所选任务的刷流管理"}
+
     def set_category(self, torrent_hash: str, category: str) -> dict[str, Any]:
         if not torrent_hash.strip():
             raise WebAppError("任务 hash 不能为空")
         client = self._bt_client()
         client.test_connection()
-        client.set_category(torrent_hash.strip(), category.strip())
+        with BRUSH_MANAGEMENT_LOCK:
+            client.set_category(torrent_hash.strip(), category.strip())
+            for store in self._brush_states().values():
+                store.update_category(torrent_hash.strip(), category.strip(), user_initiated=True)
         self.snapshot.invalidate()
-        for store in self._brush_states().values():
-            store.update_category(torrent_hash.strip(), category.strip())
         self.magic_state.update_category(torrent_hash.strip(), category.strip())
         self._record_info_message(
             source="任务管理",
@@ -421,6 +524,7 @@ class TaskService:
         result = {
             "hash": task.get("hash", ""),
             "is_brush": is_brush,
+            "protected": bool(stored.get("protected")) if is_brush else False,
             "is_magic": is_magic,
             "origin": "magic" if is_magic else "brush" if is_brush else "other",
             "site_id": stored.get("site_id", ""),

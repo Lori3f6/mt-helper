@@ -140,6 +140,7 @@ class WebBackend:
         self.magic.runtime.download_admission = self.download_admission
         self.tasks.download_admission = self.download_admission
         self.brush.runtime.global_hash_provider = self._all_brush_hashes
+        self.brush.runtime.brush_state_provider = self._brush_state_map
         self._started = False
         for site in self.settings.site_configs(include_secrets=True):
             if site["site_id"] != MTEAM_SITE.site_id:
@@ -172,6 +173,7 @@ class WebBackend:
             site_policy=policy,
         )
         service.runtime.global_hash_provider = self._all_brush_hashes
+        service.runtime.brush_state_provider = self._brush_state_map
         service.runtime.download_admission = self.download_admission
         with self._site_registry_lock:
             self.site_brushes[site_id] = service
@@ -208,10 +210,11 @@ class WebBackend:
         tasks_by_name = {str(task.get("name") or ""): str(task.get("hash") or "").lower()
                          for task in tasks if task.get("hash")}
         for state in self._brush_state_map().values():
+            state.refresh_protection(tasks)
             hashes.update(
                 str(row.get("qbit_hash") or tasks_by_name.get(str(row.get("name") or ""), "")).lower()
                 for row in state.rows()
-                if row.get("qbit_hash") or tasks_by_name.get(str(row.get("name") or ""))
+                if not row.get("protected") and (row.get("qbit_hash") or tasks_by_name.get(str(row.get("name") or "")))
             )
         return hashes
 
@@ -829,6 +832,16 @@ class WebBackend:
 
     def add_torrent(self, torrent_id: str, category: str | None = None) -> dict[str, Any]:
         return self.tasks.add_torrent(torrent_id, category)
+
+    def protect_brush_tasks(self, hashes, protected):
+        return self.tasks.protect_brush_tasks(hashes, protected)
+
+    def preview_delete_brush_tasks(self, site_id, keep_protected=True, delete_files=True):
+        return self.tasks.preview_delete_brush_tasks(site_id, keep_protected, delete_files)
+
+    def delete_all_brush_tasks(self, token, confirmation):
+        with self._settings_update_lock:
+            return self.tasks.delete_all_brush_tasks(token, confirmation, stop_site=self.stop_brush)
 
     def set_category(self, torrent_hash: str, category: str) -> dict[str, Any]:
         return self.tasks.set_category(torrent_hash, category)

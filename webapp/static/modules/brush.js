@@ -2,6 +2,7 @@ import { requestJson } from "./api.js";
 import { brushSites, ensureBrushTaskSite, renderBrushSiteMetrics } from "./brush-sites.js";
 import { nextServiceToggleAction, renderServiceToggle } from "./controls.js";
 import { renderCandidateJudgment, renderCycleReport } from "./cycle-report.js";
+import { cooldownRemaining, cooldownText, renderCooldownBanner } from "./cooldown.js";
 import { closeDialog, openDialog } from "./dialogs.js";
 import { $, setTestResult, showToast } from "./dom.js";
 import { escapeHtml, formatDuration } from "./format.js";
@@ -34,6 +35,7 @@ export function loadBrushStatus({ force = false } = {}) {
 
 export function brushStatusText(site) {
   if (site.enabled === undefined) return "正在读取状态…";
+  if (cooldownRemaining(site) > 0) return cooldownText(site);
   if (site.running) return !site.enabled ? "正在停止"
     : site.progress_activity === "retention" ? "正在保种检查" : "正在刷流";
   if (site.last_error) return "上轮刷流失败，详情请查看通知中心";
@@ -54,7 +56,10 @@ function siteCard(site) {
     <div class="brush-site-details">
     <div class="brush-site-heading">
       <p class="task-meta" data-site-detail-status></p>
-      <button class="button small service-toggle" type="button" data-brush-site-toggle="${id}">开始刷流</button>
+      <div class="actions">
+        <button class="button small service-toggle" type="button" data-brush-site-toggle="${id}">开始刷流</button>
+        <button class="button danger small" type="button" data-brush-site-delete="${id}" aria-haspopup="dialog">删除全部</button>
+      </div>
     </div>
     <button class="brush-cycle-progress brush-candidate-trigger" type="button" data-brush-candidate-site="${id}" aria-label="查看 ${name} 本轮 RSS 候选" aria-haspopup="dialog" aria-controls="brush-candidate-dialog">
       <span class="brush-cycle-progress-header"><span data-site-progress-label>等待读取进度…</span><span data-site-progress-percent>0%</span></span>
@@ -168,6 +173,7 @@ export function renderBrushToggles() {
 
 export function brushNextRunText(site, elapsed) {
   if (site.enabled === undefined) return "—";
+  if (cooldownRemaining(site, elapsed) > 0) return cooldownText(site, elapsed);
   if (!site.enabled) return "已停止";
   if (site.next_run_in_seconds === null || site.next_run_in_seconds === undefined
       || !Number.isFinite(Number(site.next_run_in_seconds))) {
@@ -186,13 +192,14 @@ export function brushNextRunText(site, elapsed) {
 export function renderBrushCountdown() {
   renderBrushEta();
   const elapsed = Math.floor((Date.now() - state.brushSitesReceivedAt) / 1000);
+  renderCooldownBanner(elapsed);
   for (const card of document.querySelectorAll("[data-brush-site-card]")) {
     const site = brushSites().find((item) => item.site_id === card.dataset.brushSiteCard);
     if (!site) continue;
     card.querySelector("[data-site-next-run]").textContent = brushNextRunText(site, elapsed);
     card.querySelector("[data-site-status]").textContent = brushSummaryStatus(site, elapsed);
     card.querySelector("[data-site-last-run]").textContent = brushLastRunText(site);
-    card.dataset.activity = site.running ? "running" : !site.enabled ? "stopped" : "waiting";
+    card.dataset.activity = cooldownRemaining(site, elapsed) > 0 ? "cooldown" : site.running ? "running" : !site.enabled ? "stopped" : "waiting";
   }
 }
 
@@ -207,6 +214,7 @@ function brushRunningProgress(site, elapsed) {
 
 export function brushSummaryStatus(site, elapsed = 0) {
   if (site.enabled === undefined) return "正在读取状态…";
+  if (cooldownRemaining(site, elapsed) > 0) return cooldownText(site, elapsed);
   if (site.running) return !site.enabled ? "正在停止刷流"
     : site.progress_activity === "retention" ? "正在保种检查" : brushRunningProgress(site, elapsed);
   if (!site.enabled) return site.deleted ? "已删除 · 已停用" : "已停用";

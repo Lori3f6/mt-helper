@@ -161,6 +161,8 @@ h2 { font-size: 18px; }
 
 .notice { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .notice.warning { background: var(--warning-bg); border-color: var(--warning-border); color: var(--warning-text); }
+.brush-cooldown-banner { padding: 16px 20px; border-width: 2px; font-size: 18px; font-weight: 700; line-height: 1.5; }
+.brush-site-card[data-activity="cooldown"] .brush-site-status { color: var(--warning-text); font-weight: 700; }
 .notice.error { color: var(--danger); border-color: var(--danger-border); background: var(--danger-bg); }
 .notice.settings-autosave-banner { color: var(--muted); background: var(--bg); font-size: 13px; }
 .notice.torrent-directory-warning { border-width: 2px; font-weight: 600; }
@@ -551,6 +553,8 @@ dialog[data-dialog-fallback] { position: fixed; inset: 0; z-index: 1001; margin:
 @keyframes backdrop-enter { from { opacity: 0; backdrop-filter: blur(0); -webkit-backdrop-filter: blur(0); } to { opacity: 1; backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px); } }
 dialog.magic-manual-dialog { width: min(680px, calc(100vw - 32px)); }
 dialog.delete-task-dialog { width: min(520px, calc(100vw - 32px)); }
+#bulk-delete-brush-dialog .check { align-items: flex-start; margin: 14px 0; }
+#bulk-delete-brush-confirmation { display: block; width: 100%; margin-top: 8px; padding: 8px; font: inherit; }
 .magic-manual-dialog h3 { margin: 0 0 12px; font-size: 16px; }
 .magic-manual-preview { max-height: 55vh; overflow: auto; padding: 12px; color: var(--text); background: var(--surface-soft); border: 1px solid var(--border); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
@@ -639,6 +643,12 @@ body:has(.view:not([hidden]) .settings-form) .message-center { bottom: 108px; }
 .auth-login-card form { display: grid; gap: 13px; margin-top: 18px; }
 .auth-login-card label, .settings-form label, .auth-passkey-panel label { display: grid; gap: 5px; }
 .auth-login-card input, .settings-form input { width: 100%; }
+.allowed-subnets { display: grid; gap: 10px; margin-top: 14px; }
+.allowed-subnet-list { display: grid; gap: 8px; }
+.allowed-subnet-row, .allowed-subnet-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.allowed-subnet-row input { flex: 1; min-width: min(100%, 220px); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.allowed-subnet-row button { flex: none; }
+.allowed-subnet-actions { margin-top: 10px; }
 .auth-login-error { min-height: 22px; margin-top: 8px; color: var(--danger); white-space: pre-wrap; }
 .one-time-secret { display: flex; gap: 8px; align-items: end; margin-top: 12px; }
 .one-time-secret[hidden] { display: none; }

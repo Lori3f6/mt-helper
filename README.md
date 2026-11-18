@@ -5,7 +5,7 @@ mt-helper 是面向自托管环境的 PT 站点与 qBittorrent 管理工具。�
 ## 功能
 
 - **网页任务管理**：通过刷流、刷魔和其他标签页管理任务；刷流进度与状态合并显示，分页支持直接输入页码。查看 qBittorrent 连接状态、实时速度、上传下载总量、Seeds/Peers 和磁盘剩余空间，折叠时显示单行摘要；任务状态显示做种/下载人数，速度标明方向。搜索 M-Team 种子并添加到客户端，管理分类和 reannounce；手动 reannounce 显示倒计时并限制连续点击。
-- **刷流**：M-Team 保留优惠、大小、发布时间、剩余免费时间和下载/做种人数等规则，符合条件即加入下载，并按原有规则缓存拒绝原因和维护保种任务。刷流设置可新增独立的 M-Team 或通用 RSS 站点；通用站点通过 RSS 的 HTTP(S) 种子文件地址添加任务，读取种子文件大小，不需要站点 API。各站使用独立标签和任务记录，总刷流空间上限与本站上限同时生效。周期结果与错误进入通知中心。
+- **刷流**：M-Team 保留优惠、大小、发布时间、剩余免费时间和下载/做种人数等规则，符合条件即加入下载，并缓存拒绝原因；空间充足时长期保种，在现有预算或合格新种加入后的预算达到剩余空间下限时，仅在本站逐个清理最早添加的已完成任务，空间够后继续下载。任务支持网页手动保留，或改分类后自动保留，退出自动清理和刷流空间统计。刷流设置可新增独立的 M-Team 或通用 RSS 站点；通用站点通过 RSS 的 HTTP(S) 种子文件地址添加任务，读取种子文件大小，不需要站点 API。各站使用独立标签和任务记录，总刷流空间上限与本站上限同时生效。周期结果与错误进入通知中心。
 - **刷魔**：根据 M-Team 魔力数据筛选并维护任务，显示网站数据和本地估算结果；可配置目标、任务上限和空间规则。
 - **账号与 Seedbox 提醒**：按站点读取账号资料和活动客户端；客户端 IP 默认模糊中间地址、保留 `.` / `:` 分隔符，鼠标悬浮或键盘聚焦时显示完整地址，移开后恢复模糊。KamePT 首页展示新手考核的起止时间、指标和进度。M-Team 支持 Seedbox 与账号读取失败通知；NexusPHP、KamePT 支持 Cookie 过期通知，KamePT 另支持考核通过通知。Bark 总开关与 API Key 在通用设置统一配置，各站保留通知规则子开关、优先级和测试。
 - **自动 reannounce**：可选检测刚加入且停滞的任务，按可调间隔重试；任务开始下载、peer 增长未达门槛或达到尝试上限时停止。此功能默认关闭。
@@ -16,12 +16,12 @@ Bark 的 Seedbox 通知已实现；刷流失败和下载完成两类 Bark 开关
 
 ## 启动网页服务
 
-多站点开发版本位于 `anchey-dev-v1.0.0`；完整安装、旧版升级、Docker 与 systemd 步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
+1.1.0 发布准备位于 `dev`，合并后通过 `main` 安装；完整安装、旧版升级、Docker 与 systemd 步骤见 [DEPLOYMENT.md](DEPLOYMENT.md)。
 
 需要标准 Python 3.11+（包含 SSL、SQLite）和首次安装时的网络连接。Linux/macOS 在项目目录运行启动脚本即可；它会自动创建或修复 `.venv`、安装依赖，并复用已就绪的环境：
 
 ~~~sh
-git clone --branch anchey-dev-v1.0.0 --single-branch https://github.com/Lori3f6/mt-helper.git
+git clone --branch main --single-branch https://github.com/Lori3f6/mt-helper.git
 cd mt-helper
 ./start_web.sh
 ~~~
@@ -71,6 +71,17 @@ Docker 容器使用主机网络，服务默认端口为 8765。容器连接 qBit
 使用 `python -m webapp backup --destination /path/to/new-backup` 备份设置、认证与数据库；此命令支持正在运行的 SQLite/WAL 数据库。可通过环境变量 <code>WEB_SETTINGS_PATH</code> 和 <code>WEB_BRUSH_DATABASE_PATH</code> 指定位置；仅指定设置路径时，数据库默认与设置文件放在同一目录。
 
 端口可通过 <code>WEB_PORT</code> 或启动参数 <code>--port</code> 指定；监听地址可通过 <code>--host</code> 指定。页面保存的监听地址在重启服务后生效。启用访问限制时，可在网页服务设置中填写 IPv4/IPv6 子网范围。
+
+### 通过 Tailscale 访问
+
+网页服务默认使用 8765 端口，所以可从 tailnet 访问 `http://<本机 Tailscale IP>:8765/`。若希望直接打开 `http://<本机 Tailscale IP>/`，在运行网页服务的设备上配置 Tailscale Serve，将 tailnet 内的 80 端口转发到本机服务：
+
+```sh
+sudo tailscale serve --bg --http=80 http://127.0.0.1:8765
+tailscale serve status
+```
+
+这不会占用已有的 HTTPS 443 转发。连接设置中的“仅允许指定 IP 网段访问”可逐条添加 CIDR；“添加 Tailscale 网段”会加入 `100.64.0.0/10`、`fd7a:115c:a1e0::/48` 和本机回环地址。使用 Serve 时，网页服务看到的转发来源是本机回环地址，因此必须同时保留回环网段。未启用网段限制时，网页服务不会按来源 IP 拦截请求。Tailnet 的访问权限仍由 Tailscale 策略控制。
 
 ## 安全
 

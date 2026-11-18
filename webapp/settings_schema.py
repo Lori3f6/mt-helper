@@ -268,7 +268,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "WEB_BRUSH_RSS_CACHE_PUBLISH_TIME", "false"
     ).lower()
     == "true",
-    "brush_rss_cache_reset_daily": os.environ.get("WEB_BRUSH_RSS_CACHE_RESET_DAILY", "true").lower()
+    "brush_rss_cache_reset_daily": os.environ.get("WEB_BRUSH_RSS_CACHE_RESET_DAILY", "false").lower()
     != "false",
     "brush_rss_cache_reset_on_start": os.environ.get(
         "WEB_BRUSH_RSS_CACHE_RESET_ON_START", "true"
@@ -282,7 +282,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "WEB_BRUSH_DELETE_UNFINISHED_NOT_FREE", "true"
     ).lower()
     == "true",
-    "brush_interval_seconds": int(os.environ.get("WEB_BRUSH_INTERVAL_SECONDS", "240")),
+    "brush_interval_seconds": int(os.environ.get("WEB_BRUSH_INTERVAL_SECONDS", "900")),
     "brush_category": os.environ.get("QBIT_CATEGORY", "刷流"),
     "brush_tags": os.environ.get("QBIT_TAGS", "M-Team"),
     "brush_save_path": os.environ.get("QBIT_SAVE_PATH", "/downloads"),
@@ -300,8 +300,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "brush_disk_space_limit_gb": float(os.environ.get("DISK_SPACE_LIMIT_GB", "60")),
     "brush_max_space_gb": float(os.environ.get("WEB_BRUSH_MAX_SPACE_GB", "100")),
     "brush_max_unfinished_downloads": int(os.environ.get("MAX_UNFINISHED_DOWNLOADS", "50")),
-    "brush_api_request_delay_min": float(os.environ.get("API_REQUEST_DELAY_MIN", "5")),
-    "brush_api_request_delay_max": float(os.environ.get("API_REQUEST_DELAY_MAX", "10")),
+    "brush_api_request_delay_min": float(os.environ.get("API_REQUEST_DELAY_MIN", "90")),
+    "brush_api_request_delay_max": float(os.environ.get("API_REQUEST_DELAY_MAX", "120")),
     "brush_retention_downloaders_to_seeders_ratio": float(
         os.environ.get("WEB_BRUSH_RETENTION_LS_RATIO", "0.01")
     ),
@@ -380,8 +380,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "common_qbit_healthy_empty_confirmations": int(
         os.environ.get("WEB_COMMON_EMPTY_CONFIRMATIONS", "3")
     ),
-    "common_api_delay_min_seconds": float(os.environ.get("WEB_COMMON_API_DELAY_MIN", "5")),
-    "common_api_delay_max_seconds": float(os.environ.get("WEB_COMMON_API_DELAY_MAX", "10")),
+    "common_api_delay_min_seconds": float(os.environ.get("WEB_COMMON_API_DELAY_MIN", "90")),
+    "common_api_delay_max_seconds": float(os.environ.get("WEB_COMMON_API_DELAY_MAX", "120")),
     "common_min_free_space_gb": float(os.environ.get("WEB_COMMON_MIN_FREE_SPACE_GB", "60")),
     "common_save_path": os.environ.get(
         "WEB_COMMON_SAVE_PATH", os.environ.get("QBIT_SAVE_PATH", "/downloads")
@@ -450,6 +450,7 @@ NEXUSPHP_DEFAULTS: dict[str, Any] = {
     "nexusphp_cookie_refresh_minutes": 15,
     "nexusphp_torrents_path": "/torrents.php",
     "nexusphp_timezone": "Asia/Shanghai",
+    "nexusphp_proxy_url": "",
     "nexusphp_timeout_seconds": 30,
     "nexusphp_request_delay_seconds": 3.0,
     "bark_cookie_expired_enabled": False,

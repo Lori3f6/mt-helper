@@ -161,7 +161,7 @@ class GenericSite:
     supports_examinations: bool = False
     supports_magic: bool = False
     supports_active_clients: bool = False
-    supports_retention: bool = False
+    supports_retention: bool = True
 
     def matches_task(self, task: dict[str, Any], values: dict[str, Any]) -> bool:
         tag = str(values.get("brush_tags") or "").strip()

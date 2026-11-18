@@ -557,6 +557,27 @@ class SettingsStore:
             if adapter_type in {"nexusphp", "kamept"}:
                 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+                proxy_url = result["nexusphp_proxy_url"]
+                if proxy_url:
+                    try:
+                        proxy = urlsplit(proxy_url)
+                        valid_proxy = (
+                            proxy.scheme in {"http", "socks5"}
+                            and bool(proxy.hostname)
+                            and proxy.port is not None
+                            and 1 <= proxy.port <= 65535
+                            and proxy.username is None
+                            and proxy.password is None
+                            and proxy.path in {"", "/"}
+                            and not proxy.query and not proxy.fragment
+                            and not any(char.isspace() for char in proxy_url)
+                            and "\\" not in proxy_url
+                        )
+                    except ValueError:
+                        valid_proxy = False
+                    if not valid_proxy:
+                        raise WebAppError("代理地址须为不含凭据的 HTTP 或 SOCKS5 地址，并指定端口")
+                    result["nexusphp_proxy_url"] = proxy_url.rstrip("/")
                 url = result["nexusphp_url"]
                 if url or result["enabled"]:
                     try:

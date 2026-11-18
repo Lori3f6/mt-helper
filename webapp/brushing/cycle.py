@@ -169,9 +169,9 @@ class BrushCycle:
         tracked_rows = {
             str(row.get("qbit_hash", "")).lower(): row
             for row in self.state.rows()
-            if row.get("qbit_hash")
+            if row.get("qbit_hash") and not row.get("protected")
         }
-        cooldown_hours = BrushPolicy._stall_dl_cooldown_hours(values)
+        cooldown_hours = 24
         self.state.purge_expired_cooldowns(cooldown_hours=cooldown_hours)
         self.state.purge_expired_rejections()
         unfinished = sum(
@@ -180,13 +180,6 @@ class BrushCycle:
             if str(task.get("hash", "")).lower() in brush_hashes
             and float(task.get("progress", 0) or 0) < 1
         )
-        unfinished_limit = int(values.get("brush_max_unfinished_downloads", 500))
-        if unfinished_limit > 0 and unfinished > unfinished_limit:
-            return {"added": 0, "message": f"未完成任务数 {unfinished} 超过限制 {unfinished_limit}"}
-        total_limit = max(1, int(values.get("common_max_total_tasks", 500) or 500))
-        if len(tasks) >= total_limit:
-            return {"added": 0, "message": f"qBittorrent 任务数已达到 {total_limit}"}
-
         self.runtime._set_progress(21, "核算刷流空间")
         current_free = qbit.free_space()
         self.runtime._check_stopped()
@@ -208,24 +201,28 @@ class BrushCycle:
             BrushPolicy._task_size_bytes(task)
             for task in tasks if str(task.get("hash", "")).lower() in all_brush_hashes
         )
-        evicted, freed = 0, 0
+        evicted = 0
         if (self.runtime.site_policy.supports_retention
-                and BrushPolicy._over_space_budget(
-                    brush_size, available, values, global_size=global_size
-                )):
-            # 超支了就先按收益分淘汰一批低产出的任务腾空间，再决定这一轮能不能加。
-            evicted, freed = self.retention._evict_for_space(
-                qbit, tasks, brush_hashes, tracked_rows, brush_size, available, values
-            )
-            brush_size -= freed
-            global_size -= freed
+                and BrushPolicy._needs_space_recovery(available, values)):
+            # 按加入时间逐个回收已完成任务，每删一个就重新核实可用空间。
+            evicted, _ = self.retention.reclaim_space(qbit, values)
             # Deletion can be asynchronous; only the downloader confirms reclaimed bytes.
             tasks = qbit.tasks()
             current_free = qbit.free_space()
             pending_bytes = sum(BrushPolicy._task_pending_bytes(task) for task in tasks)
             available = current_free - pending_bytes
-        if BrushPolicy._over_space_budget(brush_size, available, values, global_size=global_size):
-            suffix = f"；已按收益分淘汰 {evicted} 个任务" if evicted else ""
+            brush_size = sum(
+                BrushPolicy._task_size_bytes(task) for task in tasks
+                if str(task.get("hash", "")).lower() in brush_hashes_lower
+            )
+            global_size = sum(
+                BrushPolicy._task_size_bytes(task) for task in tasks
+                if str(task.get("hash", "")).lower() in all_brush_hashes
+            )
+        if BrushPolicy._space_rejection_reason(0, available, values, global_size=0):
+            suffix = f"；已按加入时间清理 {evicted} 个任务" if evicted else ""
+            if self.retention.last_recovery_message:
+                suffix += f"；{self.retention.last_recovery_message}"
             return {
                 "added": 0,
                 "message": (
@@ -234,6 +231,13 @@ class BrushCycle:
                     f"已达到设定的空间上限{suffix}"
                 ),
             }
+
+        unfinished_limit = int(values.get("brush_max_unfinished_downloads", 500))
+        if unfinished_limit > 0 and unfinished > unfinished_limit:
+            return {"added": 0, "message": f"未完成任务数 {unfinished} 超过限制 {unfinished_limit}"}
+        total_limit = max(1, int(values.get("common_max_total_tasks", 500) or 500))
+        if len(tasks) >= total_limit:
+            return {"added": 0, "message": f"qBittorrent 任务数已达到 {total_limit}"}
 
         if evicted:
             tasks = qbit.tasks()
@@ -304,6 +308,7 @@ class BrushCycle:
         torrent_dir = str(values.get("common_torrent_dir", values.get("brush_torrent_dir", "")))
         added = 0
         imported = 0
+        accepted_candidates: dict[str, tuple[int, set[str]]] = {}
         failed_seeds: list[dict[str, str]] = []
         average_wait_seconds = max(0.0, (delay_min + delay_max) / 2)
         completed_indices: set[int] = set()
@@ -324,7 +329,7 @@ class BrushCycle:
                 or (size > 0 and not min_size_bytes <= size <= max_size_bytes)
                 or (unfinished_limit > 0 and unfinished >= unfinished_limit)
                 or BrushPolicy._space_rejection_reason(
-                    brush_size, available, values, max(size, 0), global_size=global_size
+                    0, available, values, max(size, 0), global_size=0, check_physical=False
                 )
             )
             costs[index] = None if local_skip else "detail"
@@ -414,6 +419,62 @@ class BrushCycle:
             if result != "checking":
                 updates["previous_candidate"] = candidate
             self.runtime._set_status(**updates)
+
+        def unseen_cycle_reservations(latest_tasks):
+            visible_names = {str(task.get("name", "")) for task in latest_tasks}
+            visible_hashes = {str(task.get(key) or "").lower() for task in latest_tasks
+                              for key in ("hash", "infohash_v1", "infohash_v2")}
+            return sum(size for task_name, (size, hashes) in accepted_candidates.items()
+                       if task_name not in visible_names and not hashes.intersection(visible_hashes))
+
+        def prepare_candidate_space(item_index, name, size, hashes):
+            nonlocal available, current_free, pending_bytes, brush_size, global_size, evicted, tasks
+            self.runtime._check_stopped()
+            recovery_message = ""
+            budget = self.retention.space_snapshot(qbit, values, reserved_bytes=unseen_cycle_reservations)
+            for task in budget["tasks"]:
+                if hashes.intersection(str(task.get(key) or "").lower()
+                                       for key in ("hash", "infohash_v1", "infohash_v2")):
+                    raise TorrentAlreadyExists(task)
+            if (BrushPolicy._needs_space_recovery(
+                budget["available_bytes"] - size, values, for_download=True,
+            ) or self.retention.quota_reason(budget, values, size)):
+                set_candidate_progress(item_index, name, "符合：正在回收最早添加的已完成任务", result="adding")
+                removed, _ = self.retention.reclaim_space(
+                    qbit, values, required_bytes=size, reserved_bytes=unseen_cycle_reservations,
+                    candidate_hashes=hashes,
+                )
+                evicted += removed
+                recovery_message = self.retention.last_recovery_message
+                budget = self.retention.space_snapshot(qbit, values, reserved_bytes=unseen_cycle_reservations)
+            current_free = budget["free_bytes"]
+            pending_bytes = budget["pending_bytes"]
+            available = budget["available_bytes"]
+            latest_tasks = budget["tasks"]
+            latest_hashes = {str(task.get("hash", "")).lower() for task in latest_tasks}
+            tasks = [task for task in tasks if str(task.get("hash", "")).lower() in latest_hashes]
+            self.state.refresh_protection(latest_tasks)
+            own_hashes = {str(row.get("qbit_hash", "")).lower() for row in self.state.rows()
+                          if row.get("qbit_hash") and not row.get("protected")}
+            provider = self.runtime.global_hash_provider
+            global_hashes = set(provider(latest_tasks)) if provider else own_hashes
+            local_pending = unseen_cycle_reservations(latest_tasks)
+            brush_size = sum(BrushPolicy._task_size_bytes(task) for task in latest_tasks
+                             if str(task.get("hash", "")).lower() in own_hashes) + local_pending
+            global_size = sum(BrushPolicy._task_size_bytes(task) for task in latest_tasks
+                              if str(task.get("hash", "")).lower() in global_hashes) + local_pending
+            reason = BrushPolicy._space_rejection_reason(
+                brush_size, available, values, size, global_size=global_size, space_snapshot=budget,
+            )
+            reason = reason or self.retention.quota_reason(budget, values, size)
+            report.update(item_index, space_budget={
+                key: value for key, value in budget.items() if key != "tasks"
+            } | {"candidate_bytes": size, "after_add_bytes": available - size,
+                 "minimum_bytes": int(float(values.get("common_min_free_space_gb", 0) or 0) * 1024**3),
+                 "observed_at": datetime.now(timezone.utc).isoformat()})
+            if reason and recovery_message:
+                reason += "；" + recovery_message
+            return reason
 
         def import_existing(torrent_id: str, task: dict[str, Any], candidate=None) -> bool:
             nonlocal imported, brush_size, global_size, available, unfinished
@@ -543,7 +604,7 @@ class BrushCycle:
                 set_candidate_progress(item_index, discovered_name, f"不符合：{reason}")
                 continue
             space_reason = BrushPolicy._space_rejection_reason(
-                brush_size, available, values, max(discovered_size, 0), global_size=global_size
+                0, available, values, max(discovered_size, 0), global_size=0, check_physical=False
             )
             if space_reason:
                 set_candidate_progress(item_index, discovered_name, f"不符合：{space_reason}")
@@ -628,7 +689,7 @@ class BrushCycle:
 
             self.state.cache_rejection(torrent_id, "", 0)
             space_reason = BrushPolicy._space_rejection_reason(
-                brush_size, available, values, size, global_size=global_size
+                0, available, values, size, global_size=0, check_physical=False
             )
             if space_reason:
                 set_candidate_progress(item_index, name, f"不符合：{space_reason}")
@@ -670,11 +731,23 @@ class BrushCycle:
                     cache_candidate_rejection(torrent_id, list(decision.cacheable_reasons))
                     set_candidate_progress(item_index, name, f"不符合：{reason}")
                     continue
-                space_reason = BrushPolicy._space_rejection_reason(
-                    brush_size, available, values, size, global_size=global_size
+                quota_reason = BrushPolicy._space_rejection_reason(
+                    0, available, values, size, global_size=0,
+                    check_physical=False,
                 )
+                if quota_reason:
+                    set_candidate_progress(item_index, name, "不符合：" + quota_reason)
+                    continue
+                info_hashes = torrent_info_hashes(content)
+                space_reason = prepare_candidate_space(item_index, name, size, info_hashes)
                 if space_reason:
                     set_candidate_progress(item_index, name, f"不符合：{space_reason}")
+                    continue
+                # Reclamation can wait for asynchronous filesystem updates.
+                # Revalidate the promotion before actually submitting the download.
+                decision = self.runtime.site_policy.evaluate_candidate(candidate, values, prepare_candidate_cache())
+                if decision.reasons:
+                    set_candidate_progress(item_index, name, "不符合：" + "、".join(decision.reasons))
                     continue
                 free_end = decision.discount_end
                 add = lambda: qbit.add_torrent_file(torrent_file, category, tags, torrent_name, save_path)
@@ -686,7 +759,7 @@ class BrushCycle:
                         values=values, qbit=qbit, site_id=self.runtime.site_policy.site_id,
                         purpose="brush", torrent_id=torrent_id, size_bytes=size,
                         check_cancelled=self.runtime._check_stopped,
-                        info_hashes=torrent_info_hashes(content),
+                        info_hashes=info_hashes,
                         name=torrent_name, add=add,
                     )
                 if not self._add_response_ok(response):
@@ -727,6 +800,7 @@ class BrushCycle:
                 )
                 continue
             added += 1
+            accepted_candidates[torrent_name] = (size, info_hashes)
             queued_torrent_ids.add(torrent_id)
             available -= size
             brush_size += size
@@ -771,6 +845,8 @@ class BrushCycle:
         self.runtime._set_status(progress_activity="cycle", cycle_eta_seconds=None)
         self.runtime._set_progress(99, "整理本轮结果")
         result_message = f"本轮添加 {added} 个刷流任务"
+        if evicted:
+            result_message += f"；按添加时间回收 {evicted} 个已完成任务"
         if imported:
             result_message += f"；同步 {imported} 个 qBittorrent 已有任务"
         if failed_seeds:
@@ -811,7 +887,7 @@ class BrushCycle:
             except Exception:
                 # A notification write must not invalidate a completed brush cycle.
                 pass
-        return {"added": added, "imported": imported, "message": result_message, "failed_count": len(failed_seeds)}
+        return {"added": added, "deleted": evicted, "imported": imported, "message": result_message, "failed_count": len(failed_seeds)}
 
     @staticmethod
     def _download_torrent(

@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..brush_score import efficiency_score, swarm_counts
+from ..brush_score import efficiency_score
 from ..formatting import format_bytes, format_discount
 from ..sites import MTEAM_SITE
 from ..sites.base import SitePolicy
 from .constants import (
     NOT_FREE_REASON_PREFIX,
-    SCORE_REASON_PREFIX,
     UPLOAD_RATE_WINDOW_SECONDS,
 )
 from .rss import parse_datetime
@@ -21,24 +20,9 @@ class BrushPolicy:
 
     @classmethod
     def _retention_configured(cls, values: dict[str, Any]) -> bool:
-        timeout_hours = cls._incomplete_timeout_hours(values)
-        return any(
-            (
-                bool(values.get("brush_check_tracker_status", False)),
-                timeout_hours > 0,
-                float(values.get("brush_retention_downloaders_to_seeders_ratio", 0) or 0) > 0,
-                float(values.get("brush_retention_upload_mb_per_hour", 0) or 0) > 0,
-                int(
-                    values.get(
-                        "common_stall_dl_timeout_minutes",
-                        values.get("brush_retention_stall_dl_minutes", 0),
-                    )
-                    or 0
-                )
-                > 0,
-                float(values.get("brush_score_min", 0) or 0) > 0,
-            )
-        )
+        # Even with every optional limit set to zero, pending downloads may
+        # exceed the physical free space. Keep the independent check running.
+        return True
 
     @staticmethod
     def _task_score(
@@ -141,70 +125,7 @@ class BrushPolicy:
         now: float,
         site_policy: SitePolicy = MTEAM_SITE,
     ) -> str:
-        progress = float(task.get("progress", 0) or 0)
-        if progress < 1 and bool(
-            values.get(
-                "common_delete_unfinished_not_free",
-                values.get("brush_delete_unfinished_not_free", True),
-            )
-        ):
-            reason = cls._not_free_reason(record, now, site_policy)
-            if reason:
-                return reason
-        timeout_hours = cls._incomplete_timeout_hours(values)
-        if progress < 1 and timeout_hours > 0:
-            age_seconds = cls._task_age_seconds(task, record, now)
-            if age_seconds >= timeout_hours * 3600:
-                return f"未完成时间 {age_seconds / 3600:.1f} 小时达到上限 {timeout_hours} 小时"
-
-        stall_minutes = int(
-            values.get(
-                "common_stall_dl_timeout_minutes",
-                values.get("brush_retention_stall_dl_minutes", 0),
-            )
-            or 0
-        )
-        stalled_seconds = cls._stalled_seconds(history)
-        if stall_minutes > 0 and stalled_seconds >= stall_minutes * 60:
-            return f"stallDL 已持续 {stalled_seconds / 60:.1f} 分钟，达到上限 {stall_minutes} 分钟"
-
-        if progress < 1:
-            return ""
-        seeding_seconds = cls._seeding_seconds(task, now)
-        min_seeding_hours = int(values.get("brush_retention_min_seeding_hours", 0) or 0)
-        if seeding_seconds < min_seeding_hours * 3600:
-            return ""
-
-        ratio_limit = float(values.get("brush_retention_downloaders_to_seeders_ratio", 0) or 0)
-        if ratio_limit > 0:
-            # 用 tracker 报的 swarm 总数，不用 num_seeds/num_leechs：后者是本地客户端
-            # 当前连上的对端数，做种时经常是 0，会把「掉线」误判成「没人要」而误删。
-            counts = swarm_counts(task)
-            if counts is not None:
-                seeders, leechers = counts
-                ratio = leechers / max(seeders, 1)
-                if ratio < ratio_limit:
-                    return (
-                        f"Tracker 下载 {leechers} 人 / 做种 {seeders} 人，"
-                        f"比值 {ratio:.2f}，低于 {ratio_limit:.2f}"
-                    )
-
-        # 设置项的单位是 MB，这里统一换算成字节再比较，避免再引入一层浮点单位。
-        upload_limit = float(values.get("brush_retention_upload_mb_per_hour", 0) or 0) * 1024**2
-        if upload_limit > 0:
-            upload_rate = cls._upload_rate_bytes_per_hour(history, now)
-            if upload_rate is not None and upload_rate < upload_limit:
-                return (
-                    f"最近一小时上传增量为 {format_bytes(upload_rate)}"
-                    f"，低于 {format_bytes(upload_limit)}"
-                )
-
-        threshold = float(values.get("brush_score_min", 0) or 0)
-        if threshold > 0:
-            required_seconds = int(values.get("brush_score_min_minutes", 30) or 0) * 60
-            low_seconds = cls._low_score_seconds(history, threshold)
-            if low_seconds >= required_seconds:
-                return f"{SCORE_REASON_PREFIX}持续 {low_seconds / 60:.1f} 分钟低于 {threshold:.1f}"
+        # Legacy deletion settings no longer apply to brushing.
         return ""
 
     @staticmethod
@@ -329,6 +250,15 @@ class BrushPolicy:
         return delta / (elapsed / 3600)
 
     @staticmethod
+    def _needs_space_recovery(
+        available: int, values: dict[str, Any], *, for_download: bool = False,
+    ) -> bool:
+        minimum = max(0, int(float(values.get("common_min_free_space_gb", 0) or 0) * 1024**3))
+        # Final admission accepts equality; do not delete another seed once a
+        # verified candidate already fits while keeping the configured reserve.
+        return available < minimum if for_download else available <= minimum
+
+    @staticmethod
     def _over_space_budget(
         brush_size: int,
         available: int,
@@ -348,7 +278,8 @@ class BrushPolicy:
     @staticmethod
     def _space_rejection_reason(
         brush_size: int, available: int, values: dict[str, Any], extra: int = 0,
-        *, global_size: int | None = None,
+        *, global_size: int | None = None, check_physical: bool = True,
+        space_snapshot: dict[str, Any] | None = None,
     ) -> str:
         site_max_space = int(float(values.get("brush_max_space_gb", 0) or 0) * 1024**3)
         global_max_space = int(float(values.get("common_brush_max_space_gb", 0) or 0) * 1024**3)
@@ -371,10 +302,18 @@ class BrushPolicy:
                 f"本站刷流空间超出上限（添加后 {format_bytes(brush_size + extra)}"
                 f" > {format_bytes(site_max_space)}）"
             )
-        if available - extra < max(0, min_free):
+        if check_physical and available - extra < max(0, min_free):
+            if space_snapshot is not None:
+                arithmetic = (
+                    f"qBittorrent 实际剩余 {format_bytes(space_snapshot['free_bytes'])}"
+                    f" - 现有任务待下载 {format_bytes(space_snapshot['pending_bytes'])}"
+                    f" - 待确认预留 {format_bytes(space_snapshot['reserved_bytes'])}"
+                )
+            else:
+                arithmetic = f"新增前可用预算 {format_bytes(available)}"
             reasons.append(
-                f"磁盘可用空间不足（扣除所有未完成任务后 {format_bytes(available - extra)}"
-                f" < {format_bytes(min_free)}）"
+                f"磁盘可用空间不足（{arithmetic} - 本种大小 {format_bytes(extra)}"
+                f" = 添加后 {format_bytes(available - extra)} < 剩余空间下限 {format_bytes(min_free)}）"
             )
         return "；".join(reasons)
 

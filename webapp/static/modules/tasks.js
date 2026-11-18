@@ -252,7 +252,7 @@ export function taskRow(task, table = "brush") {
       : "—/—";
     const peerMeta = `<span class="task-peer-count" title="做种人数 / 下载人数"> (${peerCounts})</span>`;
     const score = isMagic ? task.local_a ?? task.magic_a_estimate : task.score;
-    const scoreTitle = isMagic ? "按本地公式估算的单任务 A 贡献" : "与保种清理判定同一套算法，可据此设置最低收益分";
+    const scoreTitle = isMagic ? "按本地公式估算的单任务 A 贡献" : "根据实测上传量和任务大小计算的效率参考值；空间清理按加入时间进行";
     const trafficCells = table === "brush"
       ? `<td class="task-traffic"><strong><span class="speed-arrow up" aria-hidden="true">↑</span>${escapeHtml(formatSpeed(task.upspeed))}</strong><small>${escapeHtml(formatBytes(task.uploaded))}</small></td>
       <td class="task-traffic"><strong><span class="speed-arrow down" aria-hidden="true">↓</span>${escapeHtml(formatSpeed(task.dlspeed))}</strong><small>${escapeHtml(formatBytes(task.downloaded))}</small></td>`
@@ -271,13 +271,14 @@ export function taskRow(task, table = "brush") {
       : `<td>${escapeHtml(stateLabel)}${peerMeta}</td><td>${progress.toFixed(1)}%<div class="progress"><span style="width:${progress}%"></span></div></td>`;
     return `<tr>
       ${selectionCell}
-      <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}</div><div class="task-meta">${hash}</div>${replacementMeta(task)}</td>
+      <td><div class="task-name">${escapeHtml(task.name)}${discountBadge(task)}${task.protected ? '<span class="badge">已保留</span>' : ""}</div><div class="task-meta">${hash}</div>${replacementMeta(task)}</td>
       <td class="task-score" title="${escapeHtml(scoreTitle)}">${escapeHtml(scoreText(score))}</td>
       ${progressCells}
       <td>${escapeHtml(task.size_display)}</td>
       ${trafficCells}
       <td><div class="actions">
         ${reannounceButton}
+        ${table === "brush" ? `<button class="button secondary small protect-task" data-hash="${hash}" data-protected="${!task.protected}">${task.protected ? "恢复刷流管理" : "保留"}</button>` : ""}
         <button class="button danger small delete-task" data-hash="${hash}">删除</button>
       </div></td>
     </tr>`;
@@ -323,6 +324,8 @@ export function updateBrushTaskSelectionUi(visible = null) {
   const action = $("#brush-reannounce-selected");
   if (count) count.textContent = `已选 ${state.selectedBrushHashes.size} 项`;
   if (action) action.disabled = state.selectedBrushHashes.size === 0;
+  const protect = $("#brush-protect-selected");
+  if (protect) protect.disabled = state.selectedBrushHashes.size === 0;
   const selectPage = $("#brush-select-page");
   if (!selectPage) return;
   const ordered = TaskSort.sortTasks(brushTasksForSite(), state.taskSort.brush);
@@ -512,6 +515,18 @@ export async function reannounceTasks(hashes, button = null) {
       button.disabled = state.selectedBrushHashes.size === 0;
     }
   }
+}
+
+export async function protectBrushTasks(hashes, protectedValue = true) {
+  if (!hashes.length) return;
+  try {
+    const result = await requestJson("/api/tasks/protection", {
+      method: "POST", body: JSON.stringify({ hashes, protected: protectedValue }),
+    });
+    state.selectedBrushHashes.clear();
+    showToast(result.message);
+    await loadTasks();
+  } catch (error) { notifyErrorToast(error); }
 }
 
 export async function deleteTask(button) {

@@ -337,10 +337,13 @@ class DriverTests(unittest.TestCase):
         driver.session.request = Mock(
             return_value=(200, '{"message":"請求過於頻繁"}')
         )
-        with patch.object(MTeamsDriver, "set_cooldown") as set_cooldown:
+        driver._quota = Mock()
+        driver._quota.account = "fixture"
+        with patch.object(MTeamsDriver, "throttle"):
             with self.assertRaises(ApiError):
                 driver.detail("123")
-        set_cooldown.assert_called_once_with(900.0)
+        self.assertEqual(driver._quota.set_cooldown.call_count, 3)
+        driver._quota.set_cooldown.assert_called_with(900.0, "fallback")
 
     def test_http_logs_safe_request_and_scope_summary(self) -> None:
         class Response:

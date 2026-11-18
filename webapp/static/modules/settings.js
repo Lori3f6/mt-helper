@@ -5,6 +5,7 @@ import { closeDialog, openDialog } from "./dialogs.js";
 import { $, setTestResult, showToast } from "./dom.js";
 import { errorText, notifyErrorToast } from "./messages.js";
 import { appAccessGranted, state } from "./state.js";
+import { bindAllowedSubnets, renderAllowedSubnets, validateAllowedSubnets } from "./subnets.js";
 import { loadTasks } from "./tasks.js";
 
 export const CONNECTION_SETTING_FIELDS = [
@@ -20,22 +21,16 @@ export const BRUSH_SETTING_FIELDS = [
   "bark_seedbox_level", "bark_account_info_failure_level", "bark_brush_failure_enabled",
   "bark_brush_failure_level", "bark_download_complete_enabled", "bark_download_complete_level",
   "common_api_delay_min_seconds", "common_api_delay_max_seconds",
-  "common_free_remaining_hours", "common_incomplete_timeout_hours",
-  "common_incomplete_timeout_same_as_free_time", "common_delete_unfinished_not_free",
-  "common_stall_dl_timeout_minutes", "common_stall_dl_cooldown_hours",
+  "common_free_remaining_hours",
   "brush_enabled", "brush_interval_seconds", "brush_category", "brush_tags",
   "brush_candidate_reject_cache_minutes", "brush_rss_cache_enabled",
   "brush_rss_cache_free_status_enabled", "brush_rss_cache_download_ratio_enabled",
   "brush_rss_cache_free_time_enabled", "brush_rss_cache_size_enabled",
   "brush_rss_cache_publish_time_enabled", "brush_rss_cache_reset_daily", "brush_rss_cache_reset_on_start",
-  "brush_check_tracker_status",
   "brush_min_torrent_size_gb", "brush_max_torrent_size_gb",
   "brush_seed_publish_before_hours",
   "brush_downloaders_to_seeders_ratio",
   "brush_max_space_gb", "brush_max_unfinished_downloads",
-  "brush_retention_downloaders_to_seeders_ratio", "brush_retention_upload_mb_per_hour",
-  "brush_retention_min_seeding_hours", "brush_score_min", "brush_score_min_minutes",
-  "brush_max_score_deletes_per_cycle",
 ];
 
 export const COMMON_SETTING_FIELDS = [
@@ -51,8 +46,8 @@ export const GENERIC_SETTING_FIELDS = [
   "enabled", "interval_seconds", "name", "qbit_category", "qbit_tag", "rss_url",
   "max_space_gb", "min_torrent_size_gb", "max_torrent_size_gb",
   "publish_before_hours", "max_unfinished_downloads", "free_only", "free_remaining_hours",
-  "delete_unfinished_not_free", "downloaders_to_seeders_ratio", "nexusphp_url", "nexusphp_cookie", "nexusphp_torrents_path",
-  "nexusphp_timezone", "nexusphp_timeout_seconds", "nexusphp_request_delay_seconds",
+  "downloaders_to_seeders_ratio", "nexusphp_url", "nexusphp_cookie", "nexusphp_torrents_path",
+  "nexusphp_timezone", "nexusphp_proxy_url", "nexusphp_timeout_seconds", "nexusphp_request_delay_seconds",
   "nexusphp_auto_refresh_cookie", "kamept_user_id",
   "bark_cookie_expired_enabled", "bark_cookie_expired_level",
   "bark_examination_passed_enabled", "bark_examination_passed_level",
@@ -373,12 +368,12 @@ export function fillSettings(data) {
       else field.value = source[name] ?? "";
     }
   }
+  renderAllowedSubnets();
   if (magicForm) {
     const target = magicForm.elements.namedItem("magic_target_bonus");
     const output = $("#magic-target-output");
     if (target && output) output.textContent = target.value;
   }
-  syncIncompleteTimeoutField();
   updateBrushSpaceLimitHint();
   const status = data.secret_status || {};
   for (const form of [connectionForm, commonForm, brushForm, genericForm]) {
@@ -393,14 +388,6 @@ export function fillSettings(data) {
   }
   $("#bark-api-key-status").textContent = status.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
   for (const form of [connectionForm, commonForm, brushForm, genericForm, magicForm]) autoSaveFor(form)?.initialize();
-}
-
-export function syncIncompleteTimeoutField() {
-  const form = $("#brush-settings-form");
-  if (!form) return;
-  const sameAsFreeTime = form.elements.namedItem("common_incomplete_timeout_same_as_free_time").checked;
-  form.elements.namedItem("common_incomplete_timeout_hours").disabled = sameAsFreeTime;
-  form.elements.namedItem("common_incomplete_timeout_hours").required = !sameAsFreeTime;
 }
 
 export function updateBrushSpaceLimitHint() {
@@ -466,6 +453,7 @@ export function hideSecretField(input) {
 }
 
 export function bindSettingsAutoSave() {
+  bindAllowedSubnets();
   for (const id of SETTINGS_FORMS) {
     const form = $(`#${id}`);
     bindAutoSave(form, {
@@ -515,8 +503,8 @@ export function bindSettingsAutoSave() {
           else if (PERCENT_SETTING_FIELDS.has(name)) field.value = Number(data[name] ?? 0) * 100;
           else if (data[name] !== undefined) field.value = data[name];
         }
+        if (id === "connection-settings-form") renderAllowedSubnets();
         if (id === "common-settings-form") $("#bark-api-key-status").textContent = data.secret_status?.bark_api_key ? "API Key 已设置" : "API Key 尚未设置";
-        syncIncompleteTimeoutField();
         if (id === "connection-settings-form" && Object.keys(submitted).some(key => key.startsWith("qbit_"))) {
           await loadTasks();
           await loadBrushStatus({ force: true });
@@ -539,6 +527,10 @@ export function bindSettingsAutoSave() {
 }
 
 export function validateSettings(values) {
+  if (values.web_allowed_subnets !== undefined) {
+    const invalidSubnet = validateAllowedSubnets();
+    if (invalidSubnet) return invalidSubnet;
+  }
   for (const [low, high, label] of [
     ["common_api_delay_min_seconds", "common_api_delay_max_seconds", "API 请求间隔"],
     ["common_auto_reannounce_interval_min_seconds", "common_auto_reannounce_interval_max_seconds", "reannounce 间隔"],
