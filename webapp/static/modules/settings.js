@@ -35,7 +35,7 @@ export const BRUSH_SETTING_FIELDS = [
 
 export const COMMON_SETTING_FIELDS = [
   "bark_enabled", "bark_api_key",
-  "common_user_agent", "common_max_total_tasks", "common_brush_max_space_gb", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
+  "common_user_agent", "common_proxy_url", "common_max_total_tasks", "common_brush_max_space_gb", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
   "common_auto_reannounce_enabled", "common_auto_reannounce_age_minutes",
   "common_auto_reannounce_interval_min_seconds", "common_auto_reannounce_interval_max_seconds",
   "common_auto_reannounce_peer_growth_percent", "common_auto_reannounce_max_attempts",
@@ -375,6 +375,16 @@ export function fillSettings(data) {
     if (target && output) output.textContent = target.value;
   }
   updateBrushSpaceLimitHint();
+  const proxyField = commonForm?.elements.namedItem("common_proxy_url");
+  const proxyHint = $("#common-proxy-hint");
+  if (proxyField) {
+    proxyField.disabled = Boolean(data.runtime_in_docker);
+  }
+  if (proxyHint) {
+    proxyHint.textContent = data.runtime_in_docker
+      ? "当前为 Docker 环境：请在启动时修改 Docker 环境变量（HTTP_PROXY / HTTPS_PROXY / NO_PROXY）；若为非 Docker 环境启动，则可在此保存至配置文件。"
+      : "提示：启动时默认读取环境变量；非 Docker 环境保存后将写入配置文件并即时生效。若使用 Docker 部署，可在启动时修改 Docker 环境变量。";
+  }
   const status = data.secret_status || {};
   for (const form of [connectionForm, commonForm, brushForm, genericForm]) {
     form.querySelectorAll("[data-secret-name]").forEach((field) => {
@@ -519,6 +529,16 @@ export function bindSettingsAutoSave() {
             void loadBrushStatus();
             renderSiteTabs();
             updateBrushSpaceLimitHint();
+  const proxyField = commonForm?.elements.namedItem("common_proxy_url");
+  const proxyHint = $("#common-proxy-hint");
+  if (proxyField) {
+    proxyField.disabled = Boolean(data.runtime_in_docker);
+  }
+  if (proxyHint) {
+    proxyHint.textContent = data.runtime_in_docker
+      ? "当前为 Docker 环境：请在启动时修改 Docker 环境变量（HTTP_PROXY / HTTPS_PROXY / NO_PROXY）；若为非 Docker 环境启动，则可在此保存至配置文件。"
+      : "提示：启动时默认读取环境变量；非 Docker 环境保存后将写入配置文件并即时生效。若使用 Docker 部署，可在启动时修改 Docker 环境变量。";
+  }
           } catch (_error) { /* The saved setting remains valid. */ }
         }
       },

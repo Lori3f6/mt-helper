@@ -416,9 +416,10 @@
         </fieldset>
 
         <fieldset>
-          <legend>HTTP 请求 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">User-Agent 由 qBittorrent 与站点请求共用。</span></span></legend>
+          <legend>HTTP 请求 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">User-Agent 与全局代理地址由 qBittorrent 与站点 HTTP 请求共用。</span></span></legend>
           <div class="grid two">
             <label style="grid-column: 1 / -1;"><span class="label-with-help">HTTP User-Agent <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">留空时使用默认浏览器标识。</span></span></span><input name="common_user_agent" type="text"></label>
+            <label style="grid-column: 1 / -1;"><span class="label-with-help">全局代理地址 <span class="help-tip"><button class="help-trigger" type="button" aria-label="查看说明" aria-expanded="false">?</button><span class="help-popover" role="tooltip">启动时默认显示环境变量（HTTPS_PROXY / HTTP_PROXY）的值；非 Docker 环境可在此修改并保存到配置文件，留空直连。</span></span></span><input name="common_proxy_url" type="url" placeholder="例如 http://127.0.0.1:7890；留空直连"><span id="common-proxy-hint" class="muted" style="font-size: 12px; margin-top: 4px; display: block;">提示：Docker 启动可在启动时修改 Docker 环境变量（HTTP_PROXY / HTTPS_PROXY / NO_PROXY）；非 Docker 环境启动时将保存到配置文件。</span></label>
           </div>
         </fieldset>
 

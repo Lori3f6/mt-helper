@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1 — 2026-12-17
+
+### 任务归类与多站点识别
+
+- 修复 `mt-helper-web` 任务列表仅依赖本地 `brush_torrents` 数据库判断「刷流 / 其他」导致状态不一致的问题：改为直接读取 qBittorrent 中的 `tags` 和 `category` 进行实时归类，同时保留数据库中的评分、优惠与保护状态增强展示。
+- 刷流添加种子至 qBittorrent 时自动附加站点来源标签 `site:<site_id>`，并完善多站点刷流区分逻辑：优先按 `site:<site_id>` 唯一来源标签识别（支持多个 M-Team 或同分类多站点），其次按站点配置的 `qbit_tag` / `brush_tags` 匹配，最后按站点分类匹配。
+- 新增全局代理设置（`common_proxy_url`）：启动时默认读取环境变量（`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`），在设置页「HTTP 请求 → 全局代理地址」展示；非 Docker 环境保存后写入 `web_settings.json` 并即时生效，Docker 环境提示通过启动环境变量修改。并在 `README.md` 与 `README_WEB.md` 补充代理配置说明。
+- 新增多站点 qBittorrent 标签与分类归类单元测试（`tests/test_tasks_qbit_classification.py`）及全局代理设置单元测试（`tests/test_proxy_settings.py`）。
+
 ## 1.1.0 — 2026-10-20
 
 ### 长期保种与手动保留
