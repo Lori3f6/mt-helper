@@ -64,6 +64,7 @@ BOOLEAN_SETTINGS = frozenset(
         "common_incomplete_timeout_same_as_free_time",
         "common_delete_unfinished_not_free",
         "common_auto_reannounce_enabled",
+        "common_update_check_enabled",
         "seedbox_auto_pause_tasks",
         "bark_enabled",
         "bark_seedbox_enabled",
@@ -217,6 +218,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "brush_free_only": True,
     "common_user_agent": os.environ.get("COMMON_USER_AGENT", DEFAULT_USER_AGENT),
     "common_proxy_url": env_proxy_url(),
+    "common_update_check_enabled": (
+        os.environ.get("WEB_COMMON_UPDATE_CHECK_ENABLED", "true").lower() == "true"
+    ),
     "common_auto_reannounce_enabled": (
         os.environ.get("WEB_COMMON_AUTO_REANNOUNCE_ENABLED", "false").lower() == "true"
     ),

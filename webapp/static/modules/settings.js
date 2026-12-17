@@ -35,7 +35,7 @@ export const BRUSH_SETTING_FIELDS = [
 
 export const COMMON_SETTING_FIELDS = [
   "bark_enabled", "bark_api_key",
-  "common_user_agent", "common_proxy_url", "common_max_total_tasks", "common_brush_max_space_gb", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
+  "common_user_agent", "common_proxy_url", "common_update_check_enabled", "common_max_total_tasks", "common_brush_max_space_gb", "common_min_free_space_gb", "common_save_path", "common_torrent_dir",
   "common_auto_reannounce_enabled", "common_auto_reannounce_age_minutes",
   "common_auto_reannounce_interval_min_seconds", "common_auto_reannounce_interval_max_seconds",
   "common_auto_reannounce_peer_growth_percent", "common_auto_reannounce_max_attempts",
