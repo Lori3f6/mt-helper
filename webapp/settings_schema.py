@@ -64,6 +64,7 @@ BOOLEAN_SETTINGS = frozenset(
         "common_incomplete_timeout_same_as_free_time",
         "common_delete_unfinished_not_free",
         "common_auto_reannounce_enabled",
+        "common_update_check_enabled",
         "seedbox_auto_pause_tasks",
         "bark_enabled",
         "bark_seedbox_enabled",
@@ -194,9 +195,32 @@ def is_qbit_configured(values: dict[str, Any]) -> bool:
 DEFAULT_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:155.0) Gecko/20100101 Firefox/155.0"
 
 
+def env_proxy_url() -> str:
+    """Return the configured proxy URL from standard environment variables."""
+    for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        value = str(os.environ.get(key, "") or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def is_docker_runtime() -> bool:
+    """Return True when running inside a Docker container."""
+    flag = str(os.environ.get("MT_HELPER_IN_DOCKER", "") or "").strip().lower()
+    if flag in {"1", "true", "yes"}:
+        return True
+    if flag in {"0", "false", "no"}:
+        return False
+    return Path("/.dockerenv").exists()
+
+
 DEFAULT_SETTINGS: dict[str, Any] = {
     "brush_free_only": True,
     "common_user_agent": os.environ.get("COMMON_USER_AGENT", DEFAULT_USER_AGENT),
+    "common_proxy_url": env_proxy_url(),
+    "common_update_check_enabled": (
+        os.environ.get("WEB_COMMON_UPDATE_CHECK_ENABLED", "true").lower() == "true"
+    ),
     "common_auto_reannounce_enabled": (
         os.environ.get("WEB_COMMON_AUTO_REANNOUNCE_ENABLED", "false").lower() == "true"
     ),
