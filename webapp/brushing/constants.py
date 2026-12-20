@@ -17,6 +17,9 @@ DISCOUNT_REFRESH_INTERVAL_SECONDS = 30 * 60
 DISCOUNT_REFRESH_BATCH_SIZE = 15
 # 保种检查的执行间隔。它跑在自己的线程里，不受刷流周期时长影响。
 RETENTION_INTERVAL_SECONDS = 60
+# Tracker 状态定期检查间隔（每 5 分钟检查一次失效种子）。
+TRACKER_CHECK_INTERVAL_SECONDS = 5 * 60
+TRACKER_UNREGISTERED_MARKER = "torrent not registered with this tracker"
 # Reannounce scheduling is kept separate from the brush cycle and runs only when enabled.
 AUTO_REANNOUNCE_SCAN_INTERVAL_SECONDS = 15
 # 实测上传速率的统计窗口，与「最近一小时上传增量」这个设置同名同义。

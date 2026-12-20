@@ -8,7 +8,10 @@
 - 刷流添加种子至 qBittorrent 时自动附加站点来源标签 `site:<site_id>`，并完善多站点刷流区分逻辑：优先按 `site:<site_id>` 唯一来源标签识别（支持多个 M-Team 或同分类多站点），其次按站点配置的 `qbit_tag` / `brush_tags` 匹配，最后按站点分类匹配。
 - 新增全局代理设置（`common_proxy_url`）：启动时默认读取环境变量（`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`），在设置页「HTTP 请求 → 全局代理地址」展示；非 Docker 环境保存后写入 `web_settings.json` 并即时生效，Docker 环境提示通过启动环境变量修改。并在 `README.md` 与 `README_WEB.md` 补充代理配置说明。
 - 新增自动更新检测（`webapp/update_checker.py`）：默认每日 08:00 从 GitHub 仓库拉取 `VERSION` 检查更新，发现新版本时记录通知并通过 Bark 发送提醒，可在设置页开关（`common_update_check_enabled`）。
-- 新增多站点 qBittorrent 标签与分类归类单元测试（`tests/test_tasks_qbit_classification.py`）、全局代理设置单元测试（`tests/test_proxy_settings.py`）及自动更新检测单元测试（`tests/test_update_checker.py`）。
+- 保种检查新增两项自动清理并记录日志/通知（`webapp/brushing/retention.py`）：
+  - **免费到期未完成清理**：根据已记录的 `discount_end_unix`，到达免费截止时间后若任务仍未下载完成且未手动保留，自动从 qBittorrent 删除并记录日志。
+  - **Tracker 失效定期清理**：每 5 分钟检查任务 tracker 状态，若返回 `torrent not registered with this tracker` 且未手动保留，自动从 qBittorrent 删除并记录日志。
+- 新增多站点 qBittorrent 标签与分类归类单元测试（`tests/test_tasks_qbit_classification.py`）、全局代理设置单元测试（`tests/test_proxy_settings.py`）、自动更新检测单元测试（`tests/test_update_checker.py`）及保种清理规则单元测试（`tests/test_retention_cleanup_rules.py`）。
 
 ## 1.1.0 — 2026-10-20
 

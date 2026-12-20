@@ -12,7 +12,12 @@ from ..errors import TorrentAlreadyExists, WebAppError
 from ..formatting import format_bytes
 from ..diagnostics import redact_diagnostics
 from ..settings_schema import is_qbit_configured
-from .constants import EFFICIENCY_MIN_SAMPLE_TASKS, EVICT_REASON_PREFIX
+from .constants import (
+    EFFICIENCY_MIN_SAMPLE_TASKS,
+    EVICT_REASON_PREFIX,
+    TRACKER_CHECK_INTERVAL_SECONDS,
+    TRACKER_UNREGISTERED_MARKER,
+)
 from .deletion_report import deletion_snapshot
 from .policy import BrushPolicy
 from .runtime import BrushRuntime
@@ -29,6 +34,7 @@ class BrushRetention:
         self.settings = runtime.settings
         self.last_recovery_message = ""
         self._content_removal_proofs = {}
+        self._last_tracker_check_at = 0.0
 
     def _check_retention(self, values: dict[str, Any]) -> dict[str, Any]:
         with self.runtime._http_cancellation_scope():
@@ -104,11 +110,161 @@ class BrushRetention:
         self.runtime._check_stopped()
         self.state.record_metrics(metric_entries, now=now)
 
-        deleted, _ = self.reclaim_space(qbit, values)
+        free_deleted = self._cleanup_expired_free_incomplete(qbit, by_hash, tracked_rows, now=now)
+        tracker_deleted = 0
+        mono = time.monotonic()
+        if self._last_tracker_check_at == 0.0 or mono - self._last_tracker_check_at >= TRACKER_CHECK_INTERVAL_SECONDS:
+            tracker_deleted = self._cleanup_unregistered_trackers(qbit, tasks, tracked_rows, now=now)
+            self._last_tracker_check_at = mono
+        extra_deleted = free_deleted + tracker_deleted
+
+        space_deleted, _ = self.reclaim_space(qbit, values)
+        deleted = space_deleted + extra_deleted
         message = f"保种检查完成，删除 {deleted} 个刷流任务"
+        if free_deleted:
+            message += f"（免费到期未完成 {free_deleted} 个）"
+        if tracker_deleted:
+            message += f"（Tracker 未注册 {tracker_deleted} 个）"
         if self.last_recovery_message:
             message += f"；{self.last_recovery_message}"
         return {"deleted": deleted, "message": message}
+
+    def _delete_with_reason(
+        self,
+        qbit,
+        task: dict[str, Any],
+        record: dict[str, Any] | None,
+        *,
+        source: str,
+        reason: str,
+        message: str,
+        now: float,
+    ) -> bool:
+        torrent_hash = str(task.get("hash") or "").strip()
+        if not torrent_hash:
+            return False
+        stored = record or {}
+        try:
+            qbit.delete(torrent_hash, delete_files=True)
+        except Exception as exc:
+            LOGGER.warning("%s 删除任务 %s 失败: %s", source, torrent_hash, redact_diagnostics(str(exc)))
+            return False
+        self.state.record_log_event(
+            "deleted",
+            source=source,
+            mteam_id=str(stored.get("mteam_id", "")),
+            qbit_hash=torrent_hash,
+            name=str(task.get("name", "")),
+            category=str(task.get("category", "")),
+            size_bytes=BrushPolicy._task_size_bytes(task),
+            discount=str(stored.get("discount", "")),
+            reason=reason,
+            message=message,
+        )
+        try:
+            self.state.record_message(
+                source=source,
+                event_type="deleted",
+                severity="warning",
+                title=f"{source}：已删除任务",
+                message=f"{task.get('name', torrent_hash)}：{message}",
+            )
+        except Exception:
+            pass
+        if stored.get("mteam_id"):
+            try:
+                self.state.record_deletion_cooldown(str(stored["mteam_id"]), 24, "cleanup", now)
+            except Exception:
+                pass
+        self.state.remove_hash(torrent_hash)
+        return True
+
+    def _cleanup_expired_free_incomplete(
+        self,
+        qbit,
+        by_hash: dict[str, dict[str, Any]],
+        tracked_rows: dict[str, dict[str, Any]],
+        *,
+        now: float,
+    ) -> int:
+        deleted = 0
+        for torrent_hash, record in list(tracked_rows.items()):
+            self.runtime._check_stopped()
+            if record.get("protected"):
+                continue
+            task = by_hash.get(torrent_hash)
+            if not task:
+                continue
+            if float(task.get("progress", 0) or 0) >= 1.0:
+                continue
+            end_unix = record.get("discount_end_unix")
+            if end_unix is None:
+                continue
+            try:
+                deadline = float(end_unix)
+            except (TypeError, ValueError):
+                continue
+            if deadline > 0 and now >= deadline:
+                if self._delete_with_reason(
+                    qbit,
+                    task,
+                    record,
+                    source="免费到期",
+                    reason="免费期已结束且任务未下载完成",
+                    message="到达免费截止时间仍未下载完成，已删除任务",
+                    now=now,
+                ):
+                    deleted += 1
+                    by_hash.pop(torrent_hash, None)
+                    tracked_rows.pop(torrent_hash, None)
+        return deleted
+
+    def _cleanup_unregistered_trackers(
+        self,
+        qbit,
+        tasks: list[dict[str, Any]],
+        tracked_rows: dict[str, dict[str, Any]],
+        *,
+        now: float,
+    ) -> int:
+        tracker_fn = getattr(qbit, "torrent_trackers", None)
+        if not callable(tracker_fn):
+            return 0
+        deleted = 0
+        for task in list(tasks):
+            self.runtime._check_stopped()
+            torrent_hash = str(task.get("hash") or "").strip().lower()
+            if not torrent_hash:
+                continue
+            record = tracked_rows.get(torrent_hash)
+            if record and record.get("protected"):
+                continue
+            try:
+                trackers = tracker_fn(torrent_hash)
+            except Exception as exc:
+                LOGGER.debug("读取任务 %s tracker 状态失败: %s", torrent_hash, exc)
+                continue
+            if not isinstance(trackers, list):
+                continue
+            unregistered = any(
+                not str(tr.get("url") or "").startswith("**")
+                and TRACKER_UNREGISTERED_MARKER in str(tr.get("msg") or "").lower()
+                for tr in trackers
+                if isinstance(tr, dict)
+            )
+            if unregistered:
+                if self._delete_with_reason(
+                    qbit,
+                    task,
+                    record,
+                    source="Tracker失效",
+                    reason=TRACKER_UNREGISTERED_MARKER,
+                    message="Tracker 返回 torrent not registered with this tracker，已从 qBittorrent 删除任务",
+                    now=now,
+                ):
+                    deleted += 1
+                    tracked_rows.pop(torrent_hash, None)
+        return deleted
 
     def space_snapshot(self, qbit, values, *, reserved_bytes=0):
         admission = self.runtime.download_admission
