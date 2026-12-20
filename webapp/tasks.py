@@ -264,8 +264,9 @@ class TaskService:
             }
         tasks, qbit_status = self.snapshot.get(values)
         self._on_qbit_connected(values)
-        # Detect external category changes without reconciling ownership records.
-        brush_records = {}
+        # Classify brush tasks directly from qBittorrent tags/category per site,
+        # while enriching with tracked brush_torrents metadata when present.
+        tracked_brush_records = {}
         site_names = {
             site_id: site.get("name", site_id)
             for site_id, site in values.get("site_configs", {}).items()
@@ -275,13 +276,24 @@ class TaskService:
             for row in store.rows():
                 torrent_hash = str(row.get("qbit_hash", "")).lower()
                 if torrent_hash:
-                    brush_records[torrent_hash] = {
+                    tracked_brush_records[torrent_hash] = {
                         **row, "site_id": site_id, "site_name": site_names.get(site_id, site_id),
                         "site_deleted": bool(values.get("site_configs", {}).get(site_id, {}).get("deleted"))
                     }
         magic_records = self.magic_state.record_map()
-        brush_hashes = set(brush_records)
         magic_hashes = set(magic_records)
+        site_rules = self._qbit_site_brush_rules(values)
+        brush_records = {}
+        for item in tasks:
+            torrent_hash = str(item.get("hash", "")).lower()
+            if not torrent_hash or torrent_hash in magic_hashes:
+                continue
+            matched = self._classify_qbit_brush_site(
+                item, site_rules, tracked_brush_records.get(torrent_hash)
+            )
+            if matched is not None:
+                brush_records[torrent_hash] = matched
+        brush_hashes = set(brush_records)
         replacement_records = self.magic_state.replacement_rows(limit=500)
         replacements_by_hash: dict[str, dict[str, Any]] = {}
         for replacement in replacement_records:
@@ -506,6 +518,110 @@ class TaskService:
             "hash": torrent_hash,
             "delete_files": bool(delete_files),
         }
+
+    @staticmethod
+    def _qbit_site_brush_rules(values: dict[str, Any]) -> list[dict[str, Any]]:
+        rules: list[dict[str, Any]] = []
+        site_configs = values.get("site_configs") or {}
+        if not isinstance(site_configs, dict) or not site_configs:
+            site_configs = {
+                "mteam-default": {
+                    "site_id": "mteam-default",
+                    "name": "M-Team",
+                    "deleted": False,
+                    "settings": {
+                        "brush_category": values.get("brush_category", "刷流"),
+                        "brush_tags": values.get("brush_tags", "brush"),
+                    },
+                }
+            }
+        for site_id, site in site_configs.items():
+            if not isinstance(site, dict) or site.get("deleted"):
+                continue
+            settings = site.get("settings") if isinstance(site.get("settings"), dict) else {}
+            is_default = site_id == "mteam-default"
+            raw_category = (
+                settings.get("qbit_category")
+                or settings.get("brush_category")
+                or (values.get("brush_category") if is_default else "")
+                or ("刷流" if is_default else "")
+            )
+            raw_tags = (
+                settings.get("qbit_tag")
+                or settings.get("brush_tags")
+                or (values.get("brush_tags") if is_default else "")
+                or ("brush" if is_default else "")
+            )
+            tags = {tag.strip() for tag in str(raw_tags).split(",") if tag.strip()}
+            rules.append({
+                "site_id": site_id,
+                "site_name": str(site.get("name") or site_id),
+                "site_deleted": False,
+                "category": str(raw_category).strip(),
+                "tags": tags,
+            })
+        return rules
+
+    @staticmethod
+    def _classify_qbit_brush_site(
+        task: dict[str, Any],
+        rules: list[dict[str, Any]],
+        existing: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        task_tags = {tag.strip() for tag in str(task.get("tags") or "").split(",") if tag.strip()}
+        task_category = str(task.get("category") or "").strip()
+        existing_site = existing.get("site_id") if existing else None
+
+        def pick_rule(candidates: list[dict[str, Any]]) -> dict[str, Any]:
+            if len(candidates) == 1:
+                return candidates[0]
+            if task_category:
+                cat_matched = [r for r in candidates if r["category"] == task_category]
+                if len(cat_matched) == 1:
+                    return cat_matched[0]
+                if cat_matched:
+                    candidates = cat_matched
+            if existing_site:
+                for rule in candidates:
+                    if rule["site_id"] == existing_site:
+                        return rule
+            for rule in candidates:
+                if rule["site_id"] == "mteam-default":
+                    return rule
+            return candidates[0]
+
+        source_matches = [rule for rule in rules if f"site:{rule['site_id']}" in task_tags]
+        if source_matches:
+            matched = pick_rule(source_matches)
+            return {
+                **(existing or {}),
+                "site_id": matched["site_id"],
+                "site_name": matched["site_name"],
+                "site_deleted": matched["site_deleted"],
+            }
+
+        tag_matches = [rule for rule in rules if rule["tags"] and (task_tags & rule["tags"])]
+        if tag_matches:
+            matched = pick_rule(tag_matches)
+            return {
+                **(existing or {}),
+                "site_id": matched["site_id"],
+                "site_name": matched["site_name"],
+                "site_deleted": matched["site_deleted"],
+            }
+
+        if task_category:
+            cat_matches = [rule for rule in rules if rule["category"] and rule["category"] == task_category]
+            if cat_matches:
+                matched = pick_rule(cat_matches)
+                return {
+                    **(existing or {}),
+                    "site_id": matched["site_id"],
+                    "site_name": matched["site_name"],
+                    "site_deleted": matched["site_deleted"],
+                }
+
+        return existing
 
     @staticmethod
     def _task_view(

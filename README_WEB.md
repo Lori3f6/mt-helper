@@ -76,6 +76,13 @@ Windows 在已安装项目依赖的 Python 环境中执行 `python -m playwright
 
 在站点刷流设置中可点击“删除当前站点”，确认后停止本站服务并移除连接配置。已有 qBittorrent 任务和历史数据库保留，历史任务仍计入空间额度；删除默认 M-Team 站点也会关闭依赖它的刷魔。删除记录保留固定站点身份，重启后不会自动恢复连接。停用站点在首页服务列表、任务标签及设置站点标签中排在末尾，并显示“已停用”。
 
+## 代理配置
+
+- **全局 HTTP 代理**：
+  - **非 Docker 环境**：启动时默认显示系统环境变量（`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`）的值；在 **通用设置 → HTTP 请求 → 全局代理地址** 中修改并保存后，会持久化到 `data/web_settings.json` 的 `common_proxy_url` 并同步更新当前进程的代理环境变量（若未配置 `NO_PROXY`，默认自动忽略 `localhost,127.0.0.1,::1`）。
+  - **Docker 环境**：容器内以启动环境变量 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 为准，请在 `docker run` 或 `docker-compose.yml` 中配置环境变量；网页设置页仅展示当前值并提示通过 Docker 环境变量修改。
+- **站点无头浏览器代理（NexusPHP / KamePT）**：在对应站点设置中配置「无头浏览器代理」（`nexusphp_proxy_url`），支持 `http://host:port` 或 `socks5://host:port`，仅用于该站点的 Playwright Chromium 无头浏览器访问，留空则直连。
+
 ## 数据文件
 
 程序会在发布版目录的 `data/` 中保存运行数据：

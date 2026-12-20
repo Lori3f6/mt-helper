@@ -27,6 +27,7 @@ from .formatting import format_bytes, format_discount
 from .formatting import make_torrent_name as make_torrent_name
 from .formatting import to_int as to_int
 from .history_retention import HistoryRetentionService
+from .update_checker import UpdateCheckerService
 from .magic import MagicService
 from .notifications import BARK_NOTIFICATION_RULES, BarkNotifier, send_bark_rule_notification
 from .reannounce import ReannounceService
@@ -103,6 +104,10 @@ class WebBackend:
                 state for site_id, state in self._brush_state_map().items()
                 if site_id != MTEAM_SITE.site_id
             ),
+        )
+        self.update_checker = UpdateCheckerService(
+            self.settings,
+            record_info=self._record_info_message,
         )
         self.reannounce = ReannounceService(
             self.settings, ReannounceStateStore(self.database), self.message_store, self._bt_client
@@ -255,9 +260,11 @@ class WebBackend:
             self.account.start()
         self.reannounce.start()
         self.history_retention.start()
+        self.update_checker.start()
         self._started = True
 
     def stop(self) -> None:
+        self.update_checker.stop()
         self.history_retention.stop()
         self._started = False
         for service in self.site_brushes.values():

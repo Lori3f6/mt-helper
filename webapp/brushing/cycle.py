@@ -301,7 +301,13 @@ class BrushCycle:
             for key, setting in cache_condition_settings.items()
         }
         category = str(values.get("brush_category", "刷流")).strip() or "刷流"
-        tags = str(values.get("brush_tags", "刷流")).strip()
+        base_tags = [t.strip() for t in str(values.get("brush_tags", "刷流")).split(",") if t.strip()]
+        site_id = str(getattr(self.runtime.site_policy, "site_id", "") or "").strip()
+        if site_id:
+            source_tag = f"site:{site_id}"
+            if source_tag not in base_tags:
+                base_tags.append(source_tag)
+        tags = ",".join(base_tags)
         save_path = str(
             values.get("common_save_path", values.get("brush_save_path", "/downloads"))
         ).strip()

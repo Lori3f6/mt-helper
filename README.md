@@ -83,6 +83,13 @@ tailscale serve status
 
 这不会占用已有的 HTTPS 443 转发。连接设置中的“仅允许指定 IP 网段访问”可逐条添加 CIDR；“添加 Tailscale 网段”会加入 `100.64.0.0/10`、`fd7a:115c:a1e0::/48` 和本机回环地址。使用 Serve 时，网页服务看到的转发来源是本机回环地址，因此必须同时保留回环网段。未启用网段限制时，网页服务不会按来源 IP 拦截请求。Tailnet 的访问权限仍由 Tailscale 策略控制。
 
+### 代理配置
+
+- **全局 HTTP 代理**：
+  - **非 Docker 环境**：服务启动时默认读取环境变量 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`；也可在网页端 **通用设置 → HTTP 请求 → 全局代理地址** 中填写或修改（如 `http://127.0.0.1:7890`），保存后会写入 `data/web_settings.json` 并立即生效（未设置 `NO_PROXY` 时会自动跳过 `localhost,127.0.0.1,::1`）。
+  - **Docker 环境**：请在启动容器时通过环境变量 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 配置代理，设置页会显示当前容器环境变量并提示在启动时修改 Docker 环境变量。
+- **无头浏览器代理（NexusPHP / KamePT）**：可在对应站点的刷流设置卡片中单独填写 **无头浏览器代理**（`nexusphp_proxy_url`，支持 HTTP 或 SOCKS5 地址及端口），留空则直连；仅作用于该站点的 Playwright Chromium 请求。
+
 ## 安全
 
 服务默认监听所有网络接口，且网页登录验证默认关闭。只应在可信的本机或受控网络中直接访问；需要从其他设备访问时，请启用网页登录验证并限制子网。通过公网访问时，应使用 HTTPS 反向代理并限制网络入口。通行密钥要求 HTTPS 或 localhost 安全上下文。

@@ -32,10 +32,53 @@ from .settings_schema import (
     NEXUSPHP_DEFAULTS,
     KAMEPT_DEFAULTS,
     SECRET_KEYS,
+    env_proxy_url,
+    is_docker_runtime,
 )
 
 _LOCKS_GUARD = threading.Lock()
 _LOCKS: dict[Path, Any] = {}
+
+
+def _validate_proxy_url(proxy_url: str) -> str:
+    cleaned = str(proxy_url or "").strip()
+    if not cleaned:
+        return ""
+    try:
+        proxy = urlsplit(cleaned)
+        valid_proxy = (
+            proxy.scheme in {"http", "socks5"}
+            and bool(proxy.hostname)
+            and proxy.port is not None
+            and 1 <= proxy.port <= 65535
+            and proxy.username is None
+            and proxy.password is None
+            and proxy.path in {"", "/"}
+            and not proxy.query
+            and not proxy.fragment
+            and not any(char.isspace() for char in cleaned)
+            and "\\" not in cleaned
+        )
+    except ValueError:
+        valid_proxy = False
+    if not valid_proxy:
+        raise WebAppError("代理地址须为不含凭据的 HTTP 或 SOCKS5 地址，并指定端口")
+    return cleaned.rstrip("/")
+
+
+def _apply_proxy_env(proxy_url: str) -> None:
+    if is_docker_runtime():
+        return
+    cleaned = str(proxy_url or "").strip()
+    if cleaned:
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+            os.environ[key] = cleaned
+        if not os.environ.get("NO_PROXY") and not os.environ.get("no_proxy"):
+            os.environ["NO_PROXY"] = "localhost,127.0.0.1,::1"
+            os.environ["no_proxy"] = "localhost,127.0.0.1,::1"
+    else:
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+            os.environ.pop(key, None)
 
 
 class SettingsStore:
@@ -75,6 +118,12 @@ class SettingsStore:
                 values.update(
                     {key: value for key, value in loaded.items() if key in DEFAULT_SETTINGS}
                 )
+            if is_docker_runtime():
+                values["common_proxy_url"] = env_proxy_url()
+            elif "common_proxy_url" in loaded:
+                _apply_proxy_env(str(values.get("common_proxy_url") or ""))
+            else:
+                values["common_proxy_url"] = env_proxy_url()
             sites = loaded.get("site_configs")
             migrate_legacy = signature is not None and sites is None
             if sites is None:
@@ -178,6 +227,7 @@ class SettingsStore:
         result["torrent_directory_status"] = self.torrent_directory.status(
             str(values.get("common_torrent_dir", values.get("brush_torrent_dir", "")))
         )
+        result["runtime_in_docker"] = is_docker_runtime()
         return result
 
     def resolve_request(self, payload: dict[str, Any] | None) -> dict[str, Any]:
@@ -263,6 +313,12 @@ class SettingsStore:
         for key in clear_secrets:
             if key in SECRET_KEYS:
                 values[key] = ""
+
+        if is_docker_runtime():
+            values["common_proxy_url"] = env_proxy_url()
+        elif "common_proxy_url" in payload:
+            values["common_proxy_url"] = _validate_proxy_url(str(values.get("common_proxy_url") or ""))
+            _apply_proxy_env(values["common_proxy_url"])
 
         web_host = str(values.get("web_host", "")).strip()
         if not web_host:
@@ -557,27 +613,7 @@ class SettingsStore:
             if adapter_type in {"nexusphp", "kamept"}:
                 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-                proxy_url = result["nexusphp_proxy_url"]
-                if proxy_url:
-                    try:
-                        proxy = urlsplit(proxy_url)
-                        valid_proxy = (
-                            proxy.scheme in {"http", "socks5"}
-                            and bool(proxy.hostname)
-                            and proxy.port is not None
-                            and 1 <= proxy.port <= 65535
-                            and proxy.username is None
-                            and proxy.password is None
-                            and proxy.path in {"", "/"}
-                            and not proxy.query and not proxy.fragment
-                            and not any(char.isspace() for char in proxy_url)
-                            and "\\" not in proxy_url
-                        )
-                    except ValueError:
-                        valid_proxy = False
-                    if not valid_proxy:
-                        raise WebAppError("代理地址须为不含凭据的 HTTP 或 SOCKS5 地址，并指定端口")
-                    result["nexusphp_proxy_url"] = proxy_url.rstrip("/")
+                result["nexusphp_proxy_url"] = _validate_proxy_url(result["nexusphp_proxy_url"])
                 url = result["nexusphp_url"]
                 if url or result["enabled"]:
                     try:
